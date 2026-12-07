@@ -1,0 +1,265 @@
+# Claude API list prices used by cascadebench.budget.
+#
+# Read by cascadebench.budget.pricing.load_price_table, which is strict: a
+# missing key, an unknown key or a mistyped value is an error.
+#
+# Scope: the first-party Claude API at list price, in US dollars per million
+# tokens (MTok), for standard speed, global routing and synchronous requests.
+#
+# Every number carries its own verified_live flag:
+#   verified_live = true   the number was read on the live official pricing
+#                          page on the as_of date (by the cost researcher; see
+#                          `evidence`)
+#   verified_live = false  the number comes from a cached or secondary source
+#                          and must be checked before it is relied on
+#
+# Prices are quoted decimal strings on purpose.  A bare TOML number would be
+# read as a binary float by most TOML libraries; money in this project is
+# decimal from end to end, so the loader rejects bare numbers here.
+#
+# To update: re-read the source page, change the numbers and as_of together,
+# and set verified_live for each number according to what was actually checked.
+#
+# A model that is not listed has NO price.  Asking for its cost is an error; it
+# is never treated as free.
+
+schema_version = 1
+as_of = 2026-12-05
+currency = "USD"
+unit = "usd_per_million_tokens"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+evidence = "docs/research/api_costs.md, sections 1.1 to 1.3: prices read on the live pricing page on 2026-12-05 by the cost researcher"
+scope = "First-party Claude API (api.anthropic.com) billed through a Claude Console organization; list prices before tax; standard speed, global routing, synchronous requests"
+
+# Charges the provider makes that cascadebench.budget does NOT compute.  A run
+# that uses any of them costs more (or, for batch, less) than the cost functions
+# say.  They are listed so that their absence is not mistaken for a zero price.
+
+[[unmodelled]]
+name = "web_search"
+detail = "Server-side web search costs 10 USD per 1,000 searches (0.01 USD each) on top of the tokens of the results."
+verified_live = true
+
+[[unmodelled]]
+name = "fast_mode"
+detail = "speed=fast has its own prices: Fable 5.2 and Mythos 5.2 at 16 / 80, Opus 5.5 at 8 / 40, Opus 5 at 10 / 50 (input / output); cache multipliers apply on top."
+verified_live = true
+
+[[unmodelled]]
+name = "batch_api"
+detail = "The Batch API is 50 percent off every token category."
+verified_live = true
+
+[[unmodelled]]
+name = "us_only_inference"
+detail = "inference_geo=us multiplies every token category by 1.1 on Claude 4.6 and later models."
+verified_live = true
+
+# ---------------------------------------------------------------------------
+# Models.  `aliases` are other names for the same first-party model: the
+# "anthropic/<id>" form that Harbor uses for the first-party provider, and
+# dated ids where the provider publishes one.  Names for the same model on
+# other platforms (Bedrock, Vertex AI, Foundry) are deliberately absent: those
+# platforms set their own prices.
+# ---------------------------------------------------------------------------
+
+[models."claude-fable-5-2"]
+display_name = "Claude Fable 5.2"
+aliases = ["anthropic/claude-fable-5-2"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Current frontier model. Cache read is 0.025x input."
+input          = { usd_per_mtok = "8",    verified_live = true }
+output         = { usd_per_mtok = "40",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "10",   verified_live = true }
+cache_write_1h = { usd_per_mtok = "16",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.20", verified_live = true }
+
+[models."claude-opus-5-5"]
+display_name = "Claude Opus 5.5"
+aliases = ["anthropic/claude-opus-5-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Current Opus. Cache read is 0.05x input."
+input          = { usd_per_mtok = "4",    verified_live = true }
+output         = { usd_per_mtok = "20",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "5",    verified_live = true }
+cache_write_1h = { usd_per_mtok = "8",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.20", verified_live = true }
+
+[models."claude-sonnet-5-5"]
+display_name = "Claude Sonnet 5.5"
+aliases = ["anthropic/claude-sonnet-5-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Current Sonnet. Cache read is 0.05x input."
+input          = { usd_per_mtok = "2",    verified_live = true }
+output         = { usd_per_mtok = "10",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "2.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "4",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.10", verified_live = true }
+
+[models."claude-haiku-5-5"]
+display_name = "Claude Haiku 5.5"
+aliases = ["anthropic/claude-haiku-5-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Current Haiku. Cache read is 0.1x input. These base rates apply to a request whose prompt is 100,000 tokens or fewer; see long_prompt."
+input          = { usd_per_mtok = "0.10",  verified_live = true }
+output         = { usd_per_mtok = "0.50",  verified_live = true }
+cache_write_5m = { usd_per_mtok = "0.125", verified_live = true }
+cache_write_1h = { usd_per_mtok = "0.20",  verified_live = true }
+cache_read     = { usd_per_mtok = "0.01",  verified_live = true }
+
+# Tier rule (pricing page, section "Long context pricing"): a request whose
+# prompt is over 100,000 tokens pays the higher prices below.  The prompt
+# length counts all input tokens of the request, cache reads and cache writes
+# included.  Each request is priced on its own.  The higher prices apply to
+# every token of such a request, output included.
+[models."claude-haiku-5-5".long_prompt]
+prompt_tokens_over = { tokens = 100000, verified_live = true }
+rule = "A request whose prompt (uncached input + cache writes + cache reads) is over 100,000 tokens pays these rates for every token of that request, output included. Each request is priced on its own; a prompt of exactly 100,000 tokens pays the base rates."
+input          = { usd_per_mtok = "0.50",  verified_live = true }
+output         = { usd_per_mtok = "2.50",  verified_live = true }
+cache_write_5m = { usd_per_mtok = "0.625", verified_live = true }
+cache_write_1h = { usd_per_mtok = "1",     verified_live = true }
+cache_read     = { usd_per_mtok = "0.05",  verified_live = true }
+
+[models."claude-mythos-5-2"]
+display_name = "Claude Mythos 5.2"
+aliases = ["anthropic/claude-mythos-5-2"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Same prices as Fable 5.2. Limited availability (verified organizations only)."
+input          = { usd_per_mtok = "8",    verified_live = true }
+output         = { usd_per_mtok = "40",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "10",   verified_live = true }
+cache_write_1h = { usd_per_mtok = "16",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.20", verified_live = true }
+
+[models."claude-fable-5-1"]
+display_name = "Claude Fable 5.1"
+aliases = ["anthropic/claude-fable-5-1"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Previous Fable, still served. Cache read is 0.025x input."
+input          = { usd_per_mtok = "10",    verified_live = true }
+output         = { usd_per_mtok = "50",    verified_live = true }
+cache_write_5m = { usd_per_mtok = "12.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "20",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.25",  verified_live = true }
+
+[models."claude-mythos-5-1"]
+display_name = "Claude Mythos 5.1"
+aliases = ["anthropic/claude-mythos-5-1"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Same prices as Fable 5.1. Limited availability."
+input          = { usd_per_mtok = "10",    verified_live = true }
+output         = { usd_per_mtok = "50",    verified_live = true }
+cache_write_5m = { usd_per_mtok = "12.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "20",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.25",  verified_live = true }
+
+[models."claude-fable-5"]
+display_name = "Claude Fable 5"
+aliases = ["anthropic/claude-fable-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Older Fable, still served. Cache read is the standard 0.1x input."
+input          = { usd_per_mtok = "10",    verified_live = true }
+output         = { usd_per_mtok = "50",    verified_live = true }
+cache_write_5m = { usd_per_mtok = "12.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "20",    verified_live = true }
+cache_read     = { usd_per_mtok = "1",     verified_live = true }
+
+[models."claude-mythos-5"]
+display_name = "Claude Mythos 5"
+aliases = ["anthropic/claude-mythos-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Same prices as Fable 5. Limited availability."
+input          = { usd_per_mtok = "10",    verified_live = true }
+output         = { usd_per_mtok = "50",    verified_live = true }
+cache_write_5m = { usd_per_mtok = "12.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "20",    verified_live = true }
+cache_read     = { usd_per_mtok = "1",     verified_live = true }
+
+[models."claude-opus-5"]
+display_name = "Claude Opus 5"
+aliases = ["anthropic/claude-opus-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Previous Opus. Claude Code falls back to this model for biology-flagged requests from Fable models and Opus 5.5."
+input          = { usd_per_mtok = "5",    verified_live = true }
+output         = { usd_per_mtok = "25",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "6.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "10",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.50", verified_live = true }
+
+[models."claude-opus-4-8"]
+display_name = "Claude Opus 4.8"
+aliases = ["anthropic/claude-opus-4-8"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Older Opus. Claude Code falls back to this model for cybersecurity-flagged requests from Fable models, Opus 5.5 and Opus 5."
+input          = { usd_per_mtok = "5",    verified_live = true }
+output         = { usd_per_mtok = "25",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "6.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "10",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.50", verified_live = true }
+
+[models."claude-opus-4-7"]
+display_name = "Claude Opus 4.7"
+aliases = ["anthropic/claude-opus-4-7"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Older Opus."
+input          = { usd_per_mtok = "5",    verified_live = true }
+output         = { usd_per_mtok = "25",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "6.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "10",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.50", verified_live = true }
+
+[models."claude-opus-4-6"]
+display_name = "Claude Opus 4.6"
+aliases = ["anthropic/claude-opus-4-6"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Older Opus. Uses the previous tokenizer (about 30 percent fewer tokens for the same text than 4.7 and later)."
+input          = { usd_per_mtok = "5",    verified_live = true }
+output         = { usd_per_mtok = "25",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "6.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "10",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.50", verified_live = true }
+
+[models."claude-opus-4-5"]
+display_name = "Claude Opus 4.5"
+aliases = ["anthropic/claude-opus-4-5", "claude-opus-4-5-20251101"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Deprecated; retirement on the Claude API scheduled for 2027-01-22. 200K context."
+input          = { usd_per_mtok = "5",    verified_live = true }
+output         = { usd_per_mtok = "25",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "6.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "10",   verified_live = true }
+cache_read     = { usd_per_mtok = "0.50", verified_live = true }
+
+[models."claude-sonnet-5"]
+display_name = "Claude Sonnet 5"
+aliases = ["anthropic/claude-sonnet-5"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Previous Sonnet. The 2 / 10 introductory price became the standard price. Claude Code falls back to this model for cybersecurity-flagged requests from Sonnet 5.5."
+input          = { usd_per_mtok = "2",    verified_live = true }
+output         = { usd_per_mtok = "10",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "2.50", verified_live = true }
+cache_write_1h = { usd_per_mtok = "4",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.20", verified_live = true }
+
+[models."claude-sonnet-4-6"]
+display_name = "Claude Sonnet 4.6"
+aliases = ["anthropic/claude-sonnet-4-6"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Older Sonnet. Uses the previous tokenizer."
+input          = { usd_per_mtok = "3",    verified_live = true }
+output         = { usd_per_mtok = "15",   verified_live = true }
+cache_write_5m = { usd_per_mtok = "3.75", verified_live = true }
+cache_write_1h = { usd_per_mtok = "6",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.30", verified_live = true }
+
+[models."claude-haiku-4-5"]
+display_name = "Claude Haiku 4.5"
+aliases = ["anthropic/claude-haiku-4-5", "claude-haiku-4-5-20251001"]
+source_url = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "Previous Haiku, 10x the base price of Haiku 5.5. 200K context, 64K max output."
+input          = { usd_per_mtok = "1",    verified_live = true }
+output         = { usd_per_mtok = "5",    verified_live = true }
+cache_write_5m = { usd_per_mtok = "1.25", verified_live = true }
+cache_write_1h = { usd_per_mtok = "2",    verified_live = true }
+cache_read     = { usd_per_mtok = "0.10", verified_live = true }

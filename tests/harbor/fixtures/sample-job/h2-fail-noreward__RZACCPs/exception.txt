@@ -1,0 +1,25 @@
+Traceback (most recent call last):
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 617, in run
+    await self._run()
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/single_step.py", line 52, in _run
+    await self._run_verifier()
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/single_step.py", line 109, in _run_verifier
+    self.result.verifier_result = await self._run_shared_verifier(
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+    )
+    ^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 1047, in _run_shared_verifier
+    return await self._verify_with_timeout(verifier, timeout_sec)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 1010, in _verify_with_timeout
+    return await wait_for_real_time(verifier.verify(), timeout=timeout_sec)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/deadline.py", line 56, in wait_for_real_time
+    result = await aw
+             ^^^^^^^^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/verifier/verifier.py", line 304, in verify
+    raise RewardFileNotFoundError(
+    ...<3 lines>...
+    )
+harbor.verifier.verifier.RewardFileNotFoundError: No reward file found at .scratch/h2/jobs/misc-oracle/h2-fail-noreward__RZACCPs/verifier/reward.txt or .scratch/h2/jobs/misc-oracle/h2-fail-noreward__RZACCPs/verifier/reward.json

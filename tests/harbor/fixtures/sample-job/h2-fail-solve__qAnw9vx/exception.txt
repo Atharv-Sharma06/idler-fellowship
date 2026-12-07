@@ -1,0 +1,17 @@
+Traceback (most recent call last):
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/single_step.py", line 77, in _run_agent
+    await self._run_agent_phase(
+    ...<5 lines>...
+    )
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 800, in _run_agent_phase
+    await wait_for_real_time(
+    ...<6 lines>...
+    )
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/deadline.py", line 56, in wait_for_real_time
+    result = await aw
+             ^^^^^^^^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/agents/oracle.py", line 158, in run
+    raise NonZeroAgentExitCodeError(
+        f"Oracle solution exited with code {result.return_code}"
+    )
+harbor.agents.installed.base.NonZeroAgentExitCodeError: Oracle solution exited with code 3

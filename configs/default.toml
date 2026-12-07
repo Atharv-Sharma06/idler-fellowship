@@ -1,0 +1,57 @@
+# CascadeBench default settings.
+#
+# This file is committed and mirrors the built-in defaults in
+# src/cascadebench/config.py (a test fails if the two ever disagree).
+#
+# Precedence, lowest to highest:
+#   1. built-in defaults
+#   2. configs/default.toml          (this file)
+#   3. configs/local.toml            (optional, machine-local, not committed)
+#   4. environment variables         CASCADEBENCH__SECTION__KEY, for example
+#                                    CASCADEBENCH__CONCURRENCY__TRIALS=8
+#   5. explicit overrides passed by the caller
+#
+# Unknown sections or keys are an error, so a typo cannot be silently ignored.
+# Types are exact: write 4, not "4" or 4.0, for an integer setting.
+
+[concurrency]
+# Benchmark trials (containers) run at the same time.
+trials = 4
+# Development agents working on the repository at the same time.
+dev_agents = 4
+# Parallel test workers (pytest -n).
+test_workers = 4
+
+[limits]
+# Resources given to each trial.
+cpus = 2.0
+memory_mb = 4096
+storage_mb = 10240
+# Time limits for each phase of a trial, in seconds.
+agent_timeout_sec = 1800.0
+agent_setup_timeout_sec = 360.0
+verifier_timeout_sec = 600.0
+build_timeout_sec = 600.0
+
+[paths]
+# Relative paths are resolved against the repository root; absolute paths and
+# paths starting with "~" are used as given.  This section is machine-local and
+# is excluded from the settings fingerprint.
+jobs = "jobs"
+results = "results"
+generated_tasks = "generated"
+cache = ".cache"
+
+[budget]
+# Total budget for paid model APIs, in US dollars.
+total_usd = 200.0
+# Fraction of the total that is held back and never spent (0.10 = stop at 90%).
+safety_margin = 0.10
+
+[logging]
+# Minimum level of console messages: DEBUG, INFO, WARNING, ERROR or CRITICAL.
+level = "INFO"
+# File name of the structured event log inside a run directory.
+events_filename = "events.jsonl"
+# Flush every event to stable storage (slower, survives power loss).
+fsync = false

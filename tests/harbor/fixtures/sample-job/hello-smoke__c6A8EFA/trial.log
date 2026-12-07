@@ -1,0 +1,26 @@
+Skipping image OS validation for hb__962ff51bc5ca9bee60e74bfa880c7adc: docker inspect returned 1
+Collecting main service artifacts
+compose cp failed; retrying download with engine cp: Docker compose command failed for environment hello-smoke. Command: docker compose --project-name hello-smoke__c6a8efa__env --project-directory /home/atharv/projects/CascadeBench/tasks/smoke/hello-smoke/environment -f /home/atharv/projects/CascadeBench/.scratch/orch/tmp/tmpk40jz296/hello-smoke__c6A8EFA__env-docker-compose-resources.json -f /home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker-compose-build.yaml -f /home/atharv/projects/CascadeBench/.scratch/orch/tmp/tmpkf6eshre/docker-compose-environment.json -f /home/atharv/projects/CascadeBench/.scratch/orch/tmp/tmpi3w_72t_/docker-compose-mounts.json cp main:/app/hello.txt /home/atharv/projects/CascadeBench/.scratch/orch/jobs/orch-nop-1-182831/hello-smoke__c6A8EFA/artifacts/app/hello.txt. Return code: 1. Stdout:  hello-smoke__c6a8efa__env-main-1 Copying hello-smoke__c6a8efa__env-main-1:/app/hello.txt to /home/atharv/projects/CascadeBench/.scratch/orch/jobs/orch-nop-1-182831/hello-smoke__c6A8EFA/artifacts/app/hello.txt
+Error response from daemon: Could not find the file /app/hello.txt in container 32a3a3313cf29a96084b652dda4ddaab3e4e5beff7e7aea702cf6972b757353c
+. Stderr: None. 
+Failed to download artifact '/app/hello.txt' from service 'main' (best-effort)
+Traceback (most recent call last):
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/artifact_handler.py", line 359, in _download_artifact
+    await source_env.service_download_file(
+    ...<3 lines>...
+    )
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py", line 1363, in service_download_file
+    await self.download_file(source_path, target_path)
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py", line 1348, in download_file
+    await self._platform.download_file(source_path, target_path)
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker_unix.py", line 278, in download_file
+    await self._download_via_engine_cp(source_path, target_path, service)
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker_unix.py", line 253, in _download_via_engine_cp
+    await self._engine_cp(f"{container}:{container_path}", str(target_path))
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker_unix.py", line 244, in _engine_cp
+    raise RuntimeError(
+        f"Engine cp failed ({source!r} -> {destination!r}): {output}"
+    )
+RuntimeError: Engine cp failed ('32a3a3313cf2:/app/hello.txt' -> '.scratch/orch/jobs/orch-nop-1-182831/hello-smoke__c6A8EFA/artifacts/app/hello.txt'): Error response from daemon: Could not find the file /app/hello.txt in container 32a3a3313cf2
+
+Skipping image OS validation for hb__962ff51bc5ca9bee60e74bfa880c7adc: docker inspect returned 1

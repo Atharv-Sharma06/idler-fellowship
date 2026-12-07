@@ -1,0 +1,973 @@
+"""The ``cb`` command line: one interface over the harness packages.
+
+Every command loads the project settings through :mod:`cascadebench.config`,
+so default directories and concurrency come from ``configs/default.toml``,
+``configs/local.toml`` and ``CASCADEBENCH__SECTION__KEY`` variables, never from
+constants here.  Exit codes are listed in :mod:`cascadebench.cli._common`
+and in ``docs/CLI.md``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import tomllib
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Annotated, Any
+
+import click
+import typer
+from typer.core import TyperCommand
+
+from cascadebench.cli import budget as budget_cli
+from cascadebench.cli._common import (
+    AGENT_WARNING,
+    EXIT_FAILED,
+    EXIT_INCOMPLETE,
+    EXIT_OK,
+    EXIT_USAGE,
+    CliError,
+    Refused,
+    confirm_typed,
+    echo,
+    handle_errors,
+    input_path,
+    load_cli_settings,
+    load_experiment,
+    output_path,
+    rename_experiment,
+    stdin_is_tty,
+    warn,
+)
+
+__all__ = ["app", "validation_exit_code"]
+
+app = typer.Typer(
+    name="cb",
+    help=(
+        "CascadeBench: generate, validate, run and analyse agentic benchmark tasks on this"
+        " workstation. Every command is free unless it says otherwise; paid runs need a budget"
+        " authorization recorded by the budget owner. Exit codes: 0 ok, 1 failed, 2 usage"
+        " (cb validate: incomplete), 3 refused by a safety rail, 4 run incomplete."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+    rich_markup_mode=None,
+    pretty_exceptions_enable=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+app.add_typer(budget_cli.app, name="budget")
+
+_PASSTHROUGH: dict[str, Any] = {"allow_extra_args": True, "ignore_unknown_options": True}
+
+
+# --------------------------------------------------------------------------- pass-through helpers
+
+
+def _call_main(main: Callable[[Sequence[str]], int], argv: Sequence[str]) -> int:
+    """Run an argparse ``main(argv)`` and return its exit status (``--help`` included)."""
+    try:
+        code: Any = main(list(argv))
+    except SystemExit as exc:
+        code = exc.code
+    if code is None:
+        return EXIT_OK
+    if isinstance(code, int):
+        return code
+    warn(str(code))
+    return EXIT_FAILED
+
+
+def _passthrough(
+    target: typer.Typer,
+    name: str,
+    module: str,
+    loader: Callable[[], Callable[..., int]],
+    prefix: Sequence[str],
+    summary: str,
+) -> None:
+    """Register ``name`` on ``target`` as a pass-through to ``module``'s argparse ``main``."""
+    shown = " ".join(["python -m", module, *prefix])
+    help_text = f"{summary} Takes every option of `{shown}`; --help shows them."
+
+    @target.command(name=name, help=help_text, context_settings=_PASSTHROUGH, add_help_option=False)
+    def command(ctx: typer.Context) -> None:
+        raise typer.Exit(_call_main(loader(), [*prefix, *ctx.args]))
+
+
+def _hardware_main() -> Callable[..., int]:
+    from cascadebench.hardware import main
+
+    return main
+
+
+def _generate_main() -> Callable[..., int]:
+    from cascadebench.generate.__main__ import main
+
+    return main
+
+
+def _profiling_main() -> Callable[..., int]:
+    from cascadebench.profiling.cli import main
+
+    return main
+
+
+_passthrough(
+    app,
+    "diagnose",
+    "cascadebench.hardware",
+    _hardware_main,
+    (),
+    "Hardware and software report (exit 1 when an expectation fails).",
+)
+
+generate_app = typer.Typer(
+    help="Task generation (cascadebench.generate): families, generate, verify, crosscheck,"
+    " mark-used, public, mtimes. Each subcommand passes its options through; use"
+    " `cb generate SUBCOMMAND --help`.",
+    no_args_is_help=True,
+    rich_markup_mode=None,
+)
+for _name, _summary in (
+    ("families", "List the known task families."),
+    ("generate", "Generate instances of a family into an output root."),
+    ("verify", "Regenerate and check every instance of a manifest."),
+    ("crosscheck", "Check byte-identical output across Python interpreters."),
+    ("mark-used", "Mark an instance as used (it can then never change)."),
+    ("public", "Write the publishable view of a manifest."),
+    ("mtimes", "Re-apply content-derived modification times to a directory."),
+):
+    _passthrough(generate_app, _name, "cascadebench.generate", _generate_main, (_name,), _summary)
+app.add_typer(generate_app, name="generate")
+
+profile_app = typer.Typer(
+    help="Concurrency profiling (cascadebench.profiling): sweep, recommend, rate-limit, sample,"
+    " tasks. Each subcommand passes its options through; use `cb profile SUBCOMMAND --help`."
+    " scripts/profile_concurrency.sh remains the recommended wrapper for the full sweep.",
+    no_args_is_help=True,
+    rich_markup_mode=None,
+)
+for _name, _summary in (
+    ("sweep", "Run or resume a concurrency sweep (oracle/nop only; free)."),
+    ("recommend", "Recompute a finished sweep's recommendation with other criteria."),
+    ("rate-limit", "Concurrency allowed by provider rate limits (pure arithmetic)."),
+    ("sample", "Record resource samples for a while (no Harbor)."),
+    ("tasks", "Generate or check the synthetic profiling tasks."),
+):
+    _passthrough(profile_app, _name, "cascadebench.profiling", _profiling_main, (_name,), _summary)
+app.add_typer(profile_app, name="profile")
+
+
+# --------------------------------------------------------------------------- doctor
+
+
+@app.command()
+@handle_errors
+def doctor(
+    json_out: Annotated[bool, typer.Option("--json", help="Print the checks as JSON.")] = False,
+    leftovers: Annotated[
+        bool,
+        typer.Option(
+            "--leftovers/--no-leftovers",
+            help="Look for orphaned Compose projects and stale Harbor temp dirs.",
+        ),
+    ] = True,
+    min_free_repo_gib: Annotated[
+        float, typer.Option(help="Fail below this much free space on the repository filesystem.")
+    ] = 5.0,
+    min_free_tmp_gib: Annotated[
+        float, typer.Option(help="Fail below this much free space in /tmp.")
+    ] = 1.0,
+) -> None:
+    """Quick health check: Docker, the pinned Harbor, the shell environment, free space,
+    leftovers, and credentials visible in this shell (names only). Exit 1 on a hard problem."""
+    from dataclasses import asdict
+
+    from cascadebench.cli.doctor import run_checks
+
+    settings = load_cli_settings()
+    checks = run_checks(
+        settings,
+        check_leftovers=leftovers,
+        min_free_repo_gib=min_free_repo_gib,
+        min_free_tmp_gib=min_free_tmp_gib,
+    )
+    failed = [c for c in checks if c.status == "fail"]
+    if json_out:
+        echo(json.dumps({"ok": not failed, "checks": [asdict(c) for c in checks]}, indent=2))
+    else:
+        for check in checks:
+            echo(f"{check.status.upper():5} {check.name:24} {check.message}")
+        warned = sum(1 for c in checks if c.status == "warn")
+        echo(f"\n{len(failed)} fail, {warned} warn, {len(checks) - len(failed) - warned} ok")
+    if failed:
+        raise typer.Exit(EXIT_FAILED)
+
+
+# --------------------------------------------------------------------------- validate
+
+
+#: ``cb validate`` exits 64 on a usage error, like ``python -m cascadebench.validation``,
+#: because 2 means "incomplete" there.
+VALIDATE_EXIT_USAGE = 64
+
+
+def _usage_error_types() -> tuple[type[Exception], ...]:
+    # Typer 0.2x ships its own copy of click (typer._click); older versions use click itself.
+    types: list[type[Exception]] = [click.UsageError]
+    try:
+        from typer._click.exceptions import UsageError as VendoredUsageError
+    except ImportError:
+        pass
+    else:
+        types.append(VendoredUsageError)
+    return tuple(types)
+
+
+_USAGE_ERRORS = _usage_error_types()
+
+
+class _ValidateCommand(TyperCommand):
+    """Usage errors of ``cb validate`` exit 64 instead of 2 (2 means incomplete there)."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        try:
+            return super().parse_args(ctx, args)
+        except _USAGE_ERRORS as exc:
+            exc.exit_code = VALIDATE_EXIT_USAGE  # type: ignore[attr-defined]
+            raise
+
+
+def validation_exit_code(verdict: dict[str, Any], *, require_accepted: bool = False) -> int:
+    """0 = every gate the framework can evaluate passed; 1 = a gate failed; 2 = incomplete.
+
+    The same policy as ``python -m cascadebench.validation``
+    (``cascadebench.validation.report.exit_status``), derived from the
+    verdict.  Incomplete: an automatic gate was skipped or did not run
+    (``skipped``, including gates that produced no evidence), a gate of the
+    level was not evaluated (``not_evaluated``, e.g. a ``--gate`` selection),
+    the verdict says ``incomplete``, or the verdict is unknown.  PAID, HUMAN and
+    not-implemented gates are outstanding by design: ``pass-auto0`` gives 0,
+    unless ``require_accepted``, which makes it 2.
+    """
+    if verdict.get("verdict") == "fail" or verdict.get("failed"):
+        return 1
+    if (
+        verdict.get("verdict") == "incomplete"
+        or verdict.get("skipped")
+        or verdict.get("not_evaluated")
+    ):
+        return 2
+    if verdict.get("verdict") == "accepted":
+        return 0
+    if verdict.get("verdict") == "pass-auto0":
+        return 2 if require_accepted else 0
+    return 2
+
+
+def _print_validation(report: Any, *, verbose: bool, require_accepted: bool) -> int:
+    verdict = report.verdict()
+    code = validation_exit_code(verdict, require_accepted=require_accepted)
+    echo(
+        f"== {report.kind}: {report.subject.get('title')}  verdict: {verdict['verdict']}  (exit {code})"
+    )
+    for outcome in report.outcomes:
+        status = outcome.result.status.value
+        if not verbose and status in ("pass", "not_applicable"):
+            continue
+        cached = " (cached)" if outcome.cached else ""
+        echo(
+            f"  {outcome.gate.id:5} {status:15} {outcome.gate.title[:44]:44}"
+            f" {outcome.result.message[:110]}{cached}"
+        )
+    counts: dict[str, int] = {}
+    for outcome in report.outcomes:
+        counts[outcome.result.status.value] = counts.get(outcome.result.status.value, 0) + 1
+    cached = sum(1 for o in report.outcomes if o.cached)
+    echo(
+        "  counts: "
+        + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+        + f"; cached {cached}"
+    )
+    outstanding = verdict.get("outstanding", {})
+    if any(outstanding.values()):
+        echo(
+            "  outstanding by design: "
+            + "; ".join(f"{k} {', '.join(v)}" for k, v in outstanding.items() if v)
+        )
+    if verdict.get("not_evaluated"):
+        echo(f"  not evaluated: {', '.join(verdict['not_evaluated'])}")
+    return code
+
+
+@app.command(cls=_ValidateCommand)
+@handle_errors
+def validate(
+    task_dirs: Annotated[
+        list[Path], typer.Argument(metavar="TASK_DIR...", help="Task directories to validate.")
+    ],
+    docker: Annotated[
+        bool,
+        typer.Option(
+            "--docker/--no-docker",
+            help="Run the Docker gates (oracle and nop agents only, free). --no-docker runs the"
+            " static gates only.",
+        ),
+    ] = True,
+    static_only: Annotated[
+        bool, typer.Option("--static-only", help="Same as --no-docker.")
+    ] = False,
+    repeats: Annotated[
+        int | None, typer.Option(min=1, help="R: oracle and nop trials per task (default 3).")
+    ] = None,
+    gate: Annotated[
+        list[str] | None, typer.Option("--gate", help="Evaluate only this gate (repeatable).")
+    ] = None,
+    report_dir: Annotated[
+        Path | None, typer.Option(help="Write <stem>.json and <stem>.md reports here.")
+    ] = None,
+    report_stem: Annotated[
+        str | None, typer.Option(help="Report file stem (default: the task directory name).")
+    ] = None,
+    benchmark: Annotated[
+        bool, typer.Option("--benchmark", help="Also evaluate the benchmark gates over the tasks.")
+    ] = False,
+    concurrency: Annotated[
+        int | None,
+        typer.Option(min=1, help="Docker trials at once (default: settings concurrency.trials)."),
+    ] = None,
+    job_prefix: Annotated[str | None, typer.Option(help="Prefix of Harbor job names.")] = None,
+    no_cache: Annotated[
+        bool, typer.Option("--no-cache", help="Neither read nor write the cache.")
+    ] = False,
+    cache_dir: Annotated[
+        Path | None, typer.Option(help="Gate cache (default: <settings cache>/validation).")
+    ] = None,
+    work_dir: Annotated[
+        Path | None,
+        typer.Option(help="Harbor jobs, snapshots, TMPDIR (default: .scratch/validation)."),
+    ] = None,
+    controls_dir: Annotated[
+        Path | None, typer.Option(help="Negative controls root (default: controls/).")
+    ] = None,
+    settings_file: Annotated[
+        Path | None, typer.Option(help="TOML file of validation settings.")
+    ] = None,
+    set_: Annotated[
+        list[str] | None,
+        typer.Option("--set", help="KEY=VALUE validation setting, JSON value (repeatable)."),
+    ] = None,
+    require_accepted: Annotated[
+        bool,
+        typer.Option(
+            "--require-accepted",
+            help="Exit 0 only for the verdict accepted (nothing outstanding); pass-auto0 gives 2.",
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("-v", "--verbose", help="List passing gates too.")
+    ] = False,
+) -> None:
+    """Run the acceptance gates on task directories. Exit 0 when every gate the framework can
+    evaluate passed (PAID/HUMAN gates stay outstanding), 1 when a gate failed, 2 when the
+    result is incomplete (a gate skipped, not run or not evaluated), 64 on a usage error."""
+    from pydantic import ValidationError
+
+    from cascadebench.validation import ValidationSettings, Validator
+
+    settings = load_cli_settings()
+    root = settings.root
+    data: dict[str, Any] = {}
+    if settings_file is not None:
+        try:
+            data.update(
+                tomllib.loads(input_path(settings_file, settings).read_text(encoding="utf-8"))
+            )
+        except tomllib.TOMLDecodeError as exc:
+            raise CliError(f"{settings_file}: not TOML: {exc}", VALIDATE_EXIT_USAGE) from exc
+    for assignment in set_ or []:
+        key, sep, value = assignment.partition("=")
+        if not sep:
+            raise CliError(f"--set expects KEY=VALUE, got {assignment!r}", VALIDATE_EXIT_USAGE)
+        try:
+            data[key.strip()] = json.loads(value)
+        except ValueError:
+            data[key.strip()] = value
+    if repeats is not None:
+        data["repeats"] = repeats
+    data["n_concurrent"] = concurrency if concurrency is not None else settings.concurrency.trials
+    if job_prefix is not None:
+        data["job_prefix"] = job_prefix
+    try:
+        vsettings = ValidationSettings.model_validate(data)
+    except ValidationError as exc:
+        raise CliError(f"invalid validation settings: {exc}", VALIDATE_EXIT_USAGE) from exc
+    from cascadebench.validation import REGISTRY, Level
+
+    level = Level.BENCHMARK if benchmark else Level.TASK
+    for gate_id in gate or []:
+        if gate_id not in REGISTRY:
+            raise CliError(f"unknown gate id {gate_id!r}", VALIDATE_EXIT_USAGE)
+        if REGISTRY.get(gate_id).level is not level:
+            raise CliError(f"--gate {gate_id} is not a {level.value} gate", VALIDATE_EXIT_USAGE)
+    paths = [input_path(p, settings) for p in task_dirs]
+    validator = Validator(
+        vsettings,
+        root=root,
+        work_dir=output_path(work_dir) if work_dir else root / ".scratch" / "validation",
+        cache_dir=None
+        if no_cache
+        else (output_path(cache_dir) if cache_dir else settings.paths.cache / "validation"),
+        controls_dir=input_path(controls_dir, settings) if controls_dir else root / "controls",
+        docker=docker and not static_only,
+        log=warn,
+    )
+    codes: list[int] = []
+    task_reports = []
+    for path in paths:
+        # With --benchmark, --gate selects benchmark gates and every task gate runs.
+        report = validator.validate_task(path, None if benchmark else (gate or None))
+        task_reports.append(report)
+        codes.append(_print_validation(report, verbose=verbose, require_accepted=require_accepted))
+        if report_dir is not None:
+            stem = report_stem if report_stem and len(paths) == 1 else path.name
+            json_path, md_path = report.write(output_path(report_dir), stem)
+            echo(f"  wrote {md_path} and {json_path}")
+    if benchmark:
+        report = validator.validate_benchmark(paths, gate or None, task_reports)
+        codes.append(_print_validation(report, verbose=verbose, require_accepted=require_accepted))
+        if report_dir is not None:
+            json_path, md_path = report.write(output_path(report_dir), report_stem or "benchmark")
+            echo(f"  wrote {md_path} and {json_path}")
+    code = 1 if 1 in codes else (2 if 2 in codes else 0)
+    raise typer.Exit(code)
+
+
+# --------------------------------------------------------------------------- run / resume
+
+
+def _say(line: str) -> None:
+    echo(f"[{time.strftime('%H:%M:%S')}] {line}")
+
+
+def _docker_reachable() -> str | None:
+    """None if Docker answers, else why not."""
+    from cascadebench.cli.doctor import _run
+
+    code, out, err = _run(["docker", "info", "--format", "{{.ServerVersion}}"], 20.0)
+    if code == 0 and out.strip():
+        return None
+    return (err or out).strip()[-300:] or f"docker info exited {code}"
+
+
+def _ledger(path: Path | None) -> Any:
+    if path is None:
+        return None
+    from cascadebench.budget import Ledger
+
+    return Ledger(output_path(path))
+
+
+def _paid_rails(
+    spec: Any,
+    *,
+    settings: Any,
+    run_dir: Path | None,
+    concurrency: int | None,
+    ledger: Any,
+    yes_i_am_the_user: bool,
+) -> None:
+    """Refuse a paid run unless a ledger with a passing gate and a typed confirmation exist."""
+    from cascadebench import runner
+
+    paid = [c.id for c in spec.conditions if c.paid]
+    if ledger is None:
+        raise Refused(
+            f"experiment {spec.name!r} has paid condition(s) {', '.join(paid)}: give --ledger PATH."
+            " The runner refuses every paid batch unless the budget owner has recorded an"
+            " authorization for this experiment on that ledger. Nothing was launched."
+        )
+    planned = runner.plan(
+        spec, settings=settings, run_dir=run_dir, concurrency=concurrency, ledger=ledger
+    )
+    echo(planned.render())
+    if not planned.gate.startswith("would pass"):
+        raise Refused(f"budget gate: {planned.gate}. Nothing was launched or written.")
+    echo(
+        f"\nThis launches PAID trials of {spec.name!r}; reserved upper estimate {planned.upper_total} USD."
+    )
+    confirm_typed(spec.name, what="the experiment name", yes_i_am_the_user=yes_i_am_the_user)
+
+
+def _report_run(report: Any) -> int:
+    for batch in report.batches:
+        statuses = ", ".join(f"{k} {v}" for k, v in sorted(batch.statuses.items())) or "none"
+        extra = " (recovered)" if batch.recovered else ""
+        orphans = f"; orphans removed {len(batch.orphans_removed)}" if batch.orphans_removed else ""
+        echo(
+            f"  batch {batch.job_name}{extra}: {batch.n_units} unit(s); {statuses};"
+            f" completed {batch.completed}, retried {batch.retried}{orphans}"
+        )
+    states = ", ".join(f"{k} {v}" for k, v in sorted(report.states.items()))
+    echo(f"run directory {report.run_dir}")
+    echo(f"units: {states}")
+    if report.complete:
+        echo("complete: every unit has its accepted result")
+        echo(f"next: cb analyze {report.run_dir} --pair A:B")
+        return EXIT_OK
+    echo(
+        f"INCOMPLETE ({report.stop_reason or 'not finished'}); continue with: cb resume {report.run_dir}"
+    )
+    return EXIT_INCOMPLETE
+
+
+def _run_errors(func: Callable[[], Any]) -> Any:
+    from cascadebench.budget import BudgetError, SpendNotAuthorized
+    from cascadebench.harbor import EnvFileError
+    from cascadebench.runner import (
+        RunLockedError,
+        RunnerError,
+        SnapshotError,
+        SpecError,
+        TaskSetError,
+    )
+
+    try:
+        return func()
+    except SpendNotAuthorized as exc:
+        raise Refused(f"budget gate: {exc}") from exc
+    except RunLockedError as exc:
+        raise CliError(f"{exc}; see `cb status` and `cb stop`") from exc
+    except (RunnerError, SnapshotError, TaskSetError, SpecError, EnvFileError, BudgetError) as exc:
+        raise CliError(f"{type(exc).__name__}: {exc}") from exc
+
+
+_LEDGER_HELP = "Budget ledger file; required for paid conditions (never needed for free ones)."
+_YES_HELP = "Allow the typed confirmation of a PAID run from a non-terminal stdin. " + AGENT_WARNING
+
+
+@app.command()
+@handle_errors
+def run(
+    spec_file: Annotated[Path, typer.Argument(metavar="SPEC.toml", help="Experiment spec (TOML).")],
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run", help="Print the plan, Harbor commands and cost; launch and write nothing."
+        ),
+    ] = False,
+    concurrency: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Harbor -n for this invocation (default: spec, else settings concurrency.trials).",
+        ),
+    ] = None,
+    run_dir: Annotated[
+        Path | None,
+        typer.Option(help="Run directory (default: <settings jobs>/<experiment name>)."),
+    ] = None,
+    name: Annotated[
+        str | None,
+        typer.Option(help="Override the experiment name (job-name prefix and ledger experiment)."),
+    ] = None,
+    ledger: Annotated[Path | None, typer.Option(help=_LEDGER_HELP)] = None,
+    max_batches: Annotated[
+        int | None, typer.Option(min=1, help="Launch at most this many batches, then stop.")
+    ] = None,
+    yes_i_am_the_user: Annotated[bool, typer.Option("--yes-i-am-the-user", help=_YES_HELP)] = False,
+) -> None:
+    """Run an experiment (or continue it in the same run directory). Ctrl-C or `cb stop` stops
+    gracefully; `cb resume` continues. Exit 0 complete, 4 stopped early, 3 refused."""
+    from cascadebench import runner
+
+    settings = load_cli_settings()
+    spec = load_experiment(input_path(spec_file, settings))
+    if name is not None:
+        spec = rename_experiment(spec, name)
+    directory = output_path(run_dir) if run_dir is not None else None
+    ledger_obj = _ledger(ledger)
+    if dry_run:
+        report = _run_errors(
+            lambda: runner.run(
+                spec,
+                run_dir=directory,
+                settings=settings,
+                concurrency=concurrency,
+                dry_run=True,
+                ledger=ledger_obj,
+                echo=echo,
+            )
+        )
+        echo(
+            f"\ndry run: nothing was launched or written (run directory would be {report.run_dir})"
+        )
+        raise typer.Exit(EXIT_OK)
+    if spec.paid:
+        _run_errors(
+            lambda: _paid_rails(
+                spec,
+                settings=settings,
+                run_dir=directory,
+                concurrency=concurrency,
+                ledger=ledger_obj,
+                yes_i_am_the_user=yes_i_am_the_user,
+            )
+        )
+    problem = _docker_reachable()
+    if problem is not None:
+        raise CliError(
+            f"Docker is not reachable ({problem}); start Docker Desktop. Nothing was launched."
+        )
+    report = _run_errors(
+        lambda: runner.run(
+            spec,
+            run_dir=directory,
+            settings=settings,
+            concurrency=concurrency,
+            ledger=ledger_obj,
+            max_batches=max_batches,
+            install_signal_handlers=True,
+            echo=_say,
+        )
+    )
+    raise typer.Exit(_report_run(report))
+
+
+def _run_dir(path: Path, settings: Any) -> Path:
+    directory = input_path(path, settings)
+    if not (directory / "spec.json").is_file():
+        raise CliError(f"{directory} is not a run directory (no spec.json)")
+    return directory
+
+
+@app.command()
+@handle_errors
+def resume(
+    run_dir: Annotated[Path, typer.Argument(help="Run directory to continue.")],
+    concurrency: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Harbor -n for this invocation (default: spec, else settings concurrency.trials).",
+        ),
+    ] = None,
+    ledger: Annotated[Path | None, typer.Option(help=_LEDGER_HELP)] = None,
+    max_batches: Annotated[
+        int | None, typer.Option(min=1, help="Launch at most this many batches, then stop.")
+    ] = None,
+    yes_i_am_the_user: Annotated[bool, typer.Option("--yes-i-am-the-user", help=_YES_HELP)] = False,
+) -> None:
+    """Continue a run directory with its frozen spec: recover open batches (orphan sweep,
+    reconciliation), then run every unit still without an accepted result."""
+    from cascadebench import runner
+    from cascadebench.runner.layout import read_json
+
+    settings = load_cli_settings()
+    directory = _run_dir(run_dir, settings)
+    spec = runner.ExperimentSpec.model_validate(read_json(directory / "spec.json"))
+    ledger_obj = _ledger(ledger)
+    if spec.paid:
+        _run_errors(
+            lambda: _paid_rails(
+                spec,
+                settings=settings,
+                run_dir=directory,
+                concurrency=concurrency,
+                ledger=ledger_obj,
+                yes_i_am_the_user=yes_i_am_the_user,
+            )
+        )
+    problem = _docker_reachable()
+    if problem is not None:
+        raise CliError(
+            f"Docker is not reachable ({problem}); start Docker Desktop. Nothing was launched."
+        )
+    report = _run_errors(
+        lambda: runner.resume(
+            directory,
+            settings=settings,
+            concurrency=concurrency,
+            ledger=ledger_obj,
+            max_batches=max_batches,
+            install_signal_handlers=True,
+            echo=_say,
+        )
+    )
+    raise typer.Exit(_report_run(report))
+
+
+@app.command()
+@handle_errors
+def status(
+    run_dir: Annotated[Path, typer.Argument(help="Run directory.")],
+    json_out: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+) -> None:
+    """Read-only summary of a run directory (no lock taken): journal states, accepted
+    statuses, per-condition means over valid rewards, batches, and whether a runner is live."""
+    from dataclasses import asdict
+
+    from cascadebench import runner
+    from cascadebench.cli.runs import find_runner, format_status
+
+    settings = load_cli_settings()
+    directory = _run_dir(run_dir, settings)
+    current = runner.status(directory)
+    live = find_runner(directory)
+    if json_out:
+        data = asdict(current)
+        data["runner"] = asdict(live)
+        echo(json.dumps(data, indent=2, default=str))
+    else:
+        echo(format_status(current, live))
+
+
+@app.command()
+@handle_errors
+def stop(
+    run_dir: Annotated[Path, typer.Argument(help="Run directory whose runner should stop.")],
+    wait: Annotated[
+        bool, typer.Option("--wait/--no-wait", help="Wait until the runner has exited.")
+    ] = True,
+    timeout: Annotated[
+        float, typer.Option(min=1, help="Seconds to wait (Harbor's teardown can take minutes).")
+    ] = 600.0,
+) -> None:
+    """Stop a running `cb run`/`cb resume` gracefully. Writes the runner's stop request
+    (cascadebench.runner.request_stop); the runner notices it within seconds, gives the
+    running batch one SIGINT, Harbor tears its containers down, the batch is reconciled and
+    no further batch starts. Continue later with `cb resume`. No signal is sent from here, so
+    a stop can never become a second Ctrl-C during Harbor's teardown."""
+    from cascadebench.cli.runs import find_runner
+    from cascadebench.runner import request_stop
+
+    settings = load_cli_settings()
+    directory = _run_dir(run_dir, settings)
+    found = find_runner(directory)
+    if not found.running or found.pid is None:
+        echo(f"no runner is working on {directory} ({found.how}); nothing to stop")
+        raise typer.Exit(EXIT_OK)
+    request_stop(directory, reason="cb stop")
+    echo(f"stop requested for runner pid {found.pid}")
+    if not wait:
+        raise typer.Exit(EXIT_OK)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not find_runner(directory).running:
+            echo("runner exited; continue with: cb resume " + str(directory))
+            raise typer.Exit(EXIT_OK)
+        time.sleep(1.0)
+    raise CliError(
+        f"runner pid {found.pid} still running after {timeout:g} s; Harbor's teardown may still be"
+        " in progress. Check `cb status`; do not send a second signal to Harbor."
+    )
+
+
+# --------------------------------------------------------------------------- analyze
+
+
+@app.command()
+@handle_errors
+def analyze(
+    run_dir: Annotated[Path, typer.Argument(help="Run directory (reads results.jsonl).")],
+    pair: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pair", help="Paired comparison FIRST:SECOND (repeatable; the adjusted family)."
+        ),
+    ] = None,
+    invalid_policy: Annotated[
+        str | None,
+        typer.Option(
+            help="exclude or count_as_zero for unusable trials; required when there are any."
+        ),
+    ] = None,
+    unpaired: Annotated[
+        str, typer.Option(help="error or drop tasks missing from one condition.")
+    ] = "error",
+    adjustment: Annotated[
+        str, typer.Option(help="holm, bh or by (p-value adjustment over the pairs).")
+    ] = "holm",
+    confidence: Annotated[
+        float, typer.Option(min=0.5, max=0.9999, help="Interval confidence level.")
+    ] = 0.95,
+    seed: Annotated[
+        int | None,
+        typer.Option(
+            help="Override the seed (default: derived from the run's spec hash; recorded)."
+        ),
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option(help="Write the JSON report here (default: <run_dir>/analysis.json)."),
+    ] = None,
+    allow_incomplete: Annotated[
+        bool, typer.Option("--allow-incomplete", help="Analyse a run that is not complete.")
+    ] = False,
+) -> None:
+    """Analyse a run with cascadebench.stats.evaluation_report: per-condition means with
+    task-clustered intervals and paired comparisons, using a seeded numpy Generator."""
+    import numpy as np
+
+    from cascadebench import runner
+    from cascadebench.cli.runs import (
+        ANALYSIS_FORMAT,
+        SEED_NAMESPACE,
+        analysis_seed,
+        parse_pairs,
+        read_results,
+        render_analysis,
+        utc_now_text,
+    )
+    from cascadebench.harbor import harbor_version
+    from cascadebench.runner.layout import read_json
+    from cascadebench.stats import evaluation_report
+
+    settings = load_cli_settings()
+    directory = _run_dir(run_dir, settings)
+    if invalid_policy not in (None, "exclude", "count_as_zero"):
+        raise CliError("--invalid-policy must be exclude or count_as_zero", EXIT_USAGE)
+    if unpaired not in ("error", "drop"):
+        raise CliError("--unpaired must be error or drop", EXIT_USAGE)
+    if adjustment not in ("holm", "bh", "by"):
+        raise CliError("--adjustment must be holm, bh or by", EXIT_USAGE)
+    pairs = parse_pairs(pair or [])
+    spec = runner.ExperimentSpec.model_validate(read_json(directory / "spec.json"))
+    current = runner.status(directory)
+    if not current.complete and not allow_incomplete:
+        raise CliError(
+            f"the run is not complete ({dict(current.states)}); finish it with `cb resume` or pass"
+            " --allow-incomplete (missing attempts are then reported as absent)"
+        )
+    records, digest = read_results(directory)
+    if not records:
+        raise CliError(f"{directory / 'results.jsonl'} holds no results yet")
+    if seed is None:
+        used_seed = analysis_seed(current.spec_hash)
+        derivation = f"cascadebench.seeds.derive_seed(int(spec_hash, 16), {', '.join(repr(s) for s in SEED_NAMESPACE)})"
+    else:
+        used_seed = seed
+        derivation = "given with --seed"
+    try:
+        report = evaluation_report(
+            records,
+            pairs,
+            rng=np.random.default_rng(used_seed),
+            invalid_policy=invalid_policy,  # type: ignore[arg-type]
+            unpaired=unpaired,  # type: ignore[arg-type]
+            expected_attempts=spec.attempts,
+            confidence=confidence,
+            adjustment=adjustment,  # type: ignore[arg-type]
+        )
+    except (ValueError, TypeError) as exc:
+        raise CliError(f"{type(exc).__name__}: {exc}") from exc
+    document = {
+        "format": ANALYSIS_FORMAT,
+        "generated_at": utc_now_text(),
+        "experiment": spec.name,
+        "run_dir": str(directory),
+        "spec_hash": current.spec_hash,
+        "complete": current.complete,
+        "results_file": str(directory / "results.jsonl"),
+        "results_sha256": digest,
+        "n_records": len(records),
+        "attempts_planned": spec.attempts,
+        "pairs": [list(p) for p in pairs],
+        "rng": {
+            "generator": "numpy.random.default_rng (PCG64)",
+            "seed": used_seed,
+            "derivation": derivation,
+        },
+        "harbor_version": harbor_version(),
+        "report": report.to_dict(),
+    }
+    target = output_path(out) if out is not None else directory / "analysis.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    tmp.replace(target)
+    echo(render_analysis(document))
+    echo(f"\nwrote {target}")
+
+
+# --------------------------------------------------------------------------- cleanup
+
+
+@app.command()
+@handle_errors
+def cleanup(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="List what would be removed; remove nothing.")
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", help="Do not ask for confirmation (required when stdin is not a terminal)."
+        ),
+    ] = False,
+    min_age_minutes: Annotated[
+        float, typer.Option(min=0, help="Never remove leftovers younger than this.")
+    ] = 5.0,
+    include_unmatched: Annotated[
+        bool,
+        typer.Option(
+            "--include-unmatched",
+            help="Also remove projects whose labels point into the repository but whose trial"
+            " directory no longer exists.",
+        ),
+    ] = False,
+) -> None:
+    """List and remove orphaned Harbor Compose projects and stale Harbor temp dirs that belong
+    to this project only (never other projects' resources, never prune)."""
+    from cascadebench.cli.cleanup import remove_leftovers, scan_leftovers
+
+    settings = load_cli_settings()
+    root = settings.root
+    scan = scan_leftovers(
+        root, [settings.paths.jobs, root / ".scratch"], min_age_s=min_age_minutes * 60
+    )
+    if scan.docker_error is not None:
+        raise CliError(f"Docker is not reachable: {scan.docker_error}")
+    projects = scan.removable_projects(include_unmatched=include_unmatched)
+    temp_dirs = scan.stale_temp_dirs
+    echo(f"Compose projects to remove: {len(projects)}")
+    for item in projects:
+        p = item.project
+        echo(
+            f"  {p.name}: {len(p.containers)} container(s), {len(p.networks)} network(s),"
+            f" {len(p.images)} image(s); {item.reason}; trial {item.trial_dir}"
+        )
+    echo(f"stale Harbor temp dirs to remove: {len(temp_dirs)}")
+    for item in temp_dirs:
+        echo(f"  {item.path} ({', '.join(item.files)})")
+    kept = [p for p in scan.projects if p.verdict in ("in-use", "too-young")]
+    kept += [p for p in scan.projects if p.verdict == "unmatched" and not include_unmatched]
+    if kept:
+        echo(f"kept (in use, too young or unmatched): {len(kept)}")
+        for item in kept:
+            echo(f"  {item.project.name}: {item.verdict}: {item.reason}")
+    kept_dirs = [d for d in scan.temp_dirs if d.verdict in ("in-use", "too-young")]
+    if kept_dirs:
+        echo(f"temp dirs kept (in use or too young): {len(kept_dirs)}")
+    foreign = sum(1 for p in scan.projects if p.verdict == "foreign")
+    echo(f"not this project's (never touched): {foreign} Compose project(s)")
+    if dry_run or (not projects and not temp_dirs):
+        if not projects and not temp_dirs:
+            echo("nothing to remove")
+        raise typer.Exit(EXIT_OK)
+    if not yes:
+        if not stdin_is_tty():
+            raise Refused("stdin is not a terminal: pass --yes to remove, or --dry-run to list")
+        answer = typer.prompt("Remove the listed projects and directories? Type yes", default="no")
+        if answer.strip() != "yes":
+            raise Refused("not confirmed; nothing was removed")
+    removed, errors = remove_leftovers(projects, temp_dirs)
+    for item in removed:
+        echo(f"removed {item}")
+    for error in errors:
+        warn(f"error: {error}")
+    if errors:
+        raise typer.Exit(EXIT_FAILED)

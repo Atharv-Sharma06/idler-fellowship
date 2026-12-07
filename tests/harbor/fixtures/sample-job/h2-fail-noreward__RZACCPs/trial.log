@@ -1,0 +1,3 @@
+Skipping image OS validation for hb__8b9304490779ac5d177d6d81fbe04427: docker inspect returned 1
+Collecting main service artifacts
+Trial h2-fail-noreward__RZACCPs failed: No reward file found at .scratch/h2/jobs/misc-oracle/h2-fail-noreward__RZACCPs/verifier/reward.txt or .scratch/h2/jobs/misc-oracle/h2-fail-noreward__RZACCPs/verifier/reward.json

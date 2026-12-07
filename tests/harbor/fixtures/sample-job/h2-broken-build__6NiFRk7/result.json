@@ -1,0 +1,114 @@
+{
+    "schema_version": 1,
+    "id": "d03853cf-1197-4315-81d8-8578dc52190d",
+    "task_name": "h2-broken-build",
+    "trial_name": "h2-broken-build__6NiFRk7",
+    "trial_uri": "file:///home/atharv/projects/CascadeBench/.scratch/h2/jobs/retry-broken/h2-broken-build__6NiFRk7",
+    "task_id": {
+        "path": ".scratch/h2/tasks/broken/h2-broken-build"
+    },
+    "source": "broken",
+    "task_checksum": "f6bc9d2919730306b7055233f0a71c90ef05626ec25ca4a116b5c22aeec5814e",
+    "config": {
+        "schema_version": 1,
+        "task": {
+            "path": ".scratch/h2/tasks/broken/h2-broken-build",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "broken"
+        },
+        "trial_name": "h2-broken-build__6NiFRk7",
+        "trials_dir": ".scratch/h2/jobs/retry-broken",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "oracle",
+            "import_path": null,
+            "model_name": null,
+            "base_url": null,
+            "model_api_key_name": null,
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "record": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "override_error_policy": {},
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "2548d90a-8b0b-4e50-ae1f-afa14b4640ea",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "oracle",
+        "version": "1.0.0",
+        "model_info": null
+    },
+    "agent_result": null,
+    "verifier_result": null,
+    "verifier_environment_mode": "shared",
+    "exception_info": {
+        "exception_type": "RuntimeError",
+        "exception_message": "Docker compose command failed for environment h2-broken-build. Command: docker compose --project-name h2-broken-build__6nifrk7__env --project-directory /home/atharv/projects/CascadeBench/.scratch/h2/tasks/broken/h2-broken-build/environment -f /tmp/tmpes7iew56/h2-broken-build__6NiFRk7__env-docker-compose-resources.json -f /home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker-compose-build.yaml -f /tmp/tmpg_w1bxlo/docker-compose-environment.json -f /tmp/tmpdcgyv9dp/docker-compose-mounts.json build. Return code: 1. Stdout:  Image h2-broken-build__6nifrk7__env-main Building \n#1 [internal] load local bake definitions\n#1 reading from stdin 662B done\n#1 DONE 0.0s\n\n#2 [internal] load build definition from Dockerfile\n#2 transferring dockerfile: 90B done\n#2 DONE 0.0s\n\n#3 [internal] load metadata for localhost:1/h2-does-not-exist:nope\n#3 ERROR: failed to do request: Head \"https://localhost:1/v2/h2-does-not-exist/manifests/nope\": dial tcp [::1]:1: i/o timeout\n------\n > [internal] load metadata for localhost:1/h2-does-not-exist:nope:\n------\nDockerfile:1\n\n--------------------\n\n   1 | >>> FROM localhost:1/h2-does-not-exist:nope\n\n   2 |     WORKDIR /app\n\n   3 |     \n\n--------------------\n\nfailed to solve: DeadlineExceeded: localhost:1/h2-does-not-exist:nope: failed to resolve source metadata for localhost:1/h2-does-not-exist:nope: failed to do request: Head \"https://localhost:1/v2/h2-does-not-exist/manifests/nope\": dial tcp [::1]:1: i/o timeout\n\n. Stderr: None. ",
+        "exception_traceback": "Traceback (most recent call last):\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py\", line 614, in run\n    await self._prepare()\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py\", line 657, in _prepare\n    await self._setup_agent_environment()\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py\", line 1895, in _setup_agent_environment\n    await self._start_agent_environment()\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py\", line 1901, in _start_agent_environment\n    await asyncio.wait_for(\n    ...<4 lines>...\n    )\n  File \"/home/atharv/.local/share/uv/python/cpython-3.13.18-linux-x86_64-gnu/lib/python3.13/asyncio/tasks.py\", line 514, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py\", line 1108, in start\n    await self._run_docker_compose_command([\"build\"])\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py\", line 808, in _run_docker_compose_command\n    raise RuntimeError(\n    ...<5 lines>...\n    )\nRuntimeError: Docker compose command failed for environment h2-broken-build. Command: docker compose --project-name h2-broken-build__6nifrk7__env --project-directory /home/atharv/projects/CascadeBench/.scratch/h2/tasks/broken/h2-broken-build/environment -f /tmp/tmpes7iew56/h2-broken-build__6NiFRk7__env-docker-compose-resources.json -f /home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker-compose-build.yaml -f /tmp/tmpg_w1bxlo/docker-compose-environment.json -f /tmp/tmpdcgyv9dp/docker-compose-mounts.json build. Return code: 1. Stdout:  Image h2-broken-build__6nifrk7__env-main Building \n#1 [internal] load local bake definitions\n#1 reading from stdin 662B done\n#1 DONE 0.0s\n\n#2 [internal] load build definition from Dockerfile\n#2 transferring dockerfile: 90B done\n#2 DONE 0.0s\n\n#3 [internal] load metadata for localhost:1/h2-does-not-exist:nope\n#3 ERROR: failed to do request: Head \"https://localhost:1/v2/h2-does-not-exist/manifests/nope\": dial tcp [::1]:1: i/o timeout\n------\n > [internal] load metadata for localhost:1/h2-does-not-exist:nope:\n------\nDockerfile:1\n\n--------------------\n\n   1 | >>> FROM localhost:1/h2-does-not-exist:nope\n\n   2 |     WORKDIR /app\n\n   3 |     \n\n--------------------\n\nfailed to solve: DeadlineExceeded: localhost:1/h2-does-not-exist:nope: failed to resolve source metadata for localhost:1/h2-does-not-exist:nope: failed to do request: Head \"https://localhost:1/v2/h2-does-not-exist/manifests/nope\": dial tcp [::1]:1: i/o timeout\n\n. Stderr: None. \n",
+        "occurred_at": "2026-12-05T21:27:58.578262Z",
+        "policy": {
+            "should_retry": true,
+            "should_grade": true,
+            "has_valid_reward": true
+        }
+    },
+    "started_at": "2026-12-05T21:27:28.057235Z",
+    "finished_at": "2026-12-05T21:27:58.820566Z",
+    "environment_setup": {
+        "started_at": "2026-12-05T21:27:28.058413Z",
+        "finished_at": "2026-12-05T21:27:58.577336Z"
+    },
+    "agent_setup": null,
+    "agent_execution": null,
+    "verifier": null,
+    "step_results": null,
+    "reward_valid": false
+}

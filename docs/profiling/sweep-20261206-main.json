@@ -1,0 +1,724 @@
+{
+  "sweep_id": "sweep-20261206-main",
+  "representative": true,
+  "note": "",
+  "config": {
+    "task_paths": [
+      "/home/atharv/projects/CascadeBench/tasks/profiling/pf-cpu",
+      "/home/atharv/projects/CascadeBench/tasks/profiling/pf-io",
+      "/home/atharv/projects/CascadeBench/tasks/profiling/pf-mem"
+    ],
+    "results_dir": "/home/atharv/projects/CascadeBench/.scratch/prof/sweeps/sweep-20261206-main",
+    "agent": "oracle",
+    "levels": [
+      1,
+      2,
+      4,
+      6,
+      8,
+      12
+    ],
+    "trials_per_level": 24,
+    "repeats": 3,
+    "sweep_id": "sweep-20261206-main",
+    "job_prefix": "pf-sweep",
+    "jobs_dir": "/home/atharv/projects/CascadeBench/.scratch/prof/sweeps/sweep-20261206-main/jobs",
+    "tmp_dir": "/home/atharv/projects/CascadeBench/.scratch/prof/sweeps/sweep-20261206-main/tmp",
+    "expected_reward": 1.0,
+    "order": "alternating",
+    "seed": 0,
+    "sample_interval_s": 1.0,
+    "docker_interval_s": 5.0,
+    "docker_info_interval_s": 30.0,
+    "gpu_interval_s": 10.0,
+    "job_timeout_s": 3600.0,
+    "cooldown_s": 10.0,
+    "backend": "auto",
+    "representative": true,
+    "note": ""
+  },
+  "environment_at_start": {
+    "vm_memory_gib": 31.07,
+    "vm_memory_available_gib": 29.74,
+    "vm_cpus": 24,
+    "swap_used_mib": 197.9,
+    "load_average": "0.00 0.00 0.00",
+    "harbor_version": "0.28.0",
+    "containers_running_at_start": 0,
+    "docker_server_version": "29.9.2",
+    "harbor_api_backend": "cascadebench.harbor",
+    "settings_concurrency_trials": 4,
+    "static_capacity": {
+      "cpus_per_trial": 2.0,
+      "memory_mb_per_trial": 4096,
+      "by_memory": 5,
+      "by_cpu": 12
+    }
+  },
+  "levels": [
+    {
+      "level": 1,
+      "n_repeats": 3,
+      "throughput_values": [
+        2.9922,
+        2.9282,
+        2.9827
+      ],
+      "throughput_mean": 2.9677000000000002,
+      "throughput_sd": 0.03453621287865827,
+      "throughput_ci_low": 2.8819072911670878,
+      "throughput_ci_high": 3.0534927088329127,
+      "wall_s_values": [
+        481.247,
+        491.775,
+        482.785
+      ],
+      "wall_s_mean": 485.269,
+      "completed_per_min_mean": 2.9677000000000002,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 1.9947777777777778,
+          "p50": 1.937,
+          "p95": 2.19165,
+          "min": 1.806,
+          "max": 2.916
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 7.819152777777778,
+          "p50": 9.377500000000001,
+          "p95": 11.1034,
+          "min": 2.852,
+          "max": 11.256
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 6.319833333333333,
+          "p50": 6.266,
+          "p95": 6.565200000000001,
+          "min": 6.112,
+          "max": 8.649
+        },
+        "total": {
+          "n": 72,
+          "mean": 20.155902777777776,
+          "p50": 21.6485,
+          "p95": 23.5834,
+          "min": 14.9,
+          "max": 23.901
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 4.022,
+          "p50": 3.99,
+          "p95": 4.1447,
+          "min": 3.875,
+          "max": 5.281
+        }
+      },
+      "cpu_percent_p95": 6.8359999999999985,
+      "cpu_percent_max": 8.65,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 1.736328125,
+      "mem_used_p95_bytes": 2646326272.0,
+      "mem_used_peak_bytes": 2674290688.0,
+      "mem_used_increase_peak_bytes": 1152790528.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 9391388.305,
+      "disk_read_p95_bytes_per_s": 690018.9299999996,
+      "containers_peak": 1.0,
+      "docker_cpu_percent_peak": 100.39,
+      "docker_mem_peak_bytes": 1079110533.0,
+      "harbor_rss_peak_bytes": 558845952.0,
+      "harbor_processes_peak": 22.0,
+      "gpu_util_max": 23.0,
+      "speedup_vs_level1": 1.0,
+      "efficiency": 1.0
+    },
+    {
+      "level": 2,
+      "n_repeats": 3,
+      "throughput_values": [
+        5.6881,
+        5.6657,
+        5.6537
+      ],
+      "throughput_mean": 5.6691666666666665,
+      "throughput_sd": 0.017460049637195885,
+      "throughput_ci_low": 5.625793498913875,
+      "throughput_ci_high": 5.712539834419458,
+      "wall_s_values": [
+        253.16,
+        254.16,
+        254.698
+      ],
+      "wall_s_mean": 254.006,
+      "completed_per_min_mean": 5.6691666666666665,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 2.017333333333333,
+          "p50": 1.972,
+          "p95": 2.27155,
+          "min": 1.819,
+          "max": 2.374
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 7.884555555555555,
+          "p50": 9.3925,
+          "p95": 11.19075,
+          "min": 2.942,
+          "max": 11.352
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 6.390375000000001,
+          "p50": 6.343999999999999,
+          "p95": 6.6319,
+          "min": 6.178,
+          "max": 6.816
+        },
+        "total": {
+          "n": 72,
+          "mean": 20.36626388888889,
+          "p50": 21.795499999999997,
+          "p95": 23.81755,
+          "min": 15.248,
+          "max": 23.919
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 4.073972222222222,
+          "p50": 4.054,
+          "p95": 4.2679,
+          "min": 3.909,
+          "max": 4.31
+        }
+      },
+      "cpu_percent_p95": 11.365999999999998,
+      "cpu_percent_max": 12.95,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 4.34033203125,
+      "mem_used_p95_bytes": 2686309580.8,
+      "mem_used_peak_bytes": 2699190272.0,
+      "mem_used_increase_peak_bytes": 1166655488.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 403484232.505,
+      "disk_read_p95_bytes_per_s": 301507014.72999996,
+      "containers_peak": 2.0,
+      "docker_cpu_percent_peak": 199.91,
+      "docker_mem_peak_bytes": 1080744214.0,
+      "harbor_rss_peak_bytes": 515981312.0,
+      "harbor_processes_peak": 22.0,
+      "gpu_util_max": 9.0,
+      "speedup_vs_level1": 1.91,
+      "efficiency": 0.955
+    },
+    {
+      "level": 4,
+      "n_repeats": 3,
+      "throughput_values": [
+        10.6968,
+        10.6577,
+        10.5753
+      ],
+      "throughput_mean": 10.643266666666667,
+      "throughput_sd": 0.06202260340660727,
+      "throughput_ci_low": 10.48919397856338,
+      "throughput_ci_high": 10.797339354769955,
+      "wall_s_values": [
+        134.62,
+        135.114,
+        136.166
+      ],
+      "wall_s_mean": 135.29999999999998,
+      "completed_per_min_mean": 10.643266666666667,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 2.2059027777777778,
+          "p50": 2.1574999999999998,
+          "p95": 2.5248,
+          "min": 1.901,
+          "max": 3.075
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 7.973375,
+          "p50": 9.402999999999999,
+          "p95": 11.438,
+          "min": 3.058,
+          "max": 11.602
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 6.593083333333333,
+          "p50": 6.5649999999999995,
+          "p95": 7.00175,
+          "min": 6.237,
+          "max": 7.136
+        },
+        "total": {
+          "n": 72,
+          "mean": 20.955125,
+          "p50": 22.3675,
+          "p95": 24.76595,
+          "min": 15.65,
+          "max": 25.592
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 4.182680555555556,
+          "p50": 4.115500000000001,
+          "p95": 4.56695,
+          "min": 3.969,
+          "max": 4.984
+        }
+      },
+      "cpu_percent_p95": 19.388,
+      "cpu_percent_max": 21.73,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 4.9140625,
+      "mem_used_p95_bytes": 2746823475.2,
+      "mem_used_peak_bytes": 3813961728.0,
+      "mem_used_increase_peak_bytes": 2251366400.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 620816424.96,
+      "disk_read_p95_bytes_per_s": 584228728.4399981,
+      "containers_peak": 4.0,
+      "docker_cpu_percent_peak": 320.32,
+      "docker_mem_peak_bytes": 2158428290.0,
+      "harbor_rss_peak_bytes": 631328768.0,
+      "harbor_processes_peak": 16.0,
+      "gpu_util_max": 9.0,
+      "speedup_vs_level1": 3.586,
+      "efficiency": 0.897
+    },
+    {
+      "level": 6,
+      "n_repeats": 3,
+      "throughput_values": [
+        14.7534,
+        14.8288,
+        14.3789
+      ],
+      "throughput_mean": 14.6537,
+      "throughput_sd": 0.24095138513816403,
+      "throughput_ci_low": 14.055143577479809,
+      "throughput_ci_high": 15.252256422520192,
+      "wall_s_values": [
+        97.605,
+        97.108,
+        100.147
+      ],
+      "wall_s_mean": 98.28666666666668,
+      "completed_per_min_mean": 14.6537,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 2.468138888888889,
+          "p50": 2.367,
+          "p95": 3.10535,
+          "min": 1.926,
+          "max": 3.25
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 8.211444444444446,
+          "p50": 9.594999999999999,
+          "p95": 11.8568,
+          "min": 3.047,
+          "max": 11.959
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 7.028361111111111,
+          "p50": 7.0045,
+          "p95": 7.8776,
+          "min": 6.27,
+          "max": 8.007
+        },
+        "total": {
+          "n": 72,
+          "mean": 22.166,
+          "p50": 23.499499999999998,
+          "p95": 26.3486,
+          "min": 15.772,
+          "max": 27.2
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 4.458208333333333,
+          "p50": 4.281499999999999,
+          "p95": 5.253500000000001,
+          "min": 3.98,
+          "max": 5.797
+        }
+      },
+      "cpu_percent_p95": 27.001999999999995,
+      "cpu_percent_max": 30.26,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 5.26171875,
+      "mem_used_p95_bytes": 3867227340.8,
+      "mem_used_peak_bytes": 3899441152.0,
+      "mem_used_increase_peak_bytes": 2343727104.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 618035600.305,
+      "disk_read_p95_bytes_per_s": 749037642.4949998,
+      "containers_peak": 6.0,
+      "docker_cpu_percent_peak": 599.36,
+      "docker_mem_peak_bytes": 2187627331.0,
+      "harbor_rss_peak_bytes": 857055232.0,
+      "harbor_processes_peak": 22.0,
+      "gpu_util_max": 8.0,
+      "speedup_vs_level1": 4.938,
+      "efficiency": 0.823
+    },
+    {
+      "level": 8,
+      "n_repeats": 3,
+      "throughput_values": [
+        17.8652,
+        18.2054,
+        18.0825
+      ],
+      "throughput_mean": 18.051033333333333,
+      "throughput_sd": 0.1722690434562553,
+      "throughput_ci_low": 17.62309330591649,
+      "throughput_ci_high": 18.478973360750174,
+      "wall_s_values": [
+        80.604,
+        79.097,
+        79.635
+      ],
+      "wall_s_mean": 79.77866666666667,
+      "completed_per_min_mean": 18.051033333333333,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 2.80925,
+          "p50": 2.796,
+          "p95": 3.532,
+          "min": 2.032,
+          "max": 3.881
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 8.410444444444444,
+          "p50": 9.561,
+          "p95": 12.26695,
+          "min": 3.043,
+          "max": 12.392
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 7.4692083333333334,
+          "p50": 7.3415,
+          "p95": 8.572000000000001,
+          "min": 6.309,
+          "max": 8.779
+        },
+        "total": {
+          "n": 72,
+          "mean": 23.38901388888889,
+          "p50": 23.851,
+          "p95": 28.9758,
+          "min": 16.47,
+          "max": 29.734
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 4.699999999999999,
+          "p50": 4.459,
+          "p95": 5.9591,
+          "min": 4.031,
+          "max": 6.329
+        }
+      },
+      "cpu_percent_p95": 34.462999999999994,
+      "cpu_percent_max": 37.63,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 8.521484375,
+      "mem_used_p95_bytes": 3933565542.4,
+      "mem_used_peak_bytes": 5010415616.0,
+      "mem_used_increase_peak_bytes": 3461042176.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 622863968.8899997,
+      "disk_read_p95_bytes_per_s": 793349523.7549999,
+      "containers_peak": 8.0,
+      "docker_cpu_percent_peak": 801.97,
+      "docker_mem_peak_bytes": 3248897391.0,
+      "harbor_rss_peak_bytes": 1077145600.0,
+      "harbor_processes_peak": 28.0,
+      "gpu_util_max": 8.0,
+      "speedup_vs_level1": 6.082,
+      "efficiency": 0.76
+    },
+    {
+      "level": 12,
+      "n_repeats": 3,
+      "throughput_values": [
+        23.7643,
+        23.7654,
+        23.9378
+      ],
+      "throughput_mean": 23.8225,
+      "throughput_sd": 0.09985424377561536,
+      "throughput_ci_low": 23.574448307358686,
+      "throughput_ci_high": 24.070551692641317,
+      "wall_s_values": [
+        60.595,
+        60.592,
+        60.156
+      ],
+      "wall_s_mean": 60.44766666666666,
+      "completed_per_min_mean": 23.8225,
+      "n_planned": 72,
+      "n_results": 72,
+      "n_correct": 72,
+      "n_infra_errors": 0,
+      "n_missing": 0,
+      "n_timeouts": 0,
+      "n_agent_errors": 0,
+      "n_wrong_rewards": 0,
+      "exception_types": {},
+      "leftover_projects": 0,
+      "phases": {
+        "environment_setup": {
+          "n": 72,
+          "mean": 3.6399999999999997,
+          "p50": 3.5965,
+          "p95": 4.66155,
+          "min": 2.521,
+          "max": 4.97
+        },
+        "agent_setup": {
+          "n": 72,
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "agent_execution": {
+          "n": 72,
+          "mean": 8.939625,
+          "p50": 9.8025,
+          "p95": 13.1702,
+          "min": 3.583,
+          "max": 13.817
+        },
+        "verifier": {
+          "n": 72,
+          "mean": 8.182708333333332,
+          "p50": 7.869999999999999,
+          "p95": 10.029,
+          "min": 6.418,
+          "max": 10.398
+        },
+        "total": {
+          "n": 72,
+          "mean": 26.118777777777776,
+          "p50": 26.7535,
+          "p95": 32.92235,
+          "min": 18.01,
+          "max": 34.773
+        },
+        "overhead": {
+          "n": 72,
+          "mean": 5.356263888888889,
+          "p50": 5.034000000000001,
+          "p95": 7.260550000000001,
+          "min": 4.088,
+          "max": 7.9
+        }
+      },
+      "cpu_percent_p95": 51.24,
+      "cpu_percent_max": 53.42,
+      "cpu_core_percent_max": 100.0,
+      "load1_max": 9.9580078125,
+      "mem_used_p95_bytes": 6191783936.0,
+      "mem_used_peak_bytes": 6196768768.0,
+      "mem_used_increase_peak_bytes": 4628418560.0,
+      "swap_used_peak_bytes": 209596416.0,
+      "swap_growth_bytes": 0.0,
+      "disk_write_p95_bytes_per_s": 832571527.5,
+      "disk_read_p95_bytes_per_s": 791067360.8,
+      "containers_peak": 12.0,
+      "docker_cpu_percent_peak": 967.5,
+      "docker_mem_peak_bytes": 4321265548.0,
+      "harbor_rss_peak_bytes": 1322950656.0,
+      "harbor_processes_peak": 35.0,
+      "gpu_util_max": 8.0,
+      "speedup_vs_level1": 8.027,
+      "efficiency": 0.669
+    }
+  ],
+  "recommendation": {
+    "level": 12,
+    "rule": "raised",
+    "explanation": [
+      "Best eligible level: 12 at 23.82 trials/min.",
+      "Levels within 10% of it: [12]; smallest: 12.",
+      "Level 12's throughput interval [23.57, 24.07] lies above the baseline's [10.49, 10.80]; raising to 12."
+    ],
+    "best_level": 12,
+    "best_throughput": 23.8225,
+    "candidate_level": 12,
+    "needs_attention": false,
+    "verdicts": [
+      {
+        "level": 1,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 2.9677000000000002,
+        "within_tolerance": false
+      },
+      {
+        "level": 2,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 5.6691666666666665,
+        "within_tolerance": false
+      },
+      {
+        "level": 4,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 10.643266666666667,
+        "within_tolerance": false
+      },
+      {
+        "level": 6,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 14.6537,
+        "within_tolerance": false
+      },
+      {
+        "level": 8,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 18.051033333333333,
+        "within_tolerance": false
+      },
+      {
+        "level": 12,
+        "eligible": true,
+        "reasons": [],
+        "throughput_mean": 23.8225,
+        "within_tolerance": true
+      }
+    ],
+    "criteria": {
+      "vm_memory_bytes": 33363726336,
+      "memory_headroom_bytes": 8589934592,
+      "throughput_tolerance": 0.1,
+      "max_infra_errors": 0,
+      "max_timeouts": 0,
+      "max_wrong_rewards": 0,
+      "max_swap_growth_bytes": 67108864,
+      "max_cpu_p95_percent": null,
+      "baseline_level": 4,
+      "require_significant_gain": true
+    }
+  },
+  "n_runs": 18
+}

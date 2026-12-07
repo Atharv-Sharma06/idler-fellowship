@@ -1,0 +1,72 @@
+# =============================================================================
+#  TEMPLATE - PAID PILOT - DO NOT RUN AS IS
+# =============================================================================
+#
+# This file is a template for a paid pilot with Claude Code. It cannot run:
+# every <<FILL: ...>> value is a placeholder, `cb run` and `cb budget estimate`
+# refuse the file while any placeholder is left (exit 3), and the runner's own
+# spec validation rejects it too (the name, the task list and K are not valid
+# values).
+#
+# To use it:
+#   1. Copy it (e.g. to configs/experiments/pilot-1.toml) and replace every
+#      <<FILL: ...>> value. Numbers that are integers in the comments must be
+#      written without quotes (attempts = 2, not attempts = "2"); money and agent
+#      options stay quoted strings.
+#   2. cb budget estimate configs/experiments/pilot-1.toml
+#   3. cb run configs/experiments/pilot-1.toml --dry-run --ledger <ledger>
+#      The gate line must say "would pass" and the plan must show the pinned
+#      version; see docs/RUNNER.md section 7.3 for the full checklist.
+#   4. Only the budget owner records the authorization for the experiment name
+#      (cb budget authorize ..., typed at a terminal); only then can
+#      `cb run ... --ledger <ledger>` launch paid trials, after a typed
+#      confirmation.
+#
+# The experiment key lives in .env.experiment (git-ignored, mode 0600) under
+# CASCADEBENCH_ANTHROPIC_API_KEY, never ANTHROPIC_API_KEY. Model ids must be in
+# configs/pricing.toml. Which models, effort, task set, K and limits to use is a
+# research-design decision: fill them from the design, do not guess.
+
+name = "<<FILL: experiment name, e.g. pilot-1; the ledger authorization must use the same name>>"
+description = "<<FILL: one sentence: what this pilot measures>>"
+tasks = [
+  "<<FILL: task directory, relative to this file, e.g. ../../generated/ROOT/tasks/INSTANCE>>",
+]
+attempts = "<<FILL: K, attempts per (task, condition): an integer without quotes, e.g. 2>>"
+batch_size = 8
+# concurrency: not set here. Use --concurrency or settings concurrency.trials, and
+# keep it under the provider rate-limit bound (cb profile rate-limit ...).
+secrets_env_file = "../../.env.experiment"
+# batch_timeout_s = 7200.0   # optional: stop a batch (one SIGINT) after this many seconds
+
+[retry]
+max_attempts = 3
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+
+[[conditions]]
+id = "opus"
+agent = "claude-code"
+model = "anthropic/claude-opus-5-5"            # from configs/pricing.toml
+agent_version = "<<FILL: pinned Claude Code version, e.g. 2.1.100>>"
+effort = "<<FILL: explicit effort: low, medium, high, xhigh or max>>"
+api_key_name = "CASCADEBENCH_ANTHROPIC_API_KEY"
+kwargs = { max_turns = "<<FILL: turn limit as a quoted string, e.g. 50>>" }
+# budget_kwarg = "max_budget_usd" (default): the per-trial cap below is sent as --max-budget-usd.
+[conditions.cost]
+expected_usd = "<<FILL: expected USD per trial, quoted decimal, e.g. 0.80>>"
+upper_usd = "<<FILL: per-trial cost cap in USD, quoted decimal, e.g. 2.50; reserved per trial and sent as --max-budget-usd>>"
+assumption = "<<FILL: where these numbers come from (pilot data, or the stated assumption)>>"
+
+[[conditions]]
+id = "sonnet"
+agent = "claude-code"
+model = "anthropic/claude-sonnet-5-5"          # from configs/pricing.toml
+agent_version = "<<FILL: the same pinned Claude Code version>>"
+effort = "<<FILL: explicit effort: low, medium, high, xhigh or max>>"
+api_key_name = "CASCADEBENCH_ANTHROPIC_API_KEY"
+kwargs = { max_turns = "<<FILL: turn limit as a quoted string, e.g. 50>>" }
+[conditions.cost]
+expected_usd = "<<FILL: expected USD per trial, quoted decimal, e.g. 0.40>>"
+upper_usd = "<<FILL: per-trial cost cap in USD, quoted decimal, e.g. 1.50>>"
+assumption = "<<FILL: where these numbers come from (pilot data, or the stated assumption)>>"

@@ -1,0 +1,38 @@
+# Zero-cost end-to-end experiment: the oracle against the do-nothing agent.
+#
+#   cb run configs/experiments/smoke-free.toml --dry-run
+#   cb run configs/experiments/smoke-free.toml
+#   cb analyze <run dir> --pair oracle:nop
+#
+# Only the free agents `oracle` and `nop` run, so this never spends money and
+# needs no ledger. Expected result: oracle mean reward 1, nop mean reward 0.
+# The tasks are the smoke task and the synthetic profiling tasks; none of them
+# is a benchmark task, so the numbers say nothing about any model.
+#
+# Paths are relative to this file. Concurrency is not set here: it comes from
+# --concurrency, else settings concurrency.trials (configs/default.toml,
+# configs/local.toml or CASCADEBENCH__CONCURRENCY__TRIALS).
+
+name = "smoke-free"
+description = "Free pipeline check: oracle vs nop on hello-smoke and the profiling tasks, K = 2."
+tasks = [
+  "../../tasks/smoke/hello-smoke",
+  "../../tasks/profiling/pf-cpu",
+  "../../tasks/profiling/pf-mem",
+  "../../tasks/profiling/pf-io",
+]
+attempts = 2      # K: attempts per (task, condition)
+batch_size = 8    # blocks (one task at one attempt index, all conditions) per Harbor job
+
+[retry]
+max_attempts = 3                       # attempts that may end in a retryable status
+statuses = ["INFRA_ERROR", "DAMAGED"]  # which statuses are retried
+max_interruptions = 10                 # re-runs after Ctrl-C, cb stop or a crash
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"

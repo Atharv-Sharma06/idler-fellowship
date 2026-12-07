@@ -1,0 +1,18 @@
+# Harbor hashes a task's files into its content digest and consults this file
+# when it does (harbor/publisher/packager.py). Keep generated junk out of the
+# digest so the same task always hashes to the same value.
+
+# OS
+.DS_Store
+
+# Editors
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.pyc
+
+# Harbor
+dist.tar.gz

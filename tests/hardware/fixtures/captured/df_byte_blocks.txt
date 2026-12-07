@@ -1,0 +1,2 @@
+Filesystem           Type       1-blocks       Used Available Capacity Mounted on
+/dev/sde             ext4       1081101176832 22337527808 1003771293696   2% /mnt/docker-desktop-disk

@@ -1,0 +1,135 @@
+{
+    "schema_version": 1,
+    "id": "cde6d71f-188b-4340-93e9-72465c4d9565",
+    "task_name": "h2-fail-solve",
+    "trial_name": "h2-fail-solve__qAnw9vx",
+    "trial_uri": "file:///home/atharv/projects/CascadeBench/.scratch/h2/jobs/misc-oracle/h2-fail-solve__qAnw9vx",
+    "task_id": {
+        "path": ".scratch/h2/tasks/misc/h2-fail-solve"
+    },
+    "source": "misc",
+    "task_checksum": "f6aad59fddeb9a9bc30a19bcbc7fed90d2d830f2499da6f99b27ecbc3d79db87",
+    "config": {
+        "schema_version": 1,
+        "task": {
+            "path": ".scratch/h2/tasks/misc/h2-fail-solve",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "misc"
+        },
+        "trial_name": "h2-fail-solve__qAnw9vx",
+        "trials_dir": ".scratch/h2/jobs/misc-oracle",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "oracle",
+            "import_path": null,
+            "model_name": null,
+            "base_url": null,
+            "model_api_key_name": null,
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "record": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "override_error_policy": {},
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "041e508d-0c54-47e1-9f4d-9c29b83c5941",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "oracle",
+        "version": "1.0.0",
+        "model_info": null
+    },
+    "agent_result": {
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null,
+        "model_usage": null,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Oracle solution exited with code 3",
+        "exception_traceback": "Traceback (most recent call last):\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/single_step.py\", line 77, in _run_agent\n    await self._run_agent_phase(\n    ...<5 lines>...\n    )\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py\", line 800, in _run_agent_phase\n    await wait_for_real_time(\n    ...<6 lines>...\n    )\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/deadline.py\", line 56, in wait_for_real_time\n    result = await aw\n             ^^^^^^^^\n  File \"/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/agents/oracle.py\", line 158, in run\n    raise NonZeroAgentExitCodeError(\n        f\"Oracle solution exited with code {result.return_code}\"\n    )\nharbor.agents.installed.base.NonZeroAgentExitCodeError: Oracle solution exited with code 3\n",
+        "occurred_at": "2026-12-05T21:20:29.205766Z",
+        "policy": {
+            "should_retry": false,
+            "should_grade": true,
+            "has_valid_reward": true
+        }
+    },
+    "started_at": "2026-12-05T21:20:25.084064Z",
+    "finished_at": "2026-12-05T21:20:33.998427Z",
+    "environment_setup": {
+        "started_at": "2026-12-05T21:20:25.315137Z",
+        "finished_at": "2026-12-05T21:20:27.894421Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-05T21:20:27.894453Z",
+        "finished_at": "2026-12-05T21:20:27.894491Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-05T21:20:27.894543Z",
+        "finished_at": "2026-12-05T21:20:29.204877Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-05T21:20:29.482548Z",
+        "finished_at": "2026-12-05T21:20:29.890003Z"
+    },
+    "step_results": null,
+    "reward_valid": true
+}

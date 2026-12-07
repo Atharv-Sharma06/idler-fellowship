@@ -1,0 +1,49 @@
+Traceback (most recent call last):
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 614, in run
+    await self._prepare()
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 657, in _prepare
+    await self._setup_agent_environment()
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 1895, in _setup_agent_environment
+    await self._start_agent_environment()
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/trial/trial.py", line 1901, in _start_agent_environment
+    await asyncio.wait_for(
+    ...<4 lines>...
+    )
+  File "/home/atharv/.local/share/uv/python/cpython-3.13.18-linux-x86_64-gnu/lib/python3.13/asyncio/tasks.py", line 514, in wait_for
+    return await fut
+           ^^^^^^^^^
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py", line 1108, in start
+    await self._run_docker_compose_command(["build"])
+  File "/home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker.py", line 808, in _run_docker_compose_command
+    raise RuntimeError(
+    ...<5 lines>...
+    )
+RuntimeError: Docker compose command failed for environment h2-broken-build. Command: docker compose --project-name h2-broken-build__6nifrk7__env --project-directory /home/atharv/projects/CascadeBench/.scratch/h2/tasks/broken/h2-broken-build/environment -f /tmp/tmpes7iew56/h2-broken-build__6NiFRk7__env-docker-compose-resources.json -f /home/atharv/projects/CascadeBench/.venv/lib/python3.13/site-packages/harbor/environments/docker/docker-compose-build.yaml -f /tmp/tmpg_w1bxlo/docker-compose-environment.json -f /tmp/tmpdcgyv9dp/docker-compose-mounts.json build. Return code: 1. Stdout:  Image h2-broken-build__6nifrk7__env-main Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 662B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 90B done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for localhost:1/h2-does-not-exist:nope
+#3 ERROR: failed to do request: Head "https://localhost:1/v2/h2-does-not-exist/manifests/nope": dial tcp [::1]:1: i/o timeout
+------
+ > [internal] load metadata for localhost:1/h2-does-not-exist:nope:
+------
+Dockerfile:1
+
+--------------------
+
+   1 | >>> FROM localhost:1/h2-does-not-exist:nope
+
+   2 |     WORKDIR /app
+
+   3 |     
+
+--------------------
+
+failed to solve: DeadlineExceeded: localhost:1/h2-does-not-exist:nope: failed to resolve source metadata for localhost:1/h2-does-not-exist:nope: failed to do request: Head "https://localhost:1/v2/h2-does-not-exist/manifests/nope": dial tcp [::1]:1: i/o timeout
+
+. Stderr: None. 

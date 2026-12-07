@@ -1,0 +1,4 @@
+Skipping image OS validation for hb__8b9304490779ac5d177d6d81fbe04427: docker inspect returned 1
+Trial h2-sleep-00__EpeavCh cancelled
+Collecting main service artifacts
+Cleanup interrupted for h2-sleep-00__EpeavCh, but agent environment stop is shielded and will complete

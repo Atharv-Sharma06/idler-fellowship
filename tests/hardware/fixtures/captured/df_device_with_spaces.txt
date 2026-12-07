@@ -1,0 +1,2 @@
+Filesystem                               Type 1024-blocks       Used Available Capacity Mounted on
+C:\Program Files\Docker\Docker\resources 9p    1972666364 1216975640 755690724      62% /Docker/host

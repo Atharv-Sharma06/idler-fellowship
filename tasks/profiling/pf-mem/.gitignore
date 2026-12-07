@@ -1,0 +1,9 @@
+# Harbor hashes a task's files into its content digest and consults this file
+# when it does. Keep generated junk out of the digest.
+.DS_Store
+*.swp
+*.swo
+*~
+__pycache__/
+*.pyc
+dist.tar.gz

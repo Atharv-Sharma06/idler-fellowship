@@ -1,0 +1,2 @@
+Filesystem     Type 1024-blocks     Used Available Capacity Mounted on
+/dev/sdd       ext4  1055762868 45992548 956066848       5% /

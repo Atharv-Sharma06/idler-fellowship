@@ -1,0 +1,45 @@
+# --- secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# --- machine-local overrides ---
+/configs/local.toml
+
+# --- experiment outputs (large, regenerable, may hold transcripts) ---
+/jobs/
+/results/
+/runs/
+/.scratch/
+/.cache/
+
+# --- generated benchmark tasks are reproducible from seeds; commit manifests, not bulk ---
+/generated/
+
+# --- local model weights: never commit ---
+/models/
+*.gguf
+*.safetensors
+
+# --- editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
