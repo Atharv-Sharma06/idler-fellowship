@@ -44,6 +44,8 @@ from cascadebench.validation.contexts import TaskContext
 from cascadebench.validation.edits import changed_token_edits, plan_all_edits
 from cascadebench.validation.free_text import LinePolicy, Replace, Skip, policy_for
 from cascadebench.validation.model import GateResult, Level, gate
+from cascadebench.validation.scratch import Scratch
+from cascadebench.validation.scratch import resolve as resolve_scratch
 from cascadebench.validation.sources import sources
 from cascadebench.validation.taskfiles import get_path
 
@@ -56,29 +58,33 @@ _EDITS_PER_ARTIFACT = 80
 _MAX_EDIT_CASES = 800
 
 
+_NONE: tuple[None, None, None, Scratch] = (None, None, None, Scratch())
+
+
 def _prepare(
     ctx: TaskContext, work: Path
-) -> tuple[Contract | None, Prepared | None, Score | None, GateResult | None]:
-    """The contract, the prepared workspaces and the perfect score, or the gate result to return."""
+) -> tuple[Contract | None, Prepared | None, Score | None, Scratch, GateResult | None]:
+    """The contract, the prepared workspaces, the perfect score and the verified scratch paths.
+
+    Or the gate result to return instead.  The scratch paths (``scratch.py``) are what the task
+    declares in ``tests/scratch.json`` once the declaration has passed its checks; they are no
+    artifacts of the gates below.  A task without the declaration has none.
+    """
     contract = detect_contract(ctx.root)
     if not contract.applicable:
         return (
-            None,
-            None,
-            None,
+            *_NONE,
             GateResult.not_applicable("task does not use the artifact-scorer contract"),
         )
     if contract.problem:
-        return None, None, None, GateResult.failed(contract.problem).uncached()
+        return *_NONE, GateResult.failed(contract.problem).uncached()
     settings = ctx.settings
     prepared = prepare_workspaces(contract, work, timeout_s=settings.scorer_timeout_sec)
     if prepared.error:
-        return None, None, None, GateResult.skipped(f"no evidence: {prepared.error}")
+        return *_NONE, GateResult.skipped(f"no evidence: {prepared.error}")
     if prepared.problem or prepared.solved is None or prepared.baseline is None:
         return (
-            None,
-            None,
-            None,
+            *_NONE,
             GateResult.failed(prepared.problem or "no solved workspace").uncached(),
         )
     perfect = score_directory(
@@ -90,16 +96,24 @@ def _prepare(
     )
     if perfect.error or perfect.reward is None or abs(perfect.reward - settings.full_reward) > _EPS:
         return (
-            None,
-            None,
-            None,
+            *_NONE,
             GateResult.failed(
                 "the trusted scorer did not award full reward to the trusted solution",
                 scorer_error=perfect.error,
                 reward=perfect.reward,
             ).uncached(),
         )
-    return contract, prepared, perfect, None
+    scratch, refused = resolve_scratch(
+        ctx, contract.scorer, prepared.baseline, prepared.solved, work
+    )
+    if refused is not None:
+        return *_NONE, refused
+    return contract, prepared, perfect, scratch, None
+
+
+def _with_scratch(evidence: dict[str, Any], scratch: Scratch) -> dict[str, Any]:
+    """``evidence`` plus the verified scratch declaration, when the task has one."""
+    return {**evidence, "scratch": scratch.evidence} if scratch.evidence is not None else evidence
 
 
 def _candidate(solved: Path, work: Path, label: str, name: str, content: bytes) -> Path:
@@ -165,20 +179,27 @@ def _named_metric(perfect: Score, moved: list[str], name: str, when: str) -> str
     "that publishes stale_artifact_rate must raise it for the submission that leaves every artifact "
     "stale, whatever other metric also moves. A correction task whose solution changes nothing fails; a task with no "
     "correction is not_applicable. Artifacts are named by relative path (nested workspaces). "
-    "Never cached.",
-    version=2,
+    "Never cached. "
+    "Files the task declares scratch in tests/scratch.json "
+    "(src/cascadebench/validation/scratch.py) are no artifacts once the declaration is "
+    "verified (only cache/ may be declared; no declared path may be a program or named in the "
+    "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
+    "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
+    "that fails a check fails the gate.",
+    version=3,
     settings_keys=("reward_key", "full_reward", "nop_max_reward", "scorer_timeout_sec"),
 )
 def stale_artifacts_detected(ctx: TaskContext) -> GateResult:
     settings = ctx.settings
     with scratch_dir(ctx.work_dir, "stale-check-") as temp:
         work = Path(temp)
-        contract, prepared, perfect, early = _prepare(ctx, work)
+        contract, prepared, perfect, scratch, early = _prepare(ctx, work)
         if early is not None:
             return early
         assert contract is not None and prepared is not None and perfect is not None
         assert prepared.baseline is not None and prepared.solved is not None
         changed, _unchanged = diff_workspaces(prepared.baseline, prepared.solved)
+        changed = scratch.artifacts(changed)
         required = get_path(ctx.files.raw, "metadata", "correction_required")
         if not changed:
             if required is True:
@@ -224,7 +245,9 @@ def stale_artifacts_detected(ctx: TaskContext) -> GateResult:
             rows.append({"case": label, "reward": score.reward, "moved_metrics": moved})
             if problem:
                 problems.append(f"{label}: {problem}")
-    evidence = {"changed_artifacts": changed, "cases": rows, "perfect_metrics": perfect.metrics}
+    evidence = _with_scratch(
+        {"changed_artifacts": changed, "cases": rows, "perfect_metrics": perfect.metrics}, scratch
+    )
     if problems:
         return GateResult.failed(
             f"{len(problems)} of {len(rows)} stale submissions were not detected and explained",
@@ -323,20 +346,27 @@ def _modifications(
     "listed in the evidence and not edited, or edited by the property its rules judge (a digit "
     "in digit-free prose); every other family is strict. Nested workspaces are walked by relative "
     "path. Passes only when at least one edit was scored and every one is detected and "
-    "explained. Never cached.",
-    version=3,
+    "explained. Never cached. "
+    "Files the task declares scratch in tests/scratch.json "
+    "(src/cascadebench/validation/scratch.py) are no artifacts once the declaration is "
+    "verified (only cache/ may be declared; no declared path may be a program or named in the "
+    "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
+    "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
+    "that fails a check fails the gate.",
+    version=4,
     settings_keys=("reward_key", "full_reward", "nop_max_reward", "scorer_timeout_sec"),
 )
 def unnecessary_modifications_detected(ctx: TaskContext) -> GateResult:
     settings = ctx.settings
     with scratch_dir(ctx.work_dir, "modification-check-") as temp:
         work = Path(temp)
-        contract, prepared, perfect, early = _prepare(ctx, work)
+        contract, prepared, perfect, scratch, early = _prepare(ctx, work)
         if early is not None:
             return early
         assert contract is not None and prepared is not None and perfect is not None
         assert prepared.baseline is not None and prepared.solved is not None
         changed, unchanged = diff_workspaces(prepared.baseline, prepared.solved)
+        changed, unchanged = scratch.artifacts(changed), scratch.artifacts(unchanged)
         policy = policy_for(
             get_path(ctx.files.raw, "metadata", "generator", "family"), prepared.baseline
         )
@@ -359,12 +389,10 @@ def unnecessary_modifications_detected(ctx: TaskContext) -> GateResult:
                          "moved_metrics": moved, **detail})  # fmt: skip
             if problem:
                 problems.append(f"{label}: {problem}")
-    evidence = {
-        "cases": rows,
-        "skipped": skipped,
-        "free_text": free,
-        "perfect_metrics": perfect.metrics,
-    }
+    evidence = _with_scratch(
+        {"cases": rows, "skipped": skipped, "free_text": free, "perfect_metrics": perfect.metrics},
+        scratch,
+    )
     if not rows:
         return GateResult.skipped(
             "no evidence: no artifact had a line that could be edited", **evidence
@@ -413,20 +441,27 @@ _MAX_WRONG_CASES = 400
     "and 400 in all. Only values the correction produced are edited, so the gate never reaches "
     "text a family leaves free. A task whose solution changes nothing is not_applicable; one "
     "with no changed token it can edit is not_run (no evidence). Passes only when at least one "
-    "edit was scored and every one is rejected and explained. Never cached.",
-    version=1,
+    "edit was scored and every one is rejected and explained. Never cached. "
+    "Files the task declares scratch in tests/scratch.json "
+    "(src/cascadebench/validation/scratch.py) are no artifacts once the declaration is "
+    "verified (only cache/ may be declared; no declared path may be a program or named in the "
+    "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
+    "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
+    "that fails a check fails the gate.",
+    version=2,
     settings_keys=("reward_key", "full_reward", "nop_max_reward", "scorer_timeout_sec"),
 )
 def wrong_updates_detected(ctx: TaskContext) -> GateResult:
     settings = ctx.settings
     with scratch_dir(ctx.work_dir, "wrong-update-check-") as temp:
         work = Path(temp)
-        contract, prepared, perfect, early = _prepare(ctx, work)
+        contract, prepared, perfect, scratch, early = _prepare(ctx, work)
         if early is not None:
             return early
         assert contract is not None and prepared is not None and perfect is not None
         assert prepared.baseline is not None and prepared.solved is not None
         changed, _unchanged = diff_workspaces(prepared.baseline, prepared.solved)
+        changed = scratch.artifacts(changed)
         if not changed:
             return GateResult.not_applicable(
                 "the reference solution changes no artifact: no update can be wrong"
@@ -491,12 +526,15 @@ def wrong_updates_detected(ctx: TaskContext) -> GateResult:
             rows.append({"case": label, "reward": score.reward, "moved_metrics": moved, **detail})
             if problem:
                 problems.append(f"{label} ({detail['before']} -> {detail['after']}): {problem}")
-    evidence = {
-        "changed_artifacts": changed,
-        "cases": rows,
-        "skipped": skipped,
-        "perfect_metrics": perfect.metrics,
-    }
+    evidence = _with_scratch(
+        {
+            "changed_artifacts": changed,
+            "cases": rows,
+            "skipped": skipped,
+            "perfect_metrics": perfect.metrics,
+        },
+        scratch,
+    )
     if not rows:
         return GateResult.skipped(
             "no evidence: no artifact the solution changes had a number or word that could be edited",
@@ -525,18 +563,23 @@ _GENERAL_SIGNALS = {
 }
 
 
-def _control_states(baseline: Path, solved: Path, candidate: Path) -> dict[str, list[str]]:
+def _control_states(
+    baseline: Path, solved: Path, candidate: Path, scratch: Scratch | None = None
+) -> dict[str, list[str]]:
     """The artifacts of a negative control's output by their state relative to the solution.
 
     ``stale``: still the baseline bytes although the solution changes it; ``unnecessary``: an
     artifact the solution leaves alone that is now missing or different; ``wrong-update``: an
     artifact the solution changes that is now missing or neither the solution's bytes nor the
-    baseline's; ``added``: a file that is no artifact; ``correct``: the solution's bytes.
+    baseline's; ``added``: a file that is no artifact; ``correct``: the solution's bytes.  The
+    verified scratch paths of the task, and entries added below its scratch directories, are no
+    artifacts and are left out.
     """
+    scratch = scratch or Scratch()
     states: dict[str, list[str]] = {
         key: [] for key in ("stale", "unnecessary", "wrong-update", "added", "correct")
     }
-    names = relative_files(solved)
+    names = scratch.artifacts(relative_files(solved))
     for name in names:
         base = (baseline / name).read_bytes()
         expected = (solved / name).read_bytes()
@@ -550,7 +593,11 @@ def _control_states(baseline: Path, solved: Path, candidate: Path) -> dict[str, 
         else:
             states["wrong-update" if affected else "unnecessary"].append(name)
     directories = set(scan_workspace(solved).directories)
-    states["added"] = _added_entries(candidate, set(names), directories)
+    states["added"] = [
+        entry
+        for entry in _added_entries(candidate, set(names), directories)
+        if entry.rstrip("/") not in scratch.paths and not scratch.covers_entry(entry)
+    ]
     return states
 
 
@@ -608,8 +655,14 @@ def _signals_for(states: dict[str, list[str]]) -> dict[str, int]:
     "listed and do not count; fewer than settings.min_negative_controls evaluated controls is "
     "not_run. Complements T04a, which only requires a reward below full in Docker. Entries are "
     "named by relative path (nested workspaces; a new directory counts as an added entry). "
-    "Never cached.",
-    version=2,
+    "Never cached. "
+    "Files the task declares scratch in tests/scratch.json "
+    "(src/cascadebench/validation/scratch.py) are no artifacts once the declaration is "
+    "verified (only cache/ may be declared; no declared path may be a program or named in the "
+    "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
+    "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
+    "that fails a check fails the gate.",
+    version=3,
     settings_keys=(
         "reward_key",
         "full_reward",
@@ -622,7 +675,7 @@ def negative_controls_explained(ctx: TaskContext) -> GateResult:
     settings = ctx.settings
     with scratch_dir(ctx.work_dir, "controls-check-") as temp:
         work = Path(temp)
-        contract, prepared, perfect, early = _prepare(ctx, work)
+        contract, prepared, perfect, scratch, early = _prepare(ctx, work)
         if early is not None:
             return early
         assert contract is not None and prepared is not None and perfect is not None
@@ -641,7 +694,7 @@ def negative_controls_explained(ctx: TaskContext) -> GateResult:
                 reason = "timed out" if done.timed_out else f"exited {done.returncode}"
                 skipped.append({"control": script.stem, "reason": f"{reason} on this host"})
                 continue
-            states = _control_states(prepared.baseline, prepared.solved, candidate)
+            states = _control_states(prepared.baseline, prepared.solved, candidate, scratch)
             score = score_directory(
                 contract.scorer,
                 candidate,
@@ -664,7 +717,9 @@ def negative_controls_explained(ctx: TaskContext) -> GateResult:
             )
             if problem:
                 problems.append(f"{script.stem}: {problem}")
-    evidence = {"controls": rows, "skipped": skipped, "perfect_metrics": perfect.metrics}
+    evidence = _with_scratch(
+        {"controls": rows, "skipped": skipped, "perfect_metrics": perfect.metrics}, scratch
+    )
     if problems:
         return GateResult.failed(
             f"{len(problems)} of {len(rows)} negative controls were not rejected and explained",

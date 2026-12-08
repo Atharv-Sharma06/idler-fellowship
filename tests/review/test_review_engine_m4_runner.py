@@ -254,4 +254,7 @@ def test_held_out_marking_keeps_provenance_and_public_manifest_redaction(tmp_pat
     redacted = public_manifest(manifest)
     assert held.isdisjoint(record.name for record in redacted.instances)
     assert redacted.held_out.count == len(held)
-    assert redacted.master_seeds[seed.name].value is None
+    # A private master seed is listed in the public view only while a public instance uses it
+    # (`public_manifest`); whether one does depends on the draw, which moves with the cell
+    # version. Either way its value must never be there.
+    assert seed.name not in redacted.master_seeds or redacted.master_seeds[seed.name].value is None

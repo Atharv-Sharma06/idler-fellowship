@@ -919,12 +919,15 @@ def _check_pipeline(inputs: Inputs, report: Report) -> Report:
     return report
 
 
-#: ``cascade-c1d1`` is checked by the pipeline family's independent checker: the engine's first cell
-#: keeps that family's file formats, claim grammar and review forms (`ids`, `rule`, `join`), and the
-#: checker is written from the instruction and the baseline workspace only, so it is an independent
-#: regression oracle for the engine (docs/ENGINE.md, parity with 1.0.0's independent scorer).
+def _check_cell(inputs: Inputs) -> Report:
+    """Load the cell extension after the shared pipeline checker is defined."""
+    from cascadebench.validation.independent_cell import check_cell
+
+    return check_cell(inputs)
+
+
 CHECKERS: Final[Mapping[str, Callable[[Inputs], Report]]] = {
     "fertilizer-measurements": check_fertilizer,
     "fertilizer-pipeline": check_pipeline,
-    "cascade-c1d1": check_pipeline,
+    "cascade-c1d1": _check_cell,
 }

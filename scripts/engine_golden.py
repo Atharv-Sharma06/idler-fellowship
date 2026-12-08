@@ -35,6 +35,7 @@ PROGRAMS = (
     "tests/correction_verify.py",
     "tests/pipeline_kit_ext.py",
     "tests/tolerances.json",
+    "tests/scratch.json",
 )
 PROGRAMS_T2 = (
     "environment/workspace/analysis_growth.py",
@@ -42,6 +43,7 @@ PROGRAMS_T2 = (
     "environment/workspace/README.md",
     "tests/scenario_verify.py",
     "tests/tolerances.json",
+    "tests/scratch.json",
 )
 
 

@@ -341,6 +341,8 @@ class Cell:
                 reference.tolerances_text(self.spec.tolerances(f)).encode(),
                 False,
             ),
+            # the same set that the scorer and reference.json leave out (the ``cache`` layer)
+            "tests/scratch.json": (reference.scratch_text(sorted(scratch)).encode(), False),
             "solution/solve.sh": (solution.render_script(self.oracle(f, plan, arm)).encode(), True),
         }
         for name, content in self.bundle.items():

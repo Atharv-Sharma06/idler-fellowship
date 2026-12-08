@@ -58,7 +58,7 @@ Results in one table (details in sections 8, 12, 13 and 14):
 | R-4: every published numeric tolerance declared in the task | `tests/tolerances.json`: 12 entries (13 at T2), inclusive, from the same table as `FORMATS.md` and the scorer; probes at and beyond every bound pass or fail as declared; nine loosened scorers are caught [V] |
 | Parity with the 1.0.0 independent scorer and corpus (T1) | 318,283 mutants of 108 instances: 0 crashes, 0 violations of the byte rule in the 72 instances that change nothing, 5 reward disagreements and 546 partial-credit ones, every one explained by a rule of 1.1.0 (section 8.5) [V] |
 | Real Harbor trials (free agents) | `test_engine_docker.py` (a T1 and a T2 trio): `harbor lint --select ALL`, 12 oracle and nop trials with the expected rewards, 13 negative controls as real trials, no leftovers: passed [V] |
-| `cb validate` (Docker gates included, two repeats) | **T1 trio: pass-auto0 on all three arms; T2 trio: fails** T04c and T11b on all three arms (the check never reads `cache/`, the gates treat it as an artifact) and T11c on the correction (the independent checker does not know the hidden dependents): gaps of the validation package, not of the instances (section 8.7) [V; J for the reading] |
+| `cb validate` (Docker gates included, two repeats) | **1.1.1: pass-auto0 on all six instances of a T1 and a T2 trio** (the declared scratch paths, section 4; T11c with the cell's own checker in the working tree). 1.1.0 failed T04c and T11b on every T2 arm (`cache/` treated as an artifact) and T11c on the T2 correction (section 8.7) [V] |
 | Free local model (a proxy; 48 trials, K = 1; section 14) | T1 corrections 12 / 12, T2 controls 12 / 12, **T2 corrections 11 / 24 (45.8%; 27.6% to 65.3%)**: the 13 failures are the block of results in the README (0 of 13 pairs that have one pass; the export and the methods note are never missed) [V] |
 | Whole non-Docker suite of the repository | 8,277 passed, 2 skipped, 12 expected failures, 0 failed (37 min) [V] |
 
@@ -78,8 +78,8 @@ interpreters (`tests/generate/test_engine_independence.py` checks the imports wi
 | `engine/instruction.py` | 61 | instruction blocks, each mapped to the `FORMATS.md` rules that explain it |
 | `engine/solution.py` | 172 | `solve.sh` skeleton, step renderers, the generic negative-control operators |
 | `engine/workspace.py` | 105 | Dockerfile with a pinned SHA-256 per file, the isolation overlay (imported from the framework), `test.sh`, the family's part of `task.toml` |
-| `engine/reference.py` | 65 | `tests/reference.json`: both Worlds, the plan, the factors, the SHA-256 of every file; and `tests/tolerances.json`, the declaration of the published numeric tolerances (R-4, section 4) |
-| `engine/cell.py` | 510 | `Cell`: draw (a memo of the draws of a pair), plan with bounded redraws and the look-alike windows (`clean` hook), truth, inject, render, controls; the true and the published graph in `reference.json`; the three pure functions the framework calls |
+| `engine/reference.py` | 93 | `tests/reference.json`: both Worlds, the plan, the factors, the SHA-256 of every file; `tests/tolerances.json`, the declaration of the published numeric tolerances (R-4, section 4); and `tests/scratch.json`, the declaration of the never-scored `cache/` files for the validation gates (1.1.1, section 4) |
+| `engine/cell.py` | 512 | `Cell`: draw (a memo of the draws of a pair), plan with bounded redraws and the look-alike windows (`clean` hook), truth, inject, render, controls; the true and the published graph in `reference.json`; the three pure functions the framework calls |
 | `engine/scorer.py` | 332 | the generic `score()`; copied into every task as `tests/score.py`; byte identity of every existing file in the arms that change nothing (D-17); the isolation of the bundle (E16) |
 | `engine/ladder.py`, `engine/audit.py` | 415, 280 | test support, never shipped: the scripted policies P0 to P4 (P3 includes the tray-window scans); calibration and detectability audits (the log readers, the outlier rules, the group-shift rules, the tray-window scans) |
 | `scenarios/d1_growth_spec.py` | 892 | the declarative part of D1 shared by generator, `FORMATS.md` and scorer: artifacts (the README, the cache files, the three kinds of hidden dependent), graph, claim grammar, vocabulary, figure schema, section texts (R12, R13 at T2), and the `TOLERANCES` table (the one source of every numeric tolerance) |
@@ -88,14 +88,14 @@ interpreters (`tests/generate/test_engine_independence.py` checks the imports wi
 | `scenarios/d1_growth_analysis.py`, `d1_survival_analysis.py` | 253, 95 | the two scripts shipped in the workspace (copies of 1.0.0's, with one change in the CSV reader: section 13, E13; T2 wraps them in a cache) |
 | `corrections/c1_invalid.py` | 1,235 | plan (the fault and the look-alike windows planned together), truth, inject, apply, statements, misreadings, forbidden literals, steps, wrong routes, `FORMATS.md` sections |
 | `corrections/c1_invalid_verify.py` | 61 | verifier side: targets, what the candidate chose, the candidate's tables for the end-to-end check |
-| `cells/c1d1.py` | 25 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.1.0 |
+| `cells/c1d1.py` | 27 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.1.1 (1.1.0 plus `tests/scratch.json`) |
 | `families/cells.py` | 75 | `CellParams` (pydantic), `make_cell_family`, `CascadeC1D1Family` |
 | `families/pipeline_kit_ext.py` | 139 | the additive kit module: per-artifact size limits and a `key: value` parser with the digest of the prose lines (section 9, D-1) |
 
 Shipped into every task's `tests/`: `score.py` (= `engine/scorer.py`), `engine_model.py`, `engine_layers.py`,
 `scenario_spec.py`, `scenario_verify.py`, `correction_verify.py`, the three kit modules, `pipeline_kit_ext.py`,
-`reference.json`, `tolerances.json` (hidden with the rest of `tests/`; the scorer does not read it, a gate does)
-and `test.sh`. The modules import each other through a fallback (`cascadebench.generate...` in the
+`reference.json`, `tolerances.json` and `scratch.json` (hidden with the rest of `tests/`; the scorer reads
+neither, gates do) and `test.sh`. The modules import each other through a fallback (`cascadebench.generate...` in the
 repository, the sibling file name in a task), so `python3 -I tests/score.py` needs nothing else [V:
 `test_engine_bundle.py`, with planted `json.py`, `csv.py`, `re.py`, `tomllib.py` and `sitecustomize.py` in the cwd].
 
@@ -242,6 +242,25 @@ of the declared value, but the bounds of the figure (a label's position, a strok
 `test_engine_tolerances.py::probes` is a working constructor for this cell. If the gate is to be generic across
 cells, the declaration will need a machine-actionable locator per entry (an artifact kind and an attribute path);
 that is a decision for the owner and the validation package, not something this file can supply by itself [J].
+
+**Declared scratch paths (1.1.1).** The files of the `cache` layer (`cache/growth.json`, and `cache/survival.json`
+with two branches, at T2) are in the workspace and never read by the scorer (R12). The validation gates that
+perturb every workspace file (T04b, T04c, T04d, T04e, T11b) need to be told so, or they fail a correct scorer
+(section 8.7). The cell writes a hidden file, `tests/scratch.json`, `{"directories": ["cache"], "format":
+"cascadebench.task-scratch/1", "paths": ["cache/growth.json"]}` (sorted keys and lists, two-space indent; two empty
+lists at T1), from the **same set** that `Cell._render` takes out of `reference.json` and that the scorer filters
+out of the artifact specs: the specs of the `cache` layer (`reference.scratch_text`). There is no second list. The
+gates do not trust it (`src/cascadebench/validation/scratch.py`, docs/VALIDATION.md section 5): only `cache` may be
+declared; a declared path must be a data file of the baseline below a declared directory, named neither in the
+instruction nor in `task.toml`; and every perturbation of a declared path (edited, emptied, random bytes, truncated,
+a directory, removed; a file added to `cache/`; `cache/` removed), in the solved workspace and in the baseline,
+must leave the scorer's reward and metrics exactly as they were. `tests/generate/test_engine_scratch.py` checks the
+generator's side (the declaration is the `cache` layer, disjoint from `reference.json`'s paths and together with
+them the whole workspace, named nowhere the agent reads what is checked, canonical, read by the validator; T1
+declares nothing; the frozen families ship no file) and `tests/validation/test_gates_scratch.py` the gates' side.
+Rendered with the same draw, 1.1.1 differs from 1.1.0 only in `tests/scratch.json` and in the version inside
+`tests/reference.json`: no byte the agent sees and no rule of the scorer moved [V: 12 instances, both tiers, all arms,
+compared file by file against the cell of 2eb54bb; the controls too].
 
 ## 5. How to add a correction, a scenario or a cell
 
@@ -508,6 +527,31 @@ once, a run killed with SIGKILL and resumed, and an oracle with the network remo
 
 ### 8.7 `cb validate`
 
+**Version 1.1.1 (the declared scratch paths, section 4): every gate that can run passes on both trios** [V]. A pool generated
+from the final 1.1.1 sources right before the run (`.scratch/engine-validate-pool-111`, the same master seed and indices as
+below: the version is part of the instance seed, so the pairs are new draws of the same factors, T1 pair 15 and T2 pair 43
+with the methods note and the export as hidden dependents), its negative controls, `cb validate --docker --repeats 2
+--concurrency 2 --no-cache`, the T1 trio (27 minutes) and then the T2 trio; no generator source was edited while the gates ran.
+Reports: `.scratch/engine/final/validate3/` (git-ignored). T11c ran with the cell's own independent checker, another agent's
+uncommitted work in the same working tree (item 2 below).
+
+| Result (1.1.1) | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
+| --- | --- | --- | --- | --- | --- | --- |
+| verdict | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** |
+| pass | 41 | 38 | 38 | 41 | 38 | 38 |
+| not applicable (the reference solution changes no artifact) | 0 | T04b, T04e, T06b | T04b, T04e, T06b | 0 | T04b, T04e, T06b | T04b, T04e, T06b |
+| fail | none | none | none | none | none | none |
+| not run (paid or human) | T09d, T10b, T12, T13, T14 | the same | the same | the same | the same | the same |
+| T04c unnecessary modifications rejected | 454 | 472 | 472 | 381 | 400 | 400 |
+| T11b corrupted submissions handled | 735 | 728 | 728 | 617 | 606 | 606 |
+
+At T2, T04b (12 stale submissions), T04c, T04d (41, 17, 16 controls), T04e (101 wrong updates) and T11b leave the verified
+`cache/growth.json` out of their artifacts; each first checked the declaration and its behavioural cases (the cache edited,
+emptied, random, truncated, a directory, removed; a file added to `cache/`; `cache/` removed; in the solved workspace and the
+baseline: the scorer's answer never moved). T07b, T07c, T16b, T16c, T16d and T17 pass as before (T07c: the workspace of the
+container, cache included, is the build context byte for byte).
+
+**Version 1.1.0 (2eb54bb), kept as the record of the two gaps.**
 On the final bytes, a pool generated from the final sources (master seed label `engine-validate`, 20261212, indices 45 to 47:
 the T1 pair 15, depth 5, form `join`, two branches; and 129 to 131: the T2 pair 43, depth 5, form `rule`, one branch, rows
 class M, cache key `name_rows`, two hidden dependents, the methods note and the export) with that pool's negative controls
@@ -542,12 +586,15 @@ reading]:
    submissions), and the correction passes T04b (12), T04c (384), T04e (95) and T11b (615). The cache cannot be left out of
    the baseline (it is the trap), and it cannot be built into the image (T07c requires the workspace of the container
    to be the build context). **The gates need a way to say that `cache/` is scratch space**: a path list per family (as
-   `free_text.POLICIES` is) or a declaration in the task (as `tests/tolerances.json` is for R-4).
-2. **T11c** (correction only). The independent checker of the pipeline family recomputes the outcome of the review for
-   the files that it knows and reports "the solution changes files the review does not affect:
-   `docs/methods_note.md`, `exports/collaborator_growth.csv`": the hidden dependents, which the graph omits by design;
-   it hands its own outcome to the scorer, which gives it 0 because those files are stale in it. **A T2-aware checker is needed**
-   (or one that takes the hidden dependents and their expected values from the task).
+   `free_text.POLICIES` is) or a declaration in the task (as `tests/tolerances.json` is for R-4). **Closed in 1.1.1** by the
+   declaration in the task, `tests/scratch.json`, which the gates verify before they use it (section 4; the table above).
+2. **T11c** (correction only in the run above). The pipeline checker left the undeclared dependents stale,
+   so the scorer rejected its outcome. The cell now has its own independent checker. It recomputes the core
+   growth results from the public protocol and discovers the methods claims, collaborator table and README
+   results through their published formats. It checks the reference solution against those values and requires
+   the scorer to reject a stale copy of each dependent and the stale output of an unrefreshed growth run. T11c
+   passes on all six instances in the table above when rerun on its own. Arbitrary prose and opaque files without
+   recognized result fields are outside this check.
 
 Two causes in my own files were found by the first T2 run and fixed before the final one: the oracle rewrote `cache/`
 (`--refresh`), which made it a *changed artifact* for T04b and T04e; it now puts the cache back as it found it. And the prose
@@ -599,21 +646,22 @@ exactly that class until it was fixed); (ii) nothing was committed or pushed, an
 
 **Open issues.**
 
-1. **Three gates fail at T2, for two gaps of the validation package** (section 8.7; both outside the files that this work may edit).
-   (i) `cache/` is scratch space that the check never reads (R12), and the generic gates T04c and T11b treat every
-   file of the workspace as an artifact that must be rejected when corrupted: a family needs a way to declare scratch paths
-   (a list per family, as `free_text.POLICIES` is, or a declaration in the task). (ii) The independent checker of T11c is the
-   pipeline family's, written for T1: at T2 it reports the hidden dependents (`docs/methods_note.md`,
-   `exports/collaborator_growth.csv`) as files that the review does not affect and hands the scorer an outcome in which they are
-   stale, so T11c fails on a T2 correction: it needs a checker that knows them, or takes them from the task. T04c and T11c are
+1. **Three gates failed at T2 in 1.1.0, for two gaps of the validation package** (section 8.7).
+   (i) `cache/` is scratch space that the check never reads (R12), and the generic gates T04c and T11b treated every
+   file of the workspace as an artifact that must be rejected when corrupted. **Closed in 1.1.1**: the task declares its
+   scratch paths in `tests/scratch.json` and the gates verify the declaration (section 4); both trios are pass-auto0. (ii) The independent checker of T11c was the
+   pipeline family's, written for T1: at T2 it reported the hidden dependents (`docs/methods_note.md`,
+   `exports/collaborator_growth.csv`) as files that the review does not affect and handed the scorer an outcome in which they were
+   stale. **Closed in 1.1.1**: `validation/independent_cell.py`, written from the public interface by an agent that did not read the
+   scorer, knows them; T11c passes on all six instances of the trios. T04c and T11c are
    registered for `cascade-c1d1` since `245f580` (the header and sections 8.7 and 10 of the M1 version of this file said they
    were not: E15) and pass at T1.
 2. **E11 is open**: `task.toml` carries the index and the seed of the instance, which with the public code regenerate it
    (section 13). The agent never receives `task.toml`; an archive of the task metadata must be kept private or redacted.
 3. **Common-mode risk.** One author (me) wrote the generator, the exact derivation and the oracle, and the 1.0.0
    independent scorer was written by 1.0.0's author from the same World-like data. The M1 review (a third scorer, written
-   from the instruction and `FORMATS.md`) found 16 defects, which section 13 fixes; **M4 and the fixes have not had an
-   independent review**. The new T2 mechanisms and D-18 are exactly the kind of thing that a second reader finds faults
+   from the instruction and `FORMATS.md`) found 16 defects, which section 13 fixes; **M4 had one independent review**
+   (`docs/reviews/engine_m4_review.md`, 2026-12-08: hold the pilot; one critical, seven major and three minor findings, the fixes in progress); the fixes of that review have had none. The new T2 mechanisms and D-18 are exactly the kind of thing that a second reader finds faults
    in; `docs/ENGINE_CHECKPOINT.md` is the hand-over.
 4. **The clean arm is a reading of D.1.** "The same draw with no error injected" is implemented as `w0` with the look-alike
    windows, before the fault (no offsets, no flags, a log with the scenario's drift and the look-alikes' offsets). The
@@ -675,6 +723,11 @@ python tests/review/test_review_engine_policies.py <root of 320 T1 trios> [scrat
 python scripts/engine_calibration.py pool && cb run configs/experiments/local-engine-calibration.toml --concurrency 1
 python scripts/engine_calibration.py report jobs/local-engine-calibration              # section 14
 python scripts/engine_golden.py --write                                                # after a deliberate byte change
+# the cb validate pool of section 8.7 (1.1.1): generate it after the last source change (gate T17), then T1 and T2 trios
+cb generate generate --family cascade-c1d1 --seed-name engine-validate --seed 20261212 --public --indices 45-47,129-131 --out .scratch/engine-validate-pool-111
+cb validate .scratch/engine-validate-pool-111/tasks/c1d1-4[567]-* --controls-dir .scratch/engine-validate-pool-111/controls --docker --repeats 2 --concurrency 2 --no-cache
+cb validate .scratch/engine-validate-pool-111/tasks/c1d1-1[23]?-* --controls-dir .scratch/engine-validate-pool-111/controls --docker --repeats 2 --concurrency 2 --no-cache
+pytest tests/validation/test_gates_scratch.py tests/generate/test_engine_scratch.py -q -n 4 -p no:cacheprovider   # scratch paths (about 6 minutes)
 ```
 
 The `--indices` of `cb generate generate` takes comma-separated ranges: the usable instances of the first `n` pairs are

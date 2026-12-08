@@ -5,7 +5,9 @@ for ``p % 3 == 1`` (the cycle of docs/ENGINE_DESIGN.md A.5); the pairs with ``p 
 raise :class:`UnimplementedTier` until milestone M5, so a pool is requested with the instance indices
 that ``factors.pair_indices`` lists.  Version 1.0.0 enabled T1 only and mapped every pair to it.  The
 three functions below are what the framework calls (a pure family core); ``families/cells.py``
-wraps them in the family ``cascade-c1d1``.  See docs/ENGINE.md.
+wraps them in the family ``cascade-c1d1``.  Version 1.1.1 adds the hidden ``tests/scratch.json``
+(the declaration of the never-scored ``cache/`` files for the validation gates) to every instance
+and changes nothing that the agent sees or that the scorer decides.  See docs/ENGINE.md.
 """
 
 from cascadebench.generate.corrections import c1_invalid, c1_invalid_verify
@@ -19,7 +21,7 @@ CELL = Cell(
     scenario_verify=d1_growth_verify,
     correction=c1_invalid,
     correction_verify=c1_invalid_verify,
-    version="1.1.0",
+    version="1.1.1",
     tiers=TIERS_ENABLED,
 )
 sample_params, render, negative_controls = CELL.sample_params, CELL.render, CELL.negative_controls

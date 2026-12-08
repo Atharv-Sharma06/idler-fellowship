@@ -71,13 +71,27 @@ byte of any instance of a family is a new version of the family and a new golden
   by the engine's C1D1 cell; the two design findings and six scorer departures of its independent review
   are not fixed in 1.0.0 but become design rules of the engine. There is no human validation.
 
-## cascade-c1d1 1.1.0 (draft, not committed when this entry was written, 2026-12-08)
+## cascade-c1d1 1.1.1 (2026-12-08)
 
-* **Judgement and the code's own words:** another agent's uncommitted work. The module docstring of
-  `src/cascadebench/generate/cells/c1d1.py` says that 1.1.0 enables tiers T1 and T2 (pair `p` is T1 for
-  `p % 3 == 0` and T2 for `p % 3 == 1`; the pairs with `p % 3 == 2` raise `UnimplementedTier` until
-  milestone M5). It is a draft family in the card: B07 only warns about it, and only when a task of it is
-  in the set. Whoever commits the change owns this entry and should expand it from `docs/ENGINE.md`.
+* **Documented (`docs/ENGINE.md` sections 4 and 8.7, `docs/VALIDATION.md` section 5):** every instance
+  gains a hidden file, `tests/scratch.json`, that declares the workspace files the scorer never reads (the
+  `cache` layer of the artifact specs: `cache/growth.json`, and `cache/survival.json` with two branches, at
+  T2; two empty lists at T1). It is generated from the same spec objects that the scorer filters, and the
+  validation gates T04b, T04c, T04d, T04e and T11b read it, after checking it, to stop treating the cache as
+  an artifact. **Nothing that the agent sees and nothing that the scorer decides changed**: rendered with
+  the same draw, the 1.1.0 and 1.1.1 cells differ only in `tests/scratch.json` and in the version string
+  inside `tests/reference.json` (checked on 12 instances of both tiers and all arms). Because the instance
+  seed depends on the family version, an instance index draws a different experiment than in 1.1.0; the
+  golden pins of `tests/generate/test_engine_determinism.py` were written again.
+
+## cascade-c1d1 1.1.0 (2026-12-08)
+
+* **Committed (2eb54bb, "Add tier T2 to cascade-c1d1 (1.1.0) and fix the engine review's findings E01 to
+  E16"):** tiers T1 and T2 (pair `p` is T1 for `p % 3 == 0` and T2 for `p % 3 == 1`; the pairs with
+  `p % 3 == 2` raise `UnimplementedTier` until milestone M5): large registers, the stale-cache trap and the
+  hidden dependents at T2, and the fixes E01 to E16 of the M1 review. **Documented (`docs/ENGINE.md`):**
+  built and tested; M4 had an independent review (`docs/reviews/engine_m4_review.md`, commit 6ac8bed: hold the pilot, one critical finding, fixes in progress). It is a draft family in the card: B07 only warns
+  about it, and only when a task of it is in the set.
 
 ## cascade-c1d1 1.0.0 (2026-12-08)
 

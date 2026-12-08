@@ -27,6 +27,7 @@ from cascadebench.validation.contexts import TaskContext
 from cascadebench.validation.corruptions import DIRECTORY_KINDS, Case, Skip, generate_cases
 from cascadebench.validation.gates_dynamic import DYNAMIC_PREREQUISITES
 from cascadebench.validation.model import GateResult, Level, gate
+from cascadebench.validation.scratch import resolve as resolve_scratch
 from cascadebench.validation.sources import sources
 from cascadebench.validation.taskfiles import TaskFiles, get_path
 
@@ -78,8 +79,14 @@ def _judge(case: Case, score: Score, full: float) -> str | None:
     "original apart from whitespace is skipped and listed, never counted. Passes only when "
     "every required corruption was scored for every artifact and every directory. Never "
     "cached; a solution that cannot run on this host is not_run; a workspace layout the gates "
-    "cannot handle (links, special files, limits of artifacts.WorkspaceLimits) fails.",
-    version=5,
+    "cannot handle (links, special files, limits of artifacts.WorkspaceLimits) fails. "
+    "Files the task declares scratch in tests/scratch.json "
+    "(src/cascadebench/validation/scratch.py) are no artifacts once the declaration is "
+    "verified (only cache/ may be declared; no declared path may be a program or named in the "
+    "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
+    "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
+    "that fails a check fails the gate.",
+    version=6,
     settings_keys=("reward_key", "full_reward", "scorer_timeout_sec"),
 )
 def fuzz_artifact_scorer(ctx: TaskContext) -> GateResult:
@@ -106,13 +113,19 @@ def fuzz_artifact_scorer(ctx: TaskContext) -> GateResult:
                 scorer_error=positive.error,
                 reward=positive.reward,
             ).uncached()
+        assert prepared.baseline is not None
+        scratch, refused = resolve_scratch(
+            ctx, contract.scorer, prepared.baseline, prepared.solved, work
+        )
+        if refused is not None:
+            return refused
         sentinel = work / "SENTINEL"
         problems: list[str] = []
         skipped: list[dict[str, str]] = []
         ran: dict[str, set[str]] = defaultdict(set)
         by_group: Counter[str] = Counter()
         cases = 0
-        for item in generate_cases(prepared.solved, work, sentinel):
+        for item in generate_cases(prepared.solved, work, sentinel, scratch.paths):
             if isinstance(item, Skip):
                 skipped.append({"case": item.name, "reason": item.reason})
                 continue
@@ -128,15 +141,17 @@ def fuzz_artifact_scorer(ctx: TaskContext) -> GateResult:
                 issue = "; ".join(filter(None, [issue, "the scorer executed candidate data"]))
             if issue:
                 problems.append(f"{item.name}: {issue}")
-        artifacts = relative_files(prepared.solved)
+        artifacts = scratch.artifacts(relative_files(prepared.solved))
     directories = [f"{d}/" for d in parent_directories(artifacts)]
-    evidence = {
+    evidence: dict[str, Any] = {
         "cases": cases,
         "artifacts": artifacts,
         "directories": directories,
         "by_group": dict(by_group),
         "skipped": skipped,
     }
+    if scratch.evidence is not None:
+        evidence["scratch"] = scratch.evidence
     if problems:
         return GateResult.failed(
             f"{len(problems)} of {cases} corrupted or hostile submissions were not handled",

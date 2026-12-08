@@ -126,6 +126,18 @@ outside each tolerance (must fail) and just inside it (must pass). The frozen an
 families have no such declaration; their open item is the strict expected failure in
 `tests/review/test_review_env_gates.py`.
 
+**Status 2026-12-08.** The engine half is done (`tests/tolerances.json`, 12 entries at T1 and 13 at T2). The gate half is
+**not built**. Design, from the builder who looked at it: give every declared tolerance a locator generated from the
+same table (`d1_growth_spec.TOLERANCES`): a JSON pointer, a CSV row and column, a claim slot, or an SVG element and
+attribute, with the base value read from the solved workspace. A new static gate (next free id of the T04 family, AUTO0,
+not applicable without a declaration) writes values just inside and just outside each bound in both directions (for
+example 0.9x and 1.1x of a tolerance, or at and just past an inclusive bound) and requires full reward, then a lower
+one. Negative test: copies of the scorer with the number tolerance loosened to 0.5 and one figure-geometry tolerance
+loosened must be flagged. Open: a probe for the file-size bound, which needs padding that the format allows;
+`tests/generate/test_engine_tolerances.py` already has a working constructor of the probes. Building it changes
+`tests/tolerances.json` (a locator per entry), so it belongs to the same release as the fixes of the M4 review, not
+after it.
+
 ## 4. How to change a decision
 
 Edit the row (class, status, notes), add the date and the reason in a new line below the table, and

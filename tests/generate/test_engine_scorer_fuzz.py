@@ -337,8 +337,14 @@ def _claims_ops(text: str) -> list[Mutation]:
     return ops
 
 
-def _keyvalue_ops(text: str, baseline: str) -> list[Mutation]:
-    """The README block of ``key: value`` lines (T2): the result lines by value, the prose as it is."""
+def _keyvalue_ops(text: str, baseline: str, exact: dict | None = None) -> list[Mutation]:
+    """The README block of ``key: value`` lines (T2): the result lines by value, the prose as it is.
+
+    ``exact`` holds the exact expected values of the file (``derive_expected``): the small shift that
+    must be accepted is taken from the exact value, not from the three-decimal value of the file,
+    which may already lie up to 0.0005 from it (a shift of the rounded value can leave the
+    tolerance: 33.713 + 0.0002 is 0.00056 from 33.71264, found when cell 1.1.1 redrew the pairs).
+    """
     lines = text.split("\n")
     keyed = [
         i for i, ln in enumerate(lines) if ln.partition(":")[0] in spec.README_KEYS and ": " in ln
@@ -359,16 +365,19 @@ def _keyvalue_ops(text: str, baseline: str) -> list[Mutation]:
             copy[i] = new
         return "\n".join(copy).encode()
 
-    def shifted(delta: float, digits: int) -> bytes:
+    def shifted(delta: float, digits: int, *, from_exact: bool = False) -> bytes:
         key, _, value = lines[decimal].partition(": ")
-        return replace(decimal, f"{key}: {float(value) + delta:.{digits}f}")
+        base = float(value)
+        if from_exact and exact is not None and (key,) in exact:
+            base = float(exact[(key,)])
+        return replace(decimal, f"{key}: {base + delta:.{digits}f}")
 
     key, _, value = lines[count].partition(": ")
     return [
         ("kv.crlf", text.replace("\n", "\r\n").encode(), "accept"),
         ("kv.tab-separator", replace(count, f"{key}:\t{value}"), "accept"),
         ("kv.more-decimals", shifted(0.0, 5), "accept"),
-        ("kv.decimal-tiny", shifted(0.0002, 4), "accept"),
+        ("kv.decimal-tiny", shifted(0.0002, 4, from_exact=True), "accept"),
         ("kv.decimal-off", shifted(0.002, 4), "reject"),
         ("kv.count-plus-one", replace(count, f"{key}: {int(value) + 1}"), "reject"),
         ("kv.count-not-a-number", replace(count, f"{key}: many"), "reject"),
@@ -416,7 +425,9 @@ def _file_ops(path_kind: str) -> list[tuple[str, Callable[[Path], None], str]]:
     ]
 
 
-def _structured(art: model.ArtifactSpec, data: bytes, baseline: bytes) -> list[Mutation]:
+def _structured(
+    art: model.ArtifactSpec, data: bytes, baseline: bytes, exact: dict | None = None
+) -> list[Mutation]:
     text = data.decode()
     if art.kind in ("register", "csv"):
         return _csv_ops(text, art.max_bytes)
@@ -435,7 +446,7 @@ def _structured(art: model.ArtifactSpec, data: bytes, baseline: bytes) -> list[M
             ops = [(n, c, "reject" if n in changed else v) for n, c, v in ops]
         return ops
     if art.kind == "keyvalue":
-        return _keyvalue_ops(text, baseline.decode())
+        return _keyvalue_ops(text, baseline.decode(), exact)
     return _byte_ops(data)
 
 
@@ -466,7 +477,8 @@ def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -
         ref = support.reference(instance)
         f = model.Factors.from_params(ref["factors"])
         scn, _ = scorer.load_hooks(ref)
-        by_value = set(scn.derive_expected(ref["world_truth"], f))
+        expected = scn.derive_expected(ref["world_truth"], f)
+        by_value = set(expected)
         arts = {a.path: a for a in scn.artifact_specs(f)}
         before = support.workspace_bytes(instance)
         with support.scratch() as root:
@@ -476,7 +488,8 @@ def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -
                 target = workspace / path
                 original = target.read_bytes()
                 kinds = art if path in by_value else model.ArtifactSpec(path, "bytes", art.layer)
-                for label, content, verdict in _structured(kinds, original, before[path]):
+                mutants = _structured(kinds, original, before[path], expected.get(path))
+                for label, content, verdict in mutants:
                     if content is None:
                         target.unlink()
                     else:

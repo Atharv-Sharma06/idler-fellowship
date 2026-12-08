@@ -304,15 +304,22 @@ def test_the_independent_checker_shares_no_code_with_the_family_or_its_verifier(
     import ast
     from pathlib import Path
 
-    from cascadebench.validation import independent
+    from cascadebench.validation import independent, independent_cell
 
-    tree = ast.parse(Path(independent.__file__).read_text())
-    imported = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
-    assert not {name for name in imported if "generate" in name or "verifier" in name}, imported
-    assert not any(name.startswith("cascadebench") and name != "cascadebench.validation.artifacts"
-                   for name in imported), imported  # fmt: skip
+    allowed = {
+        "cascadebench.validation",
+        "cascadebench.validation.artifacts",
+        "cascadebench.validation.independent_cell",
+    }
+    for module in (independent, independent_cell):
+        tree = ast.parse(Path(module.__file__).read_text())
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "cascadebench.validation":
+                    assert {alias.name for alias in node.names} <= {"independent"}
+                imported.add(node.module)
+        assert not {name for name in imported if "generate" in name or "verifier" in name}
+        assert {name for name in imported if name.startswith("cascadebench")} <= allowed

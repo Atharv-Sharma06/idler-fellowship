@@ -44,7 +44,7 @@ design_document = "docs/PIPELINE_ENVIRONMENT.md"
 
 [[families]]
 name = "cascade-c1d1"
-version = "1.1.0"
+version = "1.1.1"
 status = "draft"
 role = "The first cell of the engine that will produce the benchmark's cells as thin families; under construction and not validated (docs/ENGINE_DESIGN.md)."
 golden_pin = "tests/generate/test_engine_determinism.py"

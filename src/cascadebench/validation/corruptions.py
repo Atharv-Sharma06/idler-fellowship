@@ -281,14 +281,18 @@ def _directory_cases(
     shutil.rmtree(outside, ignore_errors=True)
 
 
-def generate_cases(pristine: Path, work: Path, sentinel: Path) -> Iterator[Case | Skip]:
+def generate_cases(
+    pristine: Path, work: Path, sentinel: Path, exclude: frozenset[str] = frozenset()
+) -> Iterator[Case | Skip]:
     """Every corruption of ``pristine`` (a trusted workspace), one artifact at a time.
 
-    Artifacts are the regular files of the tree, named by their relative POSIX path; a nested
+    Artifacts are the regular files of the tree, named by their relative POSIX path, except the
+    paths in ``exclude`` (the task's verified scratch paths, ``scratch.py``: they stay in every
+    candidate as they are and are never corrupted or used as another artifact's content); a nested
     workspace also gets the three directory corruptions of :data:`DIRECTORY_KINDS` for every
     directory that holds artifacts, after all file corruptions.
     """
-    names = relative_files(pristine)
+    names = [name for name in relative_files(pristine) if name not in exclude]
     originals = {name: (pristine / name).read_bytes() for name in names}
     # Directory-level cases.
     empty = work / "case-empty-directory"

@@ -90,5 +90,6 @@ def test_the_bundle_runs_with_nothing_but_its_own_directory_on_the_path() -> Non
     assert names == [
         "correction_verify.py", "engine_layers.py", "engine_model.py", "pipeline_kit_ext.py",
         "pipeline_kit_io.py", "pipeline_kit_parse.py", "pipeline_kit_score.py", "reference.json",
-        "scenario_spec.py", "scenario_verify.py", "score.py", "test.sh", "tolerances.json",
+        "scenario_spec.py", "scenario_verify.py", "score.py", "scratch.json", "test.sh",
+        "tolerances.json",
     ]  # fmt: skip
