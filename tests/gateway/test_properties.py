@@ -29,7 +29,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 from cascadebench.budget import Ledger, PriceTable, Usage, load_price_table
 from cascadebench.gateway import BudgetController, GatewayConfig, Refusal
 from cascadebench.gateway.admission import Ticket
-from cascadebench.gateway.bounds import worst_case_cost
+from cascadebench.gateway.bounds import dearest_cost, worst_case_cost
 
 D = Decimal
 PRICING = Path(__file__).resolve().parents[2] / "configs" / "pricing.toml"
@@ -78,15 +78,12 @@ def test_the_worst_case_is_never_below_the_exact_cost(
 ) -> None:
     model, bound, max_tokens, usage = case
     exact = PRICES.request_cost(model, usage)
-    worst = worst_case_cost(
-        PRICES, model, input_tokens=bound, max_tokens=max_tokens, multiplier=D(1)
-    )
+    worst = dearest_cost(PRICES, model, input_tokens=bound, max_tokens=max_tokens)
     assert exact <= worst
-    # The 10 percent margin also covers US-only inference, which multiplies the cost by 1.1.
-    padded = worst_case_cost(
-        PRICES, model, input_tokens=bound, max_tokens=max_tokens, multiplier=D("1.1")
-    )
-    assert exact * D("1.1") <= padded
+    # The 10 percent margin also covers US-only inference, which multiplies the cost by 1.1, and
+    # it is the smallest margin a reservation can carry (the default and the floor are one).
+    padded = worst_case_cost(PRICES, model, input_tokens=bound, max_tokens=max_tokens)
+    assert exact * D("1.1") <= padded == worst * D("1.1")
 
 
 @slow(200)
@@ -109,26 +106,22 @@ def test_the_worst_case_never_decreases_with_a_larger_bound(
 
 def test_the_worst_case_matches_hand_arithmetic() -> None:
     # Opus 5.5: dearest input-side rate is the 1-hour cache write, 8 USD/MTok; output 20 USD/MTok.
-    worst = worst_case_cost(
-        PRICES, "claude-opus-5-5", input_tokens=10_000, max_tokens=4_000, multiplier=D(1)
-    )
+    worst = dearest_cost(PRICES, "claude-opus-5-5", input_tokens=10_000, max_tokens=4_000)
     assert worst == (D(10_000) * 8 + D(4_000) * 20) / 1_000_000 == D("0.16")
+    # What is reserved is that, times the margin that covers US-only inference (the floor).
+    assert worst_case_cost(PRICES, "claude-opus-5-5", input_tokens=10_000, max_tokens=4_000) == D(
+        "0.176"
+    )
     # Fable 5.2: 16 and 40.
     assert (
-        worst_case_cost(
-            PRICES, "claude-fable-5-2", input_tokens=1_000, max_tokens=1_000, multiplier=D(1)
-        )
+        dearest_cost(PRICES, "claude-fable-5-2", input_tokens=1_000, max_tokens=1_000)
         == (D(1_000) * 16 + D(1_000) * 40) / 1_000_000
     )
     # Haiku 5.5 at exactly 100,000 prompt tokens pays the base rates (1-hour write 0.20) ...
-    at_threshold = worst_case_cost(
-        PRICES, "claude-haiku-5-5", input_tokens=100_000, max_tokens=1_000, multiplier=D(1)
-    )
+    at_threshold = dearest_cost(PRICES, "claude-haiku-5-5", input_tokens=100_000, max_tokens=1_000)
     assert at_threshold == (D(100_000) * D("0.20") + D(1_000) * D("0.50")) / 1_000_000
     # ... one token more can bring the long-prompt tier (1-hour write 1.00, output 2.50) into play.
-    above = worst_case_cost(
-        PRICES, "claude-haiku-5-5", input_tokens=100_001, max_tokens=1_000, multiplier=D(1)
-    )
+    above = dearest_cost(PRICES, "claude-haiku-5-5", input_tokens=100_001, max_tokens=1_000)
     assert above == (D(100_001) * D("1.00") + D(1_000) * D("2.50")) / 1_000_000
 
 

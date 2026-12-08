@@ -24,15 +24,33 @@ from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 from cascadebench.budget import MoneyError, to_money
+from cascadebench.gateway.bounds import MIN_IMAGE_ALLOWANCE_TOKENS, MIN_WORST_CASE_MULTIPLIER
 from cascadebench.gateway.errors import ConfigError
 
 __all__ = [
     "DEFAULT_ALLOWED_BETAS",
+    "DEFAULT_ANTHROPIC_VERSIONS",
     "DEFAULT_CONTENT_TYPES",
     "DEFAULT_UNBILLED_STATUSES",
+    "ENFORCED_LIMITS",
     "GatewayConfig",
+    "limits_differences",
     "load_config",
 ]
+
+#: The settings that bound what the gateway spends, or what it does about a provider account
+#: problem, and so the ones whose value a runner must take from the *running* gateway, never from
+#: the configuration file on disk: the file can be edited after the gateway started, and only a
+#: restart makes the gateway read it again.  The running gateway records them in ``gateway.json``
+#: and in its live status (docs/GATEWAY.md section 10.1).
+ENFORCED_LIMITS: Final = (
+    "ceiling_usd",
+    "per_request_cap_usd",
+    "per_session_cap_usd",
+    "max_uncertain_spend_usd",
+    "worst_case_multiplier",
+    "halt_on_account_error",
+)
 
 #: HTTP statuses for which an Anthropic-shaped error body means "rejected before any
 #: generation, not billed" (docs/research/api_costs.md section 1.3, "Failed requests").  Every
@@ -55,7 +73,16 @@ DEFAULT_ALLOWED_BETAS: Final = (
 #: are accepted (docs/GATEWAY.md, section 5.2).
 DEFAULT_CONTENT_TYPES: Final = ("text", "tool_use", "tool_result", "thinking", "redacted_thinking")
 
+#: The ``anthropic-version`` values the gateway forwards: the one LiteLLM 1.112.2 sends
+#: (docs/GATEWAY.md section 4), and no other unless the configuration lists it.  A newer version can
+#: change what a request means and what it costs (2026-10-21 rejects ``temperature``, ``top_p`` and
+#: ``top_k`` on every model), and every bound of the gateway was checked against this one only
+#: (independent review of 2026-12-08, second round).  A request without the header is sent as
+#: 2023-06-01 (the gateway always sets the header), and so must have that version listed too.
+DEFAULT_ANTHROPIC_VERSIONS: Final = ("2023-06-01",)
+
 _NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_API_VERSION: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ENV_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 
 
@@ -169,6 +196,8 @@ class GatewayConfig:
     unbilled_error_statuses: tuple[int, ...] = DEFAULT_UNBILLED_STATUSES
     allowed_betas: tuple[str, ...] = DEFAULT_ALLOWED_BETAS
     allowed_content_types: tuple[str, ...] = DEFAULT_CONTENT_TYPES
+    image_allowance_tokens: int = MIN_IMAGE_ALLOWANCE_TOKENS
+    allowed_anthropic_versions: tuple[str, ...] = DEFAULT_ANTHROPIC_VERSIONS
     max_consecutive_upstream_failures: int = 8
     halt_on_anomaly: bool = True
     halt_on_account_error: bool = True
@@ -213,8 +242,16 @@ class GatewayConfig:
             raise ConfigError("max_concurrent and max_requests_per_minute must be at least 1")
         if self.max_requests_total is not None and self.max_requests_total < 1:
             raise ConfigError("max_requests_total must be at least 1 when set")
-        if self.count_margin_factor < 1 or self.worst_case_multiplier < 1:
-            raise ConfigError("margin factors must be at least 1")
+        if self.count_margin_factor < 1:
+            raise ConfigError("count_margin_factor must be at least 1")
+        if self.worst_case_multiplier < MIN_WORST_CASE_MULTIPLIER:
+            raise ConfigError(
+                f"worst_case_multiplier must be at least {MIN_WORST_CASE_MULTIPLIER}, got "
+                f"{self.worst_case_multiplier}: that is the price multiplier of US-only inference, "
+                "which the gateway cannot exclude (the workspace's default inference geography is "
+                "not visible in a request), and a reservation below it lets a response billed at "
+                "that price cross the ceiling (docs/GATEWAY.md section 5.2)"
+            )
         if any(not (100 <= status <= 599) for status in self.unbilled_error_statuses):
             raise ConfigError("unbilled_error_statuses must be HTTP statuses")
         if any(200 <= status < 300 for status in self.unbilled_error_statuses):
@@ -224,6 +261,19 @@ class GatewayConfig:
         if not self.allowed_content_types or set(self.allowed_content_types) - known_types:
             raise ConfigError(
                 f"allowed_content_types must be a non-empty subset of {sorted(known_types)}"
+            )
+        if self.image_allowance_tokens < MIN_IMAGE_ALLOWANCE_TOKENS:
+            raise ConfigError(
+                f"image_allowance_tokens must be at least {MIN_IMAGE_ALLOWANCE_TOKENS}, got "
+                f"{self.image_allowance_tokens}: that is the most one inline image can cost, and "
+                "the bytes of an image do not bound its tokens (docs/GATEWAY.md section 5.2)"
+            )
+        if not self.allowed_anthropic_versions or any(
+            _API_VERSION.fullmatch(version) is None for version in self.allowed_anthropic_versions
+        ):
+            raise ConfigError(
+                "allowed_anthropic_versions must be a non-empty list of API versions written as "
+                "dates, such as 2023-06-01"
             )
 
     def _check_upstream(self) -> None:
@@ -311,11 +361,18 @@ class GatewayConfig:
             "unbilled_error_statuses": list(self.unbilled_error_statuses),
             "allowed_betas": list(self.allowed_betas),
             "allowed_content_types": list(self.allowed_content_types),
+            "image_allowance_tokens": self.image_allowance_tokens,
+            "allowed_anthropic_versions": list(self.allowed_anthropic_versions),
             "halt_on_anomaly": self.halt_on_anomaly,
             "halt_on_account_error": self.halt_on_account_error,
             "log_content_hashes": self.log_content_hashes,
             "run_dir": str(self.run_dir),
         }
+
+    def enforced_limits(self) -> dict[str, Any]:
+        """The :data:`ENFORCED_LIMITS` of this configuration as JSON-ready values (money as text)."""
+        summary = self.public_summary()
+        return {name: summary[name] for name in ENFORCED_LIMITS}
 
     # --------------------------------------------------------------------------- parsing
 
@@ -391,8 +448,11 @@ class GatewayConfig:
             "fallback_overhead_tokens",
             minimum=0,
         )
-        built["worst_case_multiplier"] = _factor(
-            take("worst_case_multiplier", cls.worst_case_multiplier), "worst_case_multiplier"
+        # No lower bound here: the one that counts, and its explanation, is in __post_init__.
+        built["worst_case_multiplier"] = _money(
+            take("worst_case_multiplier", cls.worst_case_multiplier),
+            "worst_case_multiplier",
+            positive=False,
         )
         for key in (
             "max_concurrent",
@@ -429,6 +489,16 @@ class GatewayConfig:
         ):
             raise ConfigError("allowed_content_types must be a list of strings")
         built["allowed_content_types"] = tuple(content_types)
+        # No lower bound here either: the one that counts, and its explanation, is in __post_init__.
+        built["image_allowance_tokens"] = _int(
+            take("image_allowance_tokens", cls.image_allowance_tokens),
+            "image_allowance_tokens",
+            minimum=0,
+        )
+        versions = take("allowed_anthropic_versions", list(DEFAULT_ANTHROPIC_VERSIONS))
+        if not isinstance(versions, list) or not all(isinstance(v, str) and v for v in versions):
+            raise ConfigError("allowed_anthropic_versions must be a list of strings")
+        built["allowed_anthropic_versions"] = tuple(versions)
         if data:
             raise ConfigError(f"[gateway] has unknown key(s): {sorted(data)}")
         return cls(**built)
@@ -444,6 +514,33 @@ class GatewayConfig:
         if not isinstance(table, dict) or parsed:
             raise ConfigError("the configuration must consist of one [gateway] table")
         return cls.from_mapping(table, base_dir=base_dir)
+
+
+def limits_differences(
+    live: Mapping[str, Any], file: Mapping[str, Any]
+) -> dict[str, tuple[Any, Any]]:
+    """The :data:`ENFORCED_LIMITS` whose value differs: ``{name: (live value, file value)}``.
+
+    Money is compared as numbers (``"4"`` and ``"4.00"`` are one value); anything that is absent
+    from ``live`` counts as different, because a limit that the running gateway does not report is
+    a limit that cannot be vouched for.
+    """
+    different: dict[str, tuple[Any, Any]] = {}
+    for name in ENFORCED_LIMITS:
+        seen, wanted = live.get(name, "(not reported)"), file.get(name)
+        if seen == wanted:
+            continue
+        try:
+            if (
+                seen is not None
+                and wanted is not None
+                and Decimal(str(seen)) == Decimal(str(wanted))
+            ):
+                continue
+        except ArithmeticError:
+            pass
+        different[name] = (seen, wanted)
+    return different
 
 
 def load_config(path: str | Path) -> GatewayConfig:

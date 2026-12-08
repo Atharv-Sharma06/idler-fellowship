@@ -22,6 +22,16 @@ hold at that instant:
 Anything else that goes wrong (corrupt, truncated or tampered ledger; a missing head anchor;
 an I/O error) refuses the request too, and nothing is forwarded.
 
+The head anchor (``<ledger>.head``) is what reveals a ledger that was cut back to an earlier
+state, which would make the gateway forget what it had spent.  An append commits its entries
+first and writes the anchor last; when that last step fails the entries are safe but the anchor
+lags, and the newest entries are unprotected.  So a request is not admitted while the anchor cannot
+be written: before reserving, a known lag is repaired or the request is refused
+(``ledger_anchor_unwritable``, transient); after reserving, a reservation whose own anchor write
+failed is released unspent and the request is refused the same way.  Settlements are never refused
+for this: what was spent is always booked.  The gateway admits again as soon as an anchor write
+succeeds, with no restart.
+
 Settlement (``settle_*``)
 -------------------------
 * ``settle_exact``: the cost computed from the reported usage is booked as spent, the unused
@@ -51,9 +61,11 @@ from decimal import Decimal
 from typing import Final, Literal
 
 from cascadebench.budget import (
+    AnchorFault,
     CostSource,
     GroupLimit,
     Ledger,
+    LedgerAnchorError,
     LedgerCorruptError,
     LedgerEntryError,
     LedgerError,
@@ -71,6 +83,7 @@ from cascadebench.gateway.errors import Refusal, StartupError
 from cascadebench.gateway.request import DEFAULT_SESSION_KEY, session_unit_part
 
 __all__ = [
+    "ANCHOR_REFUSAL_CODE",
     "UNIT_PREFIX",
     "BudgetController",
     "BudgetSnapshot",
@@ -84,6 +97,9 @@ __all__ = [
 ]
 
 UNIT_PREFIX: Final = "gw/"
+#: Refusal code of a request that arrives while the ledger's head anchor cannot be written.
+ANCHOR_REFUSAL_CODE: Final = "ledger_anchor_unwritable"
+_ANCHOR_RETRY_S: Final = 10
 _SETTLE_ATTEMPTS: Final = 4
 _SETTLE_PAUSE_S: Final = 0.25
 
@@ -361,6 +377,7 @@ class BudgetController:
             )
         )
         try:
+            self._repair_anchor()  # refuses, writing nothing, while a lagging anchor cannot be fixed
             entry = self._ledger.reserve_under_ceiling(
                 experiment=self._cfg.experiment,
                 units={unit: amount},
@@ -371,6 +388,8 @@ class BudgetController:
             )
         except ReservationDenied as denied:
             raise _refusal_for(denied, session_key) from None
+        except LedgerAnchorError as exc:
+            raise _anchor_refusal(exc.why) from None
         except LedgerLockTimeout:
             raise Refusal(
                 "ledger_busy",
@@ -399,7 +418,7 @@ class BudgetController:
                 "requests",
                 halt=True,
             ) from None
-        return Ticket(
+        ticket = Ticket(
             request_id=request_id,
             unit=unit,
             model=model,
@@ -408,6 +427,67 @@ class BudgetController:
             input_bound=input_bound,
             max_tokens=max_tokens,
         )
+        fault = self._ledger.anchor_fault
+        if fault is not None:
+            # The reservation is committed but the anchor behind it could not be written: the
+            # request must not go on.  Nothing was sent, so the reservation is given back (that
+            # entry may lag the anchor too, and the next request repairs both, or is refused).
+            self._give_back_after_anchor_fault(ticket, fault)
+        return ticket
+
+    def _give_back_after_anchor_fault(self, ticket: Ticket, fault: AnchorFault) -> None:
+        reason = "the ledger's head anchor could not be written; the request was not forwarded"
+        try:
+            self.release_unbilled(ticket, reason=reason)
+        except SettlementFailed:
+            raise Refusal(
+                "ledger_unavailable",
+                "the ledger cannot be written; the gateway stops admitting requests",
+                halt=True,
+            ) from None
+        raise _anchor_refusal(fault.error)
+
+    def _repair_anchor(self) -> None:
+        """Write a head anchor that is known to lag, or raise :class:`LedgerAnchorError`.
+
+        Free when nothing is known to be wrong (one attribute read).  After a failed anchor write
+        every request calls it, so the gateway admits again by itself the moment the anchor can be
+        written, and writes nothing else until then.
+        """
+        if self._ledger.anchor_fault is not None:
+            self._ledger.sync_anchor()
+
+    def anchor_for_start(self) -> None:
+        """Make the head anchor current before serving: it may lag after a crash.
+
+        Raises :class:`StartupError` when it cannot be written: a gateway that could not anchor
+        its own reservations would have to refuse every request.
+        """
+        try:
+            self._ledger.sync_anchor()
+        except LedgerAnchorError as exc:
+            raise StartupError(
+                f"the ledger's head anchor cannot be written ({exc.why}): the gateway would have "
+                "to refuse every request, so it does not start; free the disk space or fix the "
+                "permissions, then start it again"
+            ) from None
+        except (LedgerError, OSError) as exc:
+            raise StartupError(
+                f"the ledger's head anchor cannot be checked ({type(exc).__name__}: {exc})"
+            ) from None
+
+    def anchor_status(self) -> dict[str, object]:
+        """What the status document says about the head anchor (no I/O: what was last seen)."""
+        fault = self._ledger.anchor_fault
+        if fault is None:
+            return {"ok": True}
+        return {
+            "ok": False,
+            "error": fault.error,
+            "since": fault.since,
+            "head_seq": fault.head.seq,
+            "refusal": ANCHOR_REFUSAL_CODE,
+        }
 
     def _retrying(self, action: Callable[[], object]) -> None:
         last: Exception | None = None
@@ -483,6 +563,18 @@ class BudgetController:
             )
         )
         return Settlement("unbilled", booked=ZERO, released=ticket.reserved, overrun=ZERO)
+
+
+def _anchor_refusal(why: str) -> Refusal:
+    # The code is written out (and not named by ANCHOR_REFUSAL_CODE) so that the drift guard of
+    # tests/harbor/test_harbor_outcomes.py, which reads the refusal codes from the source, sees it.
+    return Refusal(
+        "ledger_anchor_unwritable",
+        f"the ledger's head anchor cannot be written ({why}): the gateway takes on no new "
+        "spending until it can, and admits requests again by itself when it can",
+        retryable=True,
+        retry_after_s=_ANCHOR_RETRY_S,
+    )
 
 
 def _refusal_for(denied: ReservationDenied, session_key: str = DEFAULT_SESSION_KEY) -> Refusal:

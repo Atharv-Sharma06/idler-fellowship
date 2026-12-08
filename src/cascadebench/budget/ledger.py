@@ -45,9 +45,19 @@ ledger before appending.  This removal of a never-committed fragment is the
 only time the ledger file is shortened.  Nothing else is tolerated: a damaged
 line that *is* newline-terminated makes the ledger fail verification.
 
-The anchor is written last.  If that step is lost, the anchor merely lags
-behind the ledger, which is harmless.  (If it is lost on the very first append
-there is no anchor at all, and the ledger asks for :meth:`Ledger.reanchor`.)
+The anchor is written last.  If that step fails (a full disk, a read-only file
+system) the entries are committed all the same and the append succeeds: refusing
+to report entries that are on disk would hide money that was booked.  The
+anchor then lags behind the ledger.  That costs nothing as long as nobody cuts
+the ledger back, but it is exactly the situation the anchor exists to reveal:
+the entries after the anchored one are not protected against being removed
+unnoticed.  The ledger therefore *remembers* the failure
+(:attr:`Ledger.anchor_fault`) until an anchor write succeeds, and
+:meth:`Ledger.sync_anchor` writes the anchor again and says whether it could.
+A writer that takes on new spending (the gateway) must not go on while the
+anchor cannot be written: it is the caller's decision, because only the caller
+knows what it risks.  (If the anchor is lost on the very first append there is
+no anchor at all, and the ledger asks for :meth:`Ledger.reanchor`.)
 """
 
 from __future__ import annotations
@@ -91,6 +101,7 @@ from cascadebench.budget.entries import (
     seal,
 )
 from cascadebench.budget.errors import (
+    LedgerAnchorError,
     LedgerCorruptError,
     LedgerEntryError,
     LedgerInvariantError,
@@ -100,7 +111,7 @@ from cascadebench.budget.errors import (
 from cascadebench.budget.money import exact_sub, to_money
 from cascadebench.budget.pricing import Usage
 
-__all__ = ["Ledger", "LedgerView"]
+__all__ = ["AnchorFault", "Ledger", "LedgerView"]
 
 _LOG: Final = logging.getLogger(__name__)
 _O_BINARY: Final = getattr(os, "O_BINARY", 0)
@@ -159,12 +170,43 @@ def _append_durably(path: Path, payload: bytes, *, keep: int, truncate: bool) ->
 
 @dataclass(frozen=True, slots=True)
 class LedgerView:
-    """A verified read of the ledger: its entries and the balances they imply."""
+    """A verified read of the ledger: its entries and the balances they imply.
+
+    ``anchor_seq`` is the ``seq`` the head anchor records (``None``: there is no anchor file).  It
+    equals ``state.head.seq`` when the anchor is current and is smaller while it lags.
+    """
 
     entries: tuple[Entry, ...]
     state: LedgerState
     torn_tail_bytes: int
     anchored: bool
+    anchor_seq: int | None = None
+
+    @property
+    def anchor_lag(self) -> int | None:
+        """Entries the anchor does not cover yet (0: current); ``None`` without an anchor file."""
+        return None if self.anchor_seq is None else self.state.head.seq - self.anchor_seq
+
+
+@dataclass(frozen=True, slots=True)
+class AnchorFault:
+    """The head anchor could not be written after an append (see :attr:`Ledger.anchor_fault`).
+
+    ``error`` names what failed (the error class and the system's words, never a path), ``since`` is
+    when this stretch of failures began (UTC, ISO 8601) and ``head`` the newest entry that the
+    anchor does not cover.
+    """
+
+    error: str
+    since: str
+    head: Head
+
+
+def _describe(exc: BaseException) -> str:
+    """The class and the system's words for ``exc``, without the file names that it may carry."""
+    code = getattr(exc, "errno", None)
+    words = os.strerror(code) if isinstance(code, int) and code > 0 else ""
+    return f"{type(exc).__name__}: {words}" if words else type(exc).__name__
 
 
 class Ledger:
@@ -196,6 +238,7 @@ class Ledger:
         self._path = Path(path).resolve()
         self._lock_timeout_s = lock_timeout_s
         self._clock = clock if clock is not None else _utc_now
+        self._anchor_fault: AnchorFault | None = None
 
     # -------------------------------------------------------------------- paths
 
@@ -302,6 +345,7 @@ class Ledger:
             state=book.snapshot(result.head),
             torn_tail_bytes=len(result.torn_tail),
             anchored=result.anchored,
+            anchor_seq=None if anchor is None else anchor.seq,
         )
 
     def entries(self) -> tuple[Entry, ...]:
@@ -390,6 +434,71 @@ class Ledger:
                     f"not at the stated head (entry {head.seq}, hash {head.hash})"
                 )
             self._write_anchor(head)
+            self._anchor_fault = None
+
+    @property
+    def anchor_fault(self) -> AnchorFault | None:
+        """Why the head anchor lags behind this object's last append, or ``None``.
+
+        Set when an append committed its entries but could not write the anchor; cleared by the
+        next successful anchor write (an append or :meth:`sync_anchor`).  It describes what *this*
+        object saw: another process whose anchor write failed is not known to it, but that
+        process's lag is repaired by this object's next append, which writes the anchor to the
+        head it sees.
+        """
+        return self._anchor_fault
+
+    def sync_anchor(self) -> Head:
+        """Make the head anchor current, if it lags, and return the head it now records.
+
+        Appends nothing.  The ledger must verify (chain, anchor and accounting rules, as for
+        :meth:`reanchor`) or :class:`~cascadebench.budget.errors.LedgerCorruptError` is raised: a
+        lagging anchor is repaired, a rewritten or cut-back ledger never is.  A ledger that has
+        entries but *no* anchor file is not anchored here either: that takes the deliberate
+        statement of :meth:`reanchor`, since without an anchor an older copy of the file would
+        pass for the real thing.
+
+        Raises:
+            LedgerAnchorError: The anchor needs writing and cannot be written.  The ledger is
+                unchanged and :attr:`anchor_fault` says what failed.
+            LedgerCorruptError: The ledger or the anchor fails verification, or there is no anchor.
+            LedgerLockTimeout: Another process holds the ledger.
+        """
+        with self._locked():
+            anchor, problem = self._read_anchor()
+            if problem is not None:
+                raise LedgerCorruptError(problem)
+            result = parse_ledger(self._read_file(), anchor=anchor)
+            _replay_history(result.entries)
+            if not result.entries:
+                return result.head  # nothing to anchor: an empty or missing ledger
+            if anchor is None:
+                raise LedgerCorruptError(self._missing_anchor(len(result.entries)))
+            if anchor != result.head:
+                try:
+                    self._write_anchor(result.head)
+                except OSError as exc:
+                    fault = self._note_anchor_failure(exc, result.head)
+                    raise LedgerAnchorError(
+                        f"the head anchor {self.head_path} cannot be written ({fault.error}); it "
+                        f"records entry {anchor.seq} and the ledger ends at entry "
+                        f"{result.head.seq}",
+                        fault.error,
+                    ) from exc
+            self._anchor_fault = None
+            return result.head
+
+    def _note_anchor_failure(self, exc: OSError, head: Head) -> AnchorFault:
+        """Remember that the anchor could not be written (the stretch keeps its first ``since``)."""
+        since = (
+            self._anchor_fault.since
+            if self._anchor_fault is not None
+            else _utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        fault = AnchorFault(error=_describe(exc), since=since, head=head)
+        self._anchor_fault = fault
+        _LOG.warning("ledger %s: could not update the head anchor: %s", self._path, exc)
+        return fault
 
     # ------------------------------------------------------------------ writing
 
@@ -457,11 +566,16 @@ class Ledger:
                 )
             if created:
                 _fsync_directory(self._path.parent)
+            head = Head(sealed[-1].seq, sealed[-1].hash)
             try:
-                self._write_anchor(Head(sealed[-1].seq, sealed[-1].hash))
+                self._write_anchor(head)
             except OSError as exc:
-                # The entries are committed; a stale anchor only lags behind.
-                _LOG.warning("ledger %s: could not update the head anchor: %s", self._path, exc)
+                # The entries are committed, so the append succeeds: a caller told otherwise would
+                # believe that money it booked is not on the ledger.  The anchor lags behind, and
+                # the ledger remembers it (anchor_fault) for the caller that must not go on.
+                self._note_anchor_failure(exc, head)
+            else:
+                self._anchor_fault = None
         return tuple(sealed)
 
     def append(self, body: EntryBody) -> Entry:

@@ -9,11 +9,14 @@ refusal sends nothing to the provider):
 3. read the body (size-limited) and **validate** it against the allow-list (``request``);
 4. apply the **request-rate cap** (transient refusal: HTTP 429 with ``retry-after``);
 5. check the **price table is fresh**;
-6. take a slot of the **concurrency limit**;
-7. obtain the **input-token bound** (provider count, else the byte bound), compute the
-   **worst-case cost** (``bounds``) and check it against the **per-request cap**;
-8. **reserve** the worst case atomically on the ledger (``admission``);
-9. forward to the provider, and **settle**:
+6. take a slot of the **concurrency limit** (and look at step 2 again);
+7. obtain the **input-token bound** (provider count, else the byte bound), look at step 2 once
+   more (the count can take seconds), compute the **worst-case cost** (``bounds``) and check it
+   against the **per-request cap**;
+8. **reserve** the worst case atomically on the ledger (``admission``), which refuses while the
+   ledger's head anchor cannot be written;
+9. look at step 2 a last time (a halt that came while the reservation was written gives the
+   reservation back, unspent), forward to the provider, and **settle**:
 
    =============================================  ========================================
    provider answer                                 booked
@@ -145,7 +148,11 @@ class _StreamTracker:
     def __init__(self) -> None:
         self._buffer = b""
         self.start_usage: dict[str, Any] | None = None
+        #: Everything the ``message_delta`` events reported, later values over earlier ones.
         self.delta_usage: dict[str, Any] = {}
+        #: What the *last* ``message_delta`` itself reported: the usage of a stream is cumulative,
+        #: so the final count is the one in the final event, and nowhere else.
+        self.final_usage: dict[str, Any] | None = None
         self.model: str | None = None
         self.stopped = False
         self.error = False
@@ -197,7 +204,12 @@ class _StreamTracker:
         elif kind == "message_delta":
             usage = event.get("usage")
             if isinstance(usage, dict):
-                self.delta_usage.update({k: v for k, v in usage.items() if v is not None})
+                reported = {k: v for k, v in usage.items() if v is not None}
+                before, after = self.delta_usage.get("output_tokens"), reported.get("output_tokens")
+                if type(before) is int and type(after) is int and after < before:
+                    self.malformed = True  # cumulative counts never go down: not to be trusted
+                self.delta_usage.update(reported)
+                self.final_usage = reported
             else:
                 self.malformed = True
         elif kind == "message_stop":
@@ -206,14 +218,21 @@ class _StreamTracker:
             self.error = True
 
     def merged_usage(self) -> dict[str, Any] | None:
-        """The usage object of the whole stream, or ``None`` if it cannot be trusted."""
-        if self.start_usage is None or not self.delta_usage or self.malformed or self.error:
+        """The usage object of the whole stream, or ``None`` if it cannot be trusted.
+
+        ``None`` makes the settlement uncertain: the whole reservation is booked.  That is also the
+        answer when the final ``message_delta`` does not carry the output count itself.  An earlier
+        delta that did is only a lower bound of what was generated, and priced alone it would book
+        less than the provider billed.
+        """
+        if self.start_usage is None or self.final_usage is None or self.malformed or self.error:
             return None
         if not self.stopped:
             return None
-        if "output_tokens" not in self.delta_usage:
-            # message_start only carries the output tokens counted so far (a placeholder); the
-            # final count is in message_delta.  Without it the output would be priced as ~zero.
+        if "output_tokens" not in self.final_usage:
+            # message_start only carries the output tokens counted so far (a placeholder), and an
+            # earlier message_delta only the ones counted by then; the final count is in the final
+            # message_delta.  Without it the output would be priced as less than it was.
             return None
         return {**self.start_usage, **self.delta_usage}
 
@@ -586,11 +605,15 @@ class GatewayApp:
             "experiment": self.config.experiment,
             "budget": budget,
             "ledger_error": ledger_error,
+            # Whether the ledger's head anchor can be written.  While it cannot, new requests are
+            # refused with `ledger_anchor_unwritable`; the gateway admits again by itself.
+            "ledger_anchor": self.controller.anchor_status(),
             "per_session_cap_usd": (
                 None
                 if self.config.per_session_cap_usd is None
                 else str(self.config.per_session_cap_usd)
             ),
+            "limits": self.config.enforced_limits(),
             "sessions_refused_for_cap": sorted(self._cap_refused),
         }
         return Response(json.dumps(body), media_type="application/json")
@@ -667,6 +690,9 @@ class GatewayApp:
             slot_held = True
             self._check_running()  # the gateway may have halted while this request waited
             counted = await self._upstream.count_tokens(analyzed)
+            # ... or while the free token count was under way (up to count_timeout_s): a halt is
+            # the order to stop admitting, and nothing may be reserved or sent after it.
+            self._check_running()
             bound, source = input_token_bound(
                 byte_bound=analyzed.byte_bound_tokens,
                 counted=counted,
@@ -803,6 +829,24 @@ class GatewayApp:
         except SettlementFailed:
             self.halt("a reservation could not be released")
 
+    async def _release_unsent_booking(
+        self, record: dict[str, Any], ticket: Ticket, reason: str
+    ) -> None:
+        """Give back the reservation of a request that was refused after it had one (a settlement).
+
+        Marks the record as settled (nothing booked) so that nothing books it a second time.
+        """
+        try:
+            await asyncio.shield(
+                self._in_ledger(self.controller.release_unbilled, ticket, reason=reason)
+            )
+        except SettlementFailed:
+            self.halt("a reservation could not be released")
+            record["reason"] = f"{reason}; release failed, the reservation stays open"
+        else:
+            record["booked_usd"] = "0"
+            record["_settled"] = True
+
     # -------------------------------------------------------------------- after admission
 
     async def _run_admitted(
@@ -822,6 +866,21 @@ class GatewayApp:
                 self._slot().release()
 
         try:
+            try:
+                # Immediately before forwarding: the gateway may have halted, or started to stop,
+                # while the reservation was being written (the ledger lock can be held for up to
+                # ledger_lock_timeout_s).  Nothing has been sent yet, so the reservation is given
+                # back and the request is refused; after a halt no new request reaches the provider.
+                self._check_running()
+            except Refusal as refusal:
+                self.state.count("released_unsent")
+                await self._settling(
+                    record,
+                    self._release_unsent_booking(
+                        record, ticket, f"{refusal.code}: nothing was forwarded"
+                    ),
+                )
+                return self._finish_refusal(refusal, request_id, record, started)
             if analyzed.stream:
                 return await self._run_stream(
                     request_id, record, started, analyzed, ticket, release_slot

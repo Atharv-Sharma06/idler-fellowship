@@ -136,6 +136,11 @@ request), `max_uncertain_spend_usd = "2.00"`, `models = [...]` exactly the pilot
 `halt_on_anomaly` and `halt_on_account_error` true, `allow_stale_prices = false`, the other options at their defaults.
 The spec `configs/experiments/pilot-1.toml` is a filled `configs/experiments/gateway-pilot-template.toml` whose `[routes]` name
 that configuration and `configs/gateway/pilot-1-plan.toml`. The canary files are described in 3.1.
+**Keep `temperature = "provider-default"` under each paid condition's `[conditions.sampling]`** (the template has it): no temperature is
+sent. The Claude 5.5 models reject a non-default value (Opus 5.5 any value, `top_p` and `top_k` included) with HTTP 400, so a number
+there would fail every trial at no cost and no result; the route rule refuses a number for a model that does not take one
+(`PAID_SAMPLING`, `docs/RUNNER.md` 7.5). The word is in the spec hash, and the preregistration must state it, together with the other
+settings the provider chooses when the spec does not (3.6, "First contact"; `docs/GATEWAY.md` 7.1).
 Expect: `cb run configs/experiments/pilot-1.toml --dry-run` (0.8) runs without `invalid experiment spec`.
 STOP if: any `<<FILL` is left, or a setting deviates from the above (only the OWNER may decide otherwise, GATEWAY.md 13.12).
 
@@ -496,7 +501,10 @@ python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --mo
 ```
 A is the minimum request (a few tokens); B is a realistic prompt size (about 7,000 tokens, with `cache_control`, so a cache write is exercised);
 B2 repeats B within five minutes (a cache **read**); C asks for a temperature the provider must reject (the gateway lets it through, because it only
-checks that it is a number), which reveals the real error body. Repeat A and B for every other model of the pilot. Expect (real text, A,
+checks that it is a number), which reveals the real error body. **Whether a temperature is rejected depends on the model**: Opus 5.5 rejects any value,
+Sonnet 5.5 and Haiku 5.5 any value but their default 1.0, the older models any value outside 0 to 1. C needs a value the model rejects, and `--temperature 5`
+is one for all of them; do not change it to 1 for Sonnet 5.5 or Haiku 5.5 (they accept that: `HTTP 200`, tokens spent, no error body to see, and C then fails
+its expectation). The pilot itself sends no temperature (`provider-default`, step 0.5), so C is the only request of the canary that carries one. Repeat A and B for every other model of the pilot. Expect (real text, A,
 fake provider; the real `usage` will carry the provider's numbers):
 ```
 POST http://127.0.0.1:18435/v1/messages model=claude-opus-5-5 max_tokens=32 prompt_chars=32 session=canary-a
@@ -539,8 +547,17 @@ margin is 10 percent plus 512 tokens); booked equals the usage priced at the tab
 | real prompt tokens above `input_bound_tokens` | the count undercounted: the premise of the guarantee is broken (GATEWAY.md 14.16) | STOP; do not launch |
 | C is `uncertain` or `refused`, not `unbilled_error` | the real error body is not the shape the gateway books as zero | STOP: errors would be booked at the worst case; orchestrator + OWNER decide |
 | outcome `refused` with `unsupported_beta` / `unsupported_option` | LiteLLM/Harbor sent something the allow-list refuses | the message names it; adding it to `allowed_betas` is the OWNER's decision, only after checking it does not change prices |
+| outcome `refused` with `unsupported_version` | LiteLLM/Harbor sent an `anthropic-version` other than 2023-06-01 (a newer LiteLLM) | STOP: every bound of the gateway was checked against 2023-06-01 only; listing another version in `allowed_anthropic_versions` is the OWNER's decision, after the orchestrator has read what that version changes (GATEWAY.md 5.1) and the canary is repeated |
 | outcome `provider_account_error` | the key, the workspace limit or the balance | OWNER checks the Console; the gateway halted |
 | a different model in the response | an alias or a different model answered | anomaly: halts; STOP |
+
+**First contact: record these too (they are not pass/fail, `docs/GATEWAY.md` 7.1).** ASSISTANT writes them in the canary report beside the spent amount (3.8), for every model:
+(1) whether answers carry `thinking` blocks and how much of `usage.output_tokens` is not visible text (adaptive thinking is on by default with the Claude 5.5 models;
+its tokens are billed as output and count against `max_tokens`), and every `stop_reason` seen: a `max_tokens` among them means the pilot's `max_tokens` is too small;
+(2) the effort in force (the provider's default differs: Haiku 5.5 medium, Sonnet 5.5 high, Opus 5.5 medium, which confounds a comparison of models) and whether the
+condition sets one; (3) the exact keys of `usage` as the provider sent them (an unknown key halts the gateway: the first row of the table above);
+(4) the settings the spec leaves to the provider (temperature `provider-default`, effort, `max_tokens`, `max_turns`, summarisation). The preregistration must state the
+settings the pilot uses, and a value that the canary contradicts is a STOP for the OWNER and the orchestrator, not a silent edit.
 
 **3.7 Part 2: one real Terminus-2 trial.** OWNER types the launch; ASSISTANT prepares and checks
 Do: dry run first (`cb run configs/experiments/pilot-1-canary.toml --dry-run --ledger ledger/ledger.jsonl --concurrency 1`), then the OWNER, in their terminal:
@@ -1242,7 +1259,8 @@ Save as `.scratch/pilot/canary_request.py`.
   required); it is sent in ``x-api-key`` and never printed.  The provider key never appears here.
 * ``--repeat K`` adds K sentences (about 17 tokens each) to make the prompt realistic in size.
 * ``--temperature 5`` makes a request the gateway accepts and the provider rejects (the error-body
-  probe); ``--user-id rb-spend-limit`` is only meaningful against the rehearsal's fake provider.
+  probe; Opus 5.5 rejects any value, Sonnet 5.5 and Haiku 5.5 any value but 1.0, every model 5);
+  ``--user-id rb-spend-limit`` is only meaningful against the rehearsal's fake provider.
 * Exactly one attempt is made (no retry).  Exit status: 0 for HTTP 200 with a usage object, 1 for
   any other answer, 2 for a usage error.
 """

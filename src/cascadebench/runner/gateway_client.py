@@ -72,6 +72,7 @@ _REQUIRED_STATUS: Final[dict[str, tuple[type | tuple[type, ...], bool]]] = {
     "available_under_ceiling_usd": (str, True),
     "authorization_usd": (str, True),
     "per_session_cap_usd": (str, True),
+    "limits": (dict, False),
     "sessions": (dict, False),
     "sessions_refused_for_cap": (list, False),
     "ledger": (dict, False),
@@ -252,14 +253,20 @@ class PackageGatewayClient:
                 f"the running gateway uses the ledger {info.get('ledger')}, this run was given"
                 f" {ledger}"
             )
+        # Every limit below is the RUNNING gateway's own (the status document takes it from what
+        # the process recorded when it started, not from the configuration file, which may have
+        # been edited since; a difference between the two makes the document "not ready" above).
+        limits = status["limits"].get("enforced")
+        if not isinstance(limits, Mapping):
+            raise GatewayUnavailable("its status document does not say which limits it enforces")
         if status["per_session_cap_usd"] is None:
             raise GatewayUnavailable(
                 "it has no per_session_cap_usd: one trial could use the whole ceiling"
                 " (docs/GATEWAY.md 5.8)"
             )
-        if not config.halt_on_account_error:
+        if limits.get("halt_on_account_error") is not True:
             raise GatewayUnavailable(
-                "its configuration sets halt_on_account_error = false: a provider account error"
+                "the running gateway has halt_on_account_error = false: a provider account error"
                 " (spend limit, empty balance, rejected key) would not stop the run"
             )
         token_file = Path(str(info.get("token_file")))
@@ -270,7 +277,7 @@ class PackageGatewayClient:
         available = _decimal(status["available_under_ceiling_usd"], "available_under_ceiling_usd")
         authorization = status.get("authorization_usd")
         warnings = [str(w) for w in status["warnings"]]
-        if config.max_uncertain_spend_usd is None:
+        if limits.get("max_uncertain_spend_usd") is None:
             warnings.append(
                 "no max_uncertain_spend_usd: spend booked for requests whose billing could not be"
                 " established is not bounded separately"
@@ -304,6 +311,7 @@ class PackageGatewayClient:
                 "ready": True,
                 "available_under_ceiling_usd": str(available),
                 "per_session_cap_usd": status["per_session_cap_usd"],
+                "limits_source": status["limits"].get("source"),
                 "log_lines": (status["log"] or {}).get("lines"),
             },
         )

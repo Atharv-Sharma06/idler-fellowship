@@ -12,6 +12,7 @@ from decimal import Decimal
 __all__ = [
     "BudgetError",
     "EstimateError",
+    "LedgerAnchorError",
     "LedgerCorruptError",
     "LedgerEntryError",
     "LedgerError",
@@ -86,6 +87,20 @@ class LedgerCorruptError(LedgerError):
 
     def __init__(self, message: str, problems: Sequence[str] = ()) -> None:
         self.problems = tuple(problems) if problems else (message,)
+        super().__init__(message)
+
+
+class LedgerAnchorError(LedgerError):
+    """The head anchor cannot be written, so it lags behind the ledger.
+
+    The ledger itself is sound: every entry that was appended is committed.  What lags is the
+    record that would reveal a ledger cut back to an earlier state, so the last entries are not yet
+    protected against that.  A writer that takes on new spending should wait until the anchor can
+    be written (:meth:`~cascadebench.budget.Ledger.sync_anchor`).  ``why`` says what failed.
+    """
+
+    def __init__(self, message: str, why: str = "") -> None:
+        self.why = why or message
         super().__init__(message)
 
 

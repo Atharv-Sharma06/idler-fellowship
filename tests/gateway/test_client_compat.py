@@ -20,6 +20,8 @@ from gwsupport import Harness
 from harbor.llms.lite_llm import LiteLLM
 from mock_upstream import Reply, usage
 
+from cascadebench.gateway.config import DEFAULT_ANTHROPIC_VERSIONS
+
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 
 D = Decimal
@@ -48,6 +50,9 @@ def test_terminus_2_style_call_succeeds_and_is_settled(gateway: Harness) -> None
     assert sorted(body) == ["max_tokens", "messages", "model"]
     assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 1000
     assert body["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    # The API version LiteLLM sends is the one the gateway forwards by default (and the only one):
+    # a LiteLLM that moved to another would be refused as ``unsupported_version``, which is the point.
+    assert gateway.mock.messages[0].headers["anthropic-version"] in DEFAULT_ANTHROPIC_VERSIONS
 
 
 def test_reasoning_effort_and_thinking_are_accepted_as_they_are_sent(gateway: Harness) -> None:

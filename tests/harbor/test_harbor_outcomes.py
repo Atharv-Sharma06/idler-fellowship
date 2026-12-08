@@ -403,7 +403,7 @@ def test_a_gateway_pause_is_a_rate_limit_not_a_refusal() -> None:
 # ----------------------------------------------------- fail closed: nothing but the cap is the agent's
 
 #: Refusals the gateway sends as HTTP 429 (``retryable=True``): the client waits and tries again.
-GATEWAY_PAUSES = {"budget_busy", "ledger_busy", "rate_cap"}
+GATEWAY_PAUSES = {"budget_busy", "ledger_busy", "rate_cap", "ledger_anchor_unwritable"}
 #: Refusals of paths that are not inference requests (404, 405): worded differently, never sent
 #: by Terminus-2.
 GATEWAY_NOT_INFERENCE = {"not_served", "method_not_allowed"}

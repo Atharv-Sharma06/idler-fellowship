@@ -55,6 +55,7 @@ STATUS_KEYS = {
     "open_reservations",
     "open_gateway_reservations",
     "per_session_cap_usd",
+    "limits",
     "sessions",
     "sessions_refused_for_cap",
     "last_request_at",
@@ -99,6 +100,7 @@ def test_a_healthy_gateway_is_ready_and_reports_the_budget(start_gateway: Factor
         "busy": False,
         "entries": 5,
         "head_seq": 5,
+        "anchor_lag": 0,
         "problems": [],
     }
     assert status["prices_as_of"] == "2026-12-05"
@@ -199,7 +201,9 @@ def test_a_ledger_that_does_not_verify_is_reported_not_raised(
 def test_status_json_from_the_command_line_has_every_documented_key(
     start_gateway: Factory, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    h = start_gateway()
+    # The file must say what the running gateway enforces: otherwise the status is not ready
+    # (test_status_limits.py), and the cap shown is the running gateway's, not the file's.
+    h = start_gateway(per_session_cap_usd=D("2"))
     trial(h, "x")
     path = write_config(tmp_path, h.config, per_session_cap_usd='"2"')
     assert main(["status", "--config", str(path), "--json"]) == 0

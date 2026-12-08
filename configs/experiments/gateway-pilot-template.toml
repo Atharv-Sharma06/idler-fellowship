@@ -77,9 +77,23 @@ base_url = "http://127.0.0.1:18435"
 api_key_name = "CB_GATEWAY_TOKEN"      # the variable Harbor selects; its value is the gateway's per-run token,
                                        # read by the launcher from the gateway's token file (never from a file here)
 kwargs = { max_turns = "<<FILL: turn limit as a quoted string, e.g. 40>>", enable_summarize = "false" }
+# Only the options of GATEWAY_AGENT_OPTIONS (harbor/routes.py) may appear here; extra_env, llm_backend and
+# use_responses_api are refused on a paid condition. `effort` is not set: each model then runs at the
+# provider's own default (Haiku 5.5 medium, Sonnet 5.5 high, Opus 5.5 medium), which confounds a comparison
+# of models. Setting `effort = "<level>"` on every condition makes it one chosen value; either way the
+# preregistration states it (docs/GATEWAY.md 7.1).
 
 [conditions.sampling]
-temperature = "<<FILL: explicit sampling temperature as a number, e.g. 0.5>>"
+# NO TEMPERATURE IS SENT. The Claude 5.5 models reject a sampling value other than the provider's
+# default with HTTP 400 (Opus 5.5 rejects any value, and top_p and top_k as well), so a number written
+# here would fail every trial of the pilot, at no cost. The route rule refuses a number for a model
+# that does not take one (harbor/routes.py PAID_SAMPLING; an unknown model takes none), and the word
+# below is recorded in the spec hash and the manifest. The preregistration states it
+# (docs/PREREGISTRATION.md). Change it only for a model that PAID_SAMPLING says takes a number.
+temperature = "provider-default"
+# With adaptive thinking (on by default for the Claude 5.5 models) the thinking tokens are billed as
+# output and count against max_tokens: a trial can stop at max_tokens if it is too small. Size it
+# after the canary has shown the thinking tokens each model really uses (docs/PILOT_RUNBOOK.md).
 max_tokens = "<<FILL: max_tokens per model call as an integer, within the gateway's max_output_tokens, e.g. 4096>>"
 seed = "unseeded"                      # the provider API has no seed
 

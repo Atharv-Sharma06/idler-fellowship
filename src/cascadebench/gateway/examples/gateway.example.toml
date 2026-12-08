@@ -69,7 +69,9 @@ count_margin_factor = "1.10"
 count_margin_tokens = 512
 fallback_overhead_tokens = 8192
 
-# Reservations are multiplied by this (it covers inference_geo = "us", which costs 1.1x).
+# Reservations are multiplied by this.  It covers inference_geo = "us" (1.1x), which a request
+# cannot rule out: the provider applies the workspace's default geography when none is named.
+# The loader REFUSES a value below 1.1, so a reservation can never be smaller than that price.
 worst_case_multiplier = "1.10"
 
 # What a provider's error answer costs.  These statuses, WHEN the body is a well-formed provider
@@ -93,6 +95,18 @@ halt_on_anomaly = true
 # document that the provider fetches (URL, stored file) or renders per page (a PDF) has tokens
 # that the bytes of the request do not bound.  Adding "image" accepts inline base64 images only.
 # allowed_content_types = ["text", "tool_use", "tool_result", "thinking", "redacted_thinking"]
+
+# What the byte bound adds for each inline image that "image" lets through: an image is charged by
+# its pixels, not by its bytes.  Never below 4784, the most one image can cost (a lower value is
+# refused); a higher one only makes the bound looser.  Unused while "image" is not allowed.
+# image_allowance_tokens = 4784
+
+# The anthropic-version values that are forwarded: by default only the one LiteLLM sends.  A newer
+# API version can change what a request means and what it costs (2026-10-21 rejects temperature,
+# top_p and top_k on every model), and the bounds were checked against this one only.  Any other
+# version is refused (unsupported_version).  A request without the header is sent as 2023-06-01,
+# which must then be listed too.
+# allowed_anthropic_versions = ["2023-06-01"]
 
 # Halt when the provider rejects the gateway's own credentials (HTTP 401 or 403) or says that the
 # account's spend limit is reached or its credit is empty: every later request would fail the same

@@ -105,6 +105,7 @@ from cascadebench.budget.entries import (
 from cascadebench.budget.errors import (
     BudgetError,
     EstimateError,
+    LedgerAnchorError,
     LedgerCorruptError,
     LedgerEntryError,
     LedgerError,
@@ -145,7 +146,7 @@ from cascadebench.budget.gate import (
     require_reservation,
     revoke_authorization,
 )
-from cascadebench.budget.ledger import Ledger, LedgerView
+from cascadebench.budget.ledger import AnchorFault, Ledger, LedgerView
 from cascadebench.budget.money import loads_exact, money_str, to_money
 from cascadebench.budget.pricing import (
     CostBounds,
@@ -183,6 +184,7 @@ __all__ = [
     "AdmissionPlan",
     "AdmissionPolicy",
     "AgentLoopAssumption",
+    "AnchorFault",
     "Authorization",
     "Balance",
     "Block",
@@ -209,6 +211,7 @@ __all__ = [
     "HaltingRule",
     "Head",
     "Ledger",
+    "LedgerAnchorError",
     "LedgerCorruptError",
     "LedgerEntryError",
     "LedgerError",

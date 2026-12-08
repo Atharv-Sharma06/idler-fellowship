@@ -203,7 +203,7 @@ base_url = "{GATEWAY_URL}"
 api_key_name = "CB_GATEWAY_TOKEN"
 kwargs = {{ enable_summarize = "false", max_turns = "20" }}
 [conditions.sampling]
-temperature = 0.5
+temperature = "provider-default"
 max_tokens = 4096
 seed = "unseeded"
 [conditions.cost]

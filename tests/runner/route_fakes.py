@@ -155,7 +155,7 @@ def gateway_condition(cid: str = "opus-gw", **changes: Any) -> ConditionSpec:
         "model": "anthropic/claude-opus-5-5",
         "base_url": GATEWAY_URL,
         "api_key_name": "CB_GATEWAY_TOKEN",
-        "sampling": SamplingSpec(temperature=0.5, max_tokens=4096, seed="unseeded"),
+        "sampling": SamplingSpec(temperature="provider-default", max_tokens=4096, seed="unseeded"),
         "cost": CostAssumption(expected_usd="0.40", upper_usd="1.25", assumption="test fixture"),
     }
     params.update(changes)

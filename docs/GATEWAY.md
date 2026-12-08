@@ -7,9 +7,10 @@ request is affordable. It exists because **Terminus-2 has no spending limit of i
 (`docs/ISOLATION.md`, last section; `docs/harbor/agents.md` 5.1): the runner's `max_budget_usd`
 reaches only Claude Code, which runs inside the task container and cannot reach a provider.
 
-Status (2026-12-07; cancellation and halt review added 2026-12-08, section 16.1): implemented,
-independently reviewed (section 16, `docs/reviews/gateway_review.md`) and tested against a fake
-provider only. **No real model provider was ever contacted, no real key
+Status (2026-12-07; cancellation and halt review added 2026-12-08, section 16.1; two independent
+reviews of the spend controls, 16.2 and 16.3): implemented, independently reviewed (section 16,
+`docs/reviews/gateway_review.md`, `docs/reviews/gateway_independent_review.md`) and tested against a
+fake provider only. **No real model provider was ever contacted, no real key
 exists in this environment, and no paid request has been made.** Everything in section 11 is
 evidence from fakes; section 14 lists what that evidence does not cover. The paid pilot must not
 run unless every condition in section 13 holds.
@@ -118,7 +119,7 @@ status), `estimate`, `cli`.
 | Concurrent requests racing past the ceiling | The check and the reservation are one critical section of the ledger (`Ledger.reserve_under_ceiling`, section 5.6). Tested with 240 concurrent connections, and with eight processes at the budget level. |
 | One runaway trial using the whole ceiling | The per-session cap (section 5.8), if configured: it limits spent plus reserved of one client session in the same critical section, and its refusal (`session_cap_exceeded`) is distinct from the ceiling's. |
 | Options that change the price in ways the table does not model | Allow-list: fast mode, service tiers, regional inference, server tools, MCP, containers, context management and unlisted beta features are refused by name (section 5.1). |
-| The agent (or the model) learning the key | The key never enters Harbor, the task container, a job directory or any log. A hostile provider that echoes the key back is scrubbed. |
+| The agent (or the model) learning the key | The key never enters Harbor, the task container, a job directory or any log. A provider that echoes the key back **as it is** is scrubbed (`credentials.Scrubber`, a *literal-echo guard* and no more: finding I06), in exactly these spellings: plain, JSON-escaped, URL-quoted (either case of the escapes, with and without `/` kept, every character escaped), hexadecimal (either case), and base64 in both alphabets, at any position of a longer encoded text and with or without padding (`tests/gateway/test_scrubber_encodings.py`; a fragment of at least 10 base64 characters stands for a secret of at least 8; a value shorter than 8 characters is not scrubbed). Not covered: a secret that was split, reordered, compressed, encrypted, interleaved with other text or otherwise transformed (base64 of a hex form, for one). The key is kept from the model by never being in a place the model or the agent can read; the scrubber is the last line, not the defence. |
 | Anything in the task container reaching the gateway | The container has no network at all (`network_mode: none`); verified inside a real trial (section 11.3). The gateway also listens on loopback only and demands the token. |
 | A tampered, truncated, reordered or deleted ledger | Every ledger call re-verifies the whole hash chain and the head anchor. Any failure refuses the request and halts the gateway. |
 | A crash or `kill -9` of the gateway | Open reservations of a dead session are booked as spent at their full amount by the next gateway (never released). Verified with a real SIGKILL. |
@@ -135,8 +136,13 @@ status), `estimate`, `cli`.
 * **A compromised host process** (Harbor itself, a Python dependency, a shell on the workstation).
   Same reasoning. Terminus-2's own code runs in the Harbor process and is trusted.
 * **A provider-side price change** inside the freshness window: the table is the source of cost.
-  The 10 percent reservation margin absorbs a small rise in what a request can cost; a larger one
-  is only caught by reconciling against the Console (`Ledger.reconcile_total`).
+  The 10 percent of the default multiplier is **not** a margin for a price rise (independent review
+  finding R2-F2): it is the price multiplier of US-only inference, which a request cannot rule out
+  (5.2), and with a workspace routed US-only it is used up entirely, so nothing is left for a rise.
+  A rise is covered only by a `worst_case_multiplier` above 1.1 in the gateway configuration (1.1 is
+  the floor; `estimate` uses the larger of the plan's and the configuration's, section 9), at the
+  price of reserving more per request. Otherwise it is caught only by reconciling against the
+  Console (`Ledger.reconcile_total`).
 * **Usage reported late or wrongly.** Settlement trusts the `usage` object of the response; the
   provider's billing data arrives hours later (`docs/research/api_costs.md` 4.4). Differences are
   found by reconciliation, not by the gateway.
@@ -223,13 +229,33 @@ instead of classifying it as an infrastructure failure and retrying (section 15)
 `redacted_thinking`; `tool_result` content and `system` blocks are checked recursively): a
 document or image that the provider fetches (URL, stored file) or renders per page (a PDF) has
 tokens that the bytes of the request do not bound (section 5.2). Adding `image` to the list
-accepts inline base64 images only, and adding `document` accepts plain-text documents only; a PDF,
+accepts inline base64 images only, each charged `image_allowance_tokens` (at least 4,784) on top of
+the bytes (5.2), and adding `document` accepts plain-text documents only; a PDF,
 a URL and a file id are refused whatever the list says. The body that is forwarded is re-serialised from what
 was validated; duplicate keys, `NaN`, non-objects and invalid UTF-8 are refused. Refused by name:
 `speed`, `service_tier`, `inference_geo`, `mcp_servers`, `container`, `context_management`,
-`betas`, typed (server) tools, any other field, and any `anthropic-beta` value that is not in
-`allowed_betas`. The model must be on the allow-list **and** priced (`UnknownModelError` is a
-refusal, never a zero).
+`betas`, typed (server) tools, any other field, any `anthropic-beta` value that is not in
+`allowed_betas`, and any `anthropic-version` that is not in `allowed_anthropic_versions` (code
+`unsupported_version`). **The API version is an allow-list** (independent review, second round): the
+gateway used to forward whatever version the client sent, and a newer one can change what a request
+means and what it costs (2026-10-21 rejects `temperature`, `top_p` and `top_k` on every model); the
+default list holds only the 2023-06-01 that LiteLLM 1.112.2 sends, a request without the header is
+sent as 2023-06-01 and so needs it listed, and a second version is a decision of the budget owner
+(it needs the bounds of this document checked against it, and the canary repeated). The model must
+be on the allow-list **and** priced (`UnknownModelError` is a refusal, never a zero).
+
+**Sampling parameters are forwarded as the client sent them** (independent review finding R2-F4).
+`temperature`, `top_p` and `top_k` are on the list because older models take them; the gateway does not
+know which model rejects which value. The Claude 5.5 models reject a non-default value with HTTP 400 and
+Opus 5.5 any value, and that answer passes through unchanged with the reservation released (section
+5.4). A paid trial must therefore not send one, and what stops it is the **runner's route rule**, not
+the gateway: a gateway condition sends no temperature (`sampling.temperature = "provider-default"`, the
+option is left out) unless the model's row of `PAID_SAMPLING` (`src/cascadebench/harbor/routes.py`, the
+one table, with its source and date) says it takes a number, `top_p` and `top_k` cannot be set at all,
+and the agent options of a paid condition are an allow-list (`docs/RUNNER.md` 7.5). The canary's case
+C (`docs/PILOT_RUNBOOK.md`) sends a rejected value on purpose, so that the provider's 400 can be
+classified before the pilot: it needs Opus 5.5 (any value is rejected) or a value other than 1.0 on
+Sonnet 5.5 or Haiku 5.5.
 
 ### 5.2 The worst-case formula
 
@@ -246,8 +272,24 @@ worst = multiplier x max over f in { uncached input, cache read, 5-minute write,
   makes the bound independent of how the request is split between cached and uncached tokens.
 * `M` bounds everything the model can bill as output, thinking included (the response's
   `output_tokens` is inclusive, `docs/research/api_costs.md` 3.4).
-* `multiplier` is 1.10 by default. It covers `inference_geo = "us"` (x1.1), the one surcharge a
-  request cannot rule out. Responses that report it are priced with the x1.1.
+* `multiplier` is 1.10 by default and **can never be lower: 1.1 is a floor** (the constant
+  `bounds.MIN_WORST_CASE_MULTIPLIER`). It covers `inference_geo = "us"` (x1.1), the one surcharge
+  a request cannot rule out: the provider applies the *workspace's* default inference geography
+  when a request names none, and a request may not name one (`inference_geo` is refused by name,
+  5.1), so the gateway never knows from a request which price it will be billed at. Responses
+  that report it are priced with the x1.1. A reservation below the floor could be exceeded by such
+  a response and the ceiling crossed with the request answered (independent review finding I01:
+  `worst_case_multiplier = 1` ended a ledger of 17 USD at 17.008624). So the configuration
+  loader refuses `worst_case_multiplier` below 1.1 (`ConfigError`), the plan of `estimate`
+  (`worst_case_multiplier` of a plan file, 9) refuses it as well, the estimate that `cb budget
+  estimate`, `cb run --dry-run` and the preflight of a real run show uses the larger of the plan's
+  and the gateway configuration's multiplier (and count margins), and `worst_case_cost` raises
+  `ValueError` for a lower one: the reservation, the estimate and the preflight hold one number.
+  The other surcharges in `configs/pricing.toml` are not reachable by an allowed request: fast mode
+  (about 2x), the priority and batch tiers and server tools such as web search (0.01 USD a call)
+  each need a request field that 5.1 refuses, and a response that reports one is booked at no less
+  than its reservation and halts the gateway (5.4). `tests/gateway/test_reservation_floor.py`
+  fails if a new `[[unmodelled]]` entry is added without saying how it is covered.
 
 Example, tested by hand: Opus 5.5, `N` = 866, `M` = 1,000: (866 x 8 + 1,000 x 20) / 10^6 x 1.10 =
 **0.0296208 USD** (`test_fail_closed.worst_case_of_the_standard_request`). A Hypothesis property
@@ -283,19 +325,38 @@ Those blocks are therefore refused (`allowed_content_types`, section 5.1) rather
 The provider count is not trusted alone either: a response whose prompt is larger than the bound
 used is an anomaly and halts the gateway (section 5.5).
 
+**Inline images, the one opt-in case that has a bound of its own** (independent review finding
+R2-F1). An inline base64 image is charged by its pixels, `ceil(width / 28) x ceil(height / 28)`
+tokens, capped at 4,784 for images of up to 2,576 pixels on a side (the standard tier caps at
+1,568), however few bytes it compresses to: a lossless one-colour WebP of 1,568 x 1,568 pixels is
+about 150 bytes and 3,136 tokens, so a request with sixty of them is under 20,000 bytes and
+188,000 tokens. The bytes do not bound that, and the fixed 8,192 tokens cover two or three images
+at most. So the byte bound is
+`len(body) + 8,192 + images x image_allowance_tokens`, where `images` counts every inline image
+block of the messages (those inside `tool_result` content and in the `content` source of a
+document included) and `image_allowance_tokens` is at least 4,784, the most one image can cost (a
+lower value is a `ConfigError`; a higher one only makes the bound looser, in the safe direction).
+The byte bound also caps the provider's count, so the allowance protects a request with images when
+the count endpoint answers too. The figures come from the vision documentation (read 2026-12-08);
+they were not measured, and nothing in the pilot sends an image: images are off by default
+(`allowed_content_types`) and the owner who adds `image` accepts a bound that is argued, not
+observed. A URL, a stored file and a PDF stay refused whatever the list says. (Tests:
+`tests/gateway/test_image_allowance_and_versions.py`, and the reviewer's own case in
+`tests/review/test_review_gateway_indep2_accounting.py`.)
+
 ### 5.3 Admission, in order (every step before 8 can refuse, and nothing is forwarded)
 
 | # | Step | Refusal codes (final = HTTP 401, transient = 429) |
 | --- | --- | --- |
 | 1 | Token (`x-api-key` or `Authorization: Bearer`), constant-time compare | `bad_token` |
 | 2 | Not halted, not shutting down, `max_requests_total` not used up | `halted`, `shutting_down`, `request_limit` |
-| 3 | Body read (size-limited) and validated (5.1, content blocks included) | `body_too_large`, `bad_request`, `unsupported_option`, `unsupported_beta`, `unknown_model`, `model_not_allowed`, `missing_max_tokens`, `max_tokens_over_limit` |
+| 3 | Body read (size-limited) and validated (5.1, content blocks included) | `body_too_large`, `bad_request`, `unsupported_option`, `unsupported_beta`, `unsupported_version`, `unknown_model`, `model_not_allowed`, `missing_max_tokens`, `max_tokens_over_limit` |
 | 4 | Request-rate cap (sliding minute) | `rate_cap` (transient, `retry-after`) |
 | 5 | Price table fresh | `stale_prices` |
 | 6 | Concurrency slot (`max_concurrent`), then step 2 again | (waits); `halted` or `shutting_down` if the gateway halted or began to stop while this request waited (5.5) |
-| 7 | Input bound (5.2), worst case, per-request cap | `request_too_costly` |
-| 8 | **Reserve atomically on the ledger** (5.6) | `no_authorization`, `authorization_revoked`, `authorization_exhausted`, `grant_exhausted`, `ceiling_exhausted`, **`session_cap_exceeded`** (this trial's own cap, 5.8), `budget_busy` (transient), `ledger_busy` (transient), `ledger_unverifiable` (halts), `ledger_unavailable` (halts), `internal_error` (halts) |
-| 9 | Forward with the real key | |
+| 7 | Free token count, then **step 2 once more**, then the input bound (5.2), worst case, per-request cap | `halted` or `shutting_down` if the gateway halted or began to stop during the count (up to `count_timeout_s`, 5.5); `request_too_costly` |
+| 8 | **Reserve atomically on the ledger** (5.6); first the head anchor is made current if it is known to lag (below) | `no_authorization`, `authorization_revoked`, `authorization_exhausted`, `grant_exhausted`, `ceiling_exhausted`, **`session_cap_exceeded`** (this trial's own cap, 5.8), `budget_busy` (transient), `ledger_busy` (transient), **`ledger_anchor_unwritable`** (transient: the head anchor cannot be written, below), `ledger_unverifiable` (halts), `ledger_unavailable` (halts), `internal_error` (halts) |
+| 9 | **Step 2 a last time, immediately before forwarding** (the reservation, which can wait for the ledger lock for up to `ledger_lock_timeout_s`, is given back unspent when the gateway halted meanwhile: 5.5), then forward with the real key | `halted` or `shutting_down` (the request holds a reservation: it is released, nothing is booked, nothing is sent) |
 
 Budget refusals distinguish **contention** from **exhaustion**: a reservation that would fit if
 every other open reservation were released is `budget_busy` (429, retry shortly); one that cannot
@@ -304,6 +365,39 @@ stop the run) or `session_cap_exceeded` (401, final: this trial is over, the run
 reservation fails both the ceiling and the session cap, the ceiling is reported.
 The (free) token count of step 7 happens before the reservation, so a budget refusal may follow
 a count call; validation refusals (steps 1 to 5) send nothing at all, not even a count.
+
+**The head anchor (step 8; independent review finding I02).** The ledger keeps, next to its file,
+an *anchor*: the `seq` and `hash` of its last entry, rewritten after every append. Its job is to
+reveal a ledger that was **cut back to an earlier state**, which would make the gateway forget what
+it had already spent and let it spend the same money again; a hash chain alone cannot see a cut
+at its end. An append commits its entries first and writes the anchor last. If that last step
+fails (a full disk, a read-only file system) the entries are on disk and the append still succeeds
+(refusing to report money that is booked would be worse), but the anchor *lags* and the newest
+entries are not protected against being removed unnoticed. The ledger remembers the failure
+(`Ledger.anchor_fault`) and `Ledger.sync_anchor()` repairs it (it appends nothing, refuses a
+ledger that fails verification and never creates a missing anchor: that takes `reanchor`). The
+gateway's rule is that **it takes on no new spending while the anchor cannot be written**:
+
+* before reserving, a known lag is repaired; if that fails the request is refused with the
+  transient `ledger_anchor_unwritable` (429 with `retry-after`, never a halt) and **nothing is
+  written**;
+* the first failure is only known after the reservation was committed: then the reservation is
+  released unspent (nothing was sent) and the request is refused the same way; if even that release
+  cannot be written the gateway halts (`ledger_unavailable`, the reservation stays open and is booked
+  as spent by the next start);
+* settlements are never refused for it: a request that was sent is booked whatever the anchor says;
+* the gateway admits again **by itself, with no restart**, as soon as an anchor write succeeds
+  (each request retries it while the failure lasts); `GET /_cb/status` says meanwhile
+  `ledger_anchor: {"ok": false, "error": ..., "since": ..., "head_seq": ..., "refusal": ...}` and
+  the status document of 10.1 reports `ledger.anchor_lag` (entries the anchor does not cover) and a
+  warning. A gateway that cannot write the anchor when it **starts** does not start (`StartupError`);
+  a start that can writes it, which repairs a lag that a crash left.
+* the lag is not a `not_ready_reasons` entry of 10.1 on purpose: the running gateway repairs it by
+  itself and refuses requests until it can, so the runner would otherwise wait for a repair that only a
+  request or a restart can make. The warning is carried into the batch manifest.
+
+Tested by `tests/budget/test_budget_anchor_fault.py` and `tests/gateway/test_anchor_fault.py`
+with a synthetic disk error and the fake provider.
 
 ### 5.4 Settlement
 
@@ -328,8 +422,17 @@ the run would go on asking a provider that can no longer answer. If the provider
 a cap answer is passed on like any 429 until the person reading the status or the Console notices.
 | Any other status (502, 503, 504, redirects, an error status with another body) | full reservation | spend (`assumed_worst_case`) |
 | Connection reset or refused, timeout, cancellation, gateway stopped mid-flight | full reservation | spend (`assumed_worst_case`) |
-| Stream: `message_stop` seen, usage from `message_start` + the last `message_delta` (which must carry `output_tokens`; `message_start` only has a placeholder), no error event | exact cost | as above |
-| Stream: reset, closed early, no `message_stop`, malformed event, `error` event, client left | full reservation; client receives an `error` event when the provider failed | spend (`assumed_worst_case`) |
+| Stream: `message_stop` seen, usage from `message_start` + the `message_delta` events, **the last of which must carry `output_tokens` itself**, no error event | exact cost | as above |
+| Stream: reset, closed early, no `message_stop`, malformed event, `error` event, client left, **or a final `message_delta` without `output_tokens` (absent, empty or null) or an output count that goes down between deltas** | full reservation; client receives an `error` event when the provider failed | spend (`assumed_worst_case`) |
+
+*The final count is in the final event* (independent review finding I08). The usage of a stream is
+cumulative: `message_start` carries a placeholder for the output (the tokens counted so far) and each
+`message_delta` the count so far, so an earlier delta that has `output_tokens` is only a lower bound of
+what was generated. When the last delta lacks it, pricing the stream from the earlier one books less than
+the provider billed, so the outcome is uncertain and the whole reservation is booked, like any stream
+whose usage cannot be trusted (`tests/gateway/test_halt_and_stream_rules.py`). The other fields are
+merged across the deltas (later over earlier), so a field that an earlier delta reported and the last
+one dropped (`server_tool_use`) still makes the response unmodelled.
 
 Cache writes reported without the split by lifetime are priced at the 1-hour rate (the budget
 package's default would be the cheaper 5-minute rate). A response model that is not the requested
@@ -348,7 +451,18 @@ requests that are waiting for a concurrency slot when it halts**: each is checke
 its slot (step 6 of 5.3) and refused instead of being reserved and forwarded; only requests that
 already hold a reservation run to their settlement. (Before 2026-12-08 only a request's first look
 at the gateway's state counted, so a queue behind `max_concurrent` kept being admitted after a
-halt, and the overshoot bound of 14.16 was not `max_concurrent` requests.) It halts on:
+halt, and the overshoot bound of 14.16 was not `max_concurrent` requests.)
+
+**The rule is: after a halt (or the start of a stop) no new request reaches the provider.** The
+state is therefore looked at once more at the two other places where a request waits before it is
+sent (independent review finding I07): **after the free token count** (up to `count_timeout_s`, 30 s
+by default; step 7 of 5.3), before anything is reserved, so nothing is written for it; and
+**immediately before forwarding** (step 9), after the reservation, which can wait for the ledger lock
+for up to `ledger_lock_timeout_s`: the reservation is then **released unspent** (a `release` entry, no
+spend, counter `released_unsent`) and the request is refused `halted` or `shutting_down`. A request
+that was already sent is not cut off: it runs to its settlement. `tests/gateway/test_halt_and_stream_rules.py`
+holds the request at each of these places with a halt and with a stop, for plain and streamed requests.
+It halts on:
 a ledger that fails verification or cannot be written; a settlement the ledger could not record
 (the reservation stays open and counts against the ceiling; the next start books it as spent);
 the anomalies of 5.4; `max_consecutive_upstream_failures` provider failures in a row;
@@ -375,7 +489,9 @@ The ceiling counts every experiment and every adjustment on the ledger, because 
 
 ### 5.7 Recovery after a crash
 
-On start, after the single-instance lock is held (so every other session is dead), every open
+On start, after the single-instance lock is held (so every other session is dead), the head
+anchor is made current first (a crash between the commit of an entry and the write of its anchor
+leaves it behind; a gateway that cannot write it does not start, 5.3), then every open
 reservation whose unit is `gw/<other session>/...` of this experiment is booked as spent at its
 full amount (`assumed_worst_case`, note "a gateway session ended without settling this request").
 Units that are not gateway units, and units of other experiments, are left alone. `recover`
@@ -521,11 +637,13 @@ Money has no default.
 | `count_tokens` | `auto` | `auto` or `off` (always the byte bound) |
 | `count_margin_factor`, `count_margin_tokens` | `1.10`, `512` | inflation of the provider count |
 | `fallback_overhead_tokens` | `8192` | fixed overhead of the byte bound |
-| `worst_case_multiplier` | `1.10` | factor on every reservation |
+| `image_allowance_tokens` | `4784` | what the byte bound adds for each inline image (only if `image` is in `allowed_content_types`); **at least 4,784**, the most one image can cost: a lower value is a `ConfigError` (5.2) |
+| `worst_case_multiplier` | `1.10` | factor on every reservation; **at least 1.1** (the price multiplier of US-only inference, which no request can rule out): a lower value is a `ConfigError` (5.2) |
 | `max_concurrent` | `8` | requests that hold a slot: from the token count (before the reservation) to the settlement; the others wait |
 | `max_requests_per_minute`, `max_requests_total` | `120`, none | rate cap (transient refusal), total cap (final) |
 | `unbilled_error_statuses` | see 5.4 | provider errors booked as zero |
 | `allowed_betas` | effort, interleaved thinking, thinking display | other `anthropic-beta` values are refused |
+| `allowed_anthropic_versions` | `["2023-06-01"]` | the `anthropic-version` values that are forwarded (the one LiteLLM sends); any other is refused as `unsupported_version`, and a request without the header is sent as 2023-06-01, which then must be listed (5.1) |
 | `allowed_content_types` | `text`, `tool_use`, `tool_result`, `thinking`, `redacted_thinking` | content block types a request may carry; `image` and `document` can be added (inline base64 images and plain-text documents only), section 5.1 |
 | `max_consecutive_upstream_failures` | `8` | circuit breaker (consecutive failures only; the example sets 3) |
 | `max_uncertain_spend_usd` | none | bound on what may be booked as spent for requests whose billing could not be established (a reset, a timeout, a 502/503/504, malformed usage) since the start; the gateway halts when it is passed. Counts failures that alternate with successes, which the breaker does not (14.13) |
@@ -608,6 +726,43 @@ Nothing here has been done with a real key. Every step marked **owner** is a per
    `cb budget reconcile` (the budget owner; it books through `Ledger.reconcile_total`;
    `docs/CLI.md` section 5).
 
+### 7.1 First contact: what the provider decides when the spec does not (documented, not built)
+
+Everything above was verified against a fake provider. Four properties of the Claude 5.5 models are
+known only from the API reference (read on 2026-12-08), change what a trial sends, costs and measures,
+and are visible nowhere in the code. Nothing here is enforced by the gateway or the runner; the canary
+(`docs/PILOT_RUNBOOK.md` 3.6) must **record** each one, and the preregistration must state the settings
+that were in force.
+
+1. **Adaptive thinking is on by default** with the Claude 5.5 models: a request that never mentions
+   `thinking` may still think. The thinking tokens are billed as output tokens and **count against
+   `max_tokens`**, so a trial can end with `stop_reason: "max_tokens"` and little or no visible answer
+   at a limit that looked ample. The money stays bounded (the gateway reserves the full `max_tokens`
+   as output, section 5.2); the *result* does not: size `max_tokens` from what the canary shows each
+   model really uses, and record the stop reasons. A fixed thinking budget cannot be asked for:
+   `max_thinking_tokens` (`budget_tokens`) is refused by the route rule because the 5.5 models reject it
+   (`docs/RUNNER.md` 7.5).
+2. **The default effort differs by model**: Haiku 5.5 medium, Sonnet 5.5 high, Opus 5.5 medium. A
+   comparison of models that run on their own defaults is confounded with effort. The condition's
+   `effort` (sent as `reasoning_effort`; section 4 shows the request it becomes) makes it one chosen
+   value; leaving it out is a choice too, and either way the preregistration states the effort of every
+   condition. The gateway template leaves it out, deliberately: it is the owner's decision.
+3. **The `usage` object may carry fields nobody has seen.** Any key outside the documented ones makes
+   the response unmodelled: the request is booked at its **full reservation** and the gateway **halts**
+   on the first one (section 5.4, rule G2; `halt_on_anomaly` stays true). Thinking and effort are the
+   likeliest sources of a new field. The canary exists to meet the first one at a cost of cents, and
+   the remedy is a reviewed code change (add the key to `KNOWN_USAGE_KEYS` once the provider's
+   documentation and the Console say what it costs), never a switch.
+4. **Record, in the canary report:** the `thinking` blocks that appear (and the share of
+   `usage.output_tokens` that is not visible text), every `stop_reason` seen, the effort in force for each
+   model, the exact keys of `usage` as the provider sent them, and the settings the spec leaves to the
+   provider (temperature `provider-default`; effort; `max_tokens`; `max_turns`; summarisation).
+
+What is **not** built: the gateway adds no `thinking` or `effort` field to a request, caps thinking
+separately, or reads these facts from a response to change its own behaviour; and no preflight rule checks
+the preregistration for them. Each would be written from the canary's real answers, not from this
+section.
+
 ## 8. The ledger: units, entries, recovery, speed
 
 One request = one unit `gw/<gateway session>/<n>/<model>/<trial>` of the configured experiment
@@ -638,7 +793,13 @@ without a recorded cost are not read as zero) and the largest reservation seen i
 (`--gateway-log`). Totals come from the budget package (`estimate_from_assumptions`,
 `estimate_from_pilot`, `estimate_plan`); the reservation per request is the gateway's own
 formula on the largest prompt of the condition. `retry_fraction` and `max_retry_fraction` are the
-expected and the pessimistic share of trials that the bounded retry policy runs again.
+expected and the pessimistic share of trials that the bounded retry policy runs again. The plan may
+state the margins of the gateway that will run it (`count_margin_factor`, `count_margin_tokens`,
+`worst_case_multiplier`); it follows the gateway's own rules, so `worst_case_multiplier` below 1.1,
+`count_margin_factor` below 1 and a negative `count_margin_tokens` are refused (5.2), and when a plan
+is read for an experiment (`cb budget estimate`, `cb run --dry-run`, the preflight of a real run) the
+larger of the plan's and the gateway configuration's value of each is used, so that the estimate
+never reserves less than the gateway will.
 
 Verdict (`OK`, `AT_RISK`, `NOT_FEASIBLE`) and flags, each naming the failed condition:
 `EXPECTED_COST_ABOVE_CEILING`, `RESERVATION_ABOVE_REMAINING`, `REQUEST_OVER_CAP`,
@@ -697,7 +858,19 @@ experiment. The pass-through functions test `is not None`, not truthiness (`--po
 Python: `cascadebench.gateway.status.collect_status(config)`. It reads the verified ledger, the
 request log, `halted.json`, `sessions.json` and the instance lock; it writes nothing and never
 reads the key or the token. Amounts are decimal strings in USD. The live gateway's own
-`GET /_cb/status` (token required) is a different, smaller document for operators.
+`GET /_cb/status` (token required) is a different, smaller document for operators: it adds
+`limits` (what this process enforces, the same table as below), `ledger_anchor` (`{"ok": true}`, or
+`ok: false` with `error`, `since`, `head_seq` and the `refusal` code `ledger_anchor_unwritable` while
+the head anchor cannot be written, 5.3) and `halted` / `closing`.
+
+**The attestation** (`PackageGatewayClient.attest`, which the runner calls before every batch with
+`gateway` conditions) reads this document, so everything it reports and decides on is the running
+gateway's own: `per_session_cap_usd`, `ceiling_usd`, `halt_on_account_error` and
+`max_uncertain_spend_usd` come from `limits.enforced`, never from the configuration file. A file
+that no longer agrees with the running gateway is "not ready" and the attestation refuses with the
+reason ("the running gateway enforces per_session_cap_usd = 2 but the configuration file says 1 ...";
+restart the gateway or restore the file). `GatewayReport.status["limits_source"]` records where the
+values came from.
 
 | Key | Meaning |
 | --- | --- |
@@ -707,18 +880,19 @@ reads the key or the token. Amounts are decimal strings in USD. The live gateway
 | `ready` | **true only if** a gateway of this experiment is running, not halted, the ledger verifies, the experiment is authorized with headroom, money is left under the ceiling and the price table is fresh |
 | `not_ready_reasons` | list of strings, empty when `ready` |
 | `warnings` | list of strings that do not make it not ready (open reservations of an ended session, no `per_session_cap_usd`) |
-| `running`, `gateway` | whether a process holds the instance lock; its `gateway.json` (`pid`, `session`, `host`, `port`, `started`, `token_file`) |
+| `running`, `gateway` | whether a process holds the instance lock; its `gateway.json` (`pid`, `session`, `host`, `port`, `started`, `token_file`, `limits`) |
 | `halted`, `halt_reason`, `halted_at` | the gateway halted (from `halted.json`: true also after the process has ended; a start clears it) and why |
-| `ceiling_usd`, `spent_usd`, `reserved_usd` | the configured ceiling and what the ledger holds as spent and reserved (`null` when the ledger cannot be verified) |
+| `ceiling_usd`, `spent_usd`, `reserved_usd` | the ceiling **the running gateway enforces** (see `limits`) and what the ledger holds as spent and reserved (`null` when the ledger cannot be verified) |
+| `limits` | `source` (`running gateway`, or `configuration file` when no gateway runs or one recorded nothing), `enforced` (the shown values: `ceiling_usd`, `per_request_cap_usd`, `per_session_cap_usd`, `max_uncertain_spend_usd`, `worst_case_multiplier`, `halt_on_account_error`) and `configuration_file` (what the file says now). A running gateway reads its configuration **once**, when it starts, and records what it enforces in `gateway.json`; the file can be edited later and nothing changes until a restart. So the document reports the running gateway's values, and when they differ from the file the gateway is **not ready**, with one reason per limit (`the running gateway enforces per_session_cap_usd = 2 but the configuration file says 1 ...`); a running gateway that recorded no limits is not ready either. Independent review finding I04: the cap used to be taken from the file, so an edited file was attested as live |
 | `available_usd` (also `available_under_ceiling_usd`) | `ceiling - spent - reserved`; negative after an overrun |
 | `authorization_usd`, `experiment_spent_usd`, `experiment_reserved_usd`, `experiment_headroom_usd` | the experiment's authorization and its own figures |
 | `open_reservations` | every open reservation of the experiment: `unit`, `amount_usd`, `kind` (`gateway` or `other`), `model`, `session_key` |
 | `open_gateway_reservations` | the same for `gw/` units, `{unit: amount_usd}` |
-| `per_session_cap_usd` | the configured cap, or `null` |
+| `per_session_cap_usd` | the cap **the running gateway enforces** (`limits`), or `null` |
 | `sessions` | per session key: `spent_usd`, `reserved_usd`, `committed_usd`, `cap_usd`, `cap_remaining_usd`, `requests`, `refused_for_cap`, `cap_refusals`, `first_cap_refusal_at`, `last_cap_refusal_at` |
 | `sessions_refused_for_cap` | the session keys that were stopped by their own cap (from `sessions.json`) |
 | `last_request_at` | UTC time of the last line of the request log |
-| `ledger` | `ok`, `busy` (another process held the ledger lock for longer than the status was willing to wait, 10 s: reported, not waited for), `entries`, `head_seq`, `problems` |
+| `ledger` | `ok`, `busy` (another process held the ledger lock for longer than the status was willing to wait, 10 s: reported, not waited for), `entries`, `head_seq`, `anchor_lag` (entries that the head anchor does not cover: 0 for a healthy ledger, more after a failed anchor write, 5.3; also a warning), `problems` |
 | `prices_as_of` | date of the price table |
 | `log` | the request-log summary. **Cumulative over every gateway session of the experiment** (the request log is appended across restarts): `lines`, `outcomes`, `refusals`, `booked_usd`, `last_request_at`. **For one session only**: `session` (the running gateway's session; with no gateway running, the session of the last line of the log; `null` for an empty log), `lines_this_session`, `outcomes_this_session`, `refusals_this_session`, `booked_usd_this_session`. A session that has not logged anything yet has empty counts and `0`. The `*_this_session` fields were added with the schema version unchanged (1): no key was removed or changed meaning |
 
@@ -801,6 +975,28 @@ answer, and send malformed usage; it records every request.
 | `test_graceful_stop.py` | `serve` as a real subprocess with the fake provider (10.2): SIGTERM and SIGINT give exit 0, `gateway: stopped`, no `gateway.json`, a free lock, a verifying ledger; a signal sent the moment the banner is printed is neither lost nor fatal (three rounds each); a second signal changes nothing; a request finishing within the grace period is settled at its real cost, one still in flight after it is booked at its worst case; a SIGKILL is still recovered by `recover` and by the next start; the signal guard itself |
 | `test_status_session_counters.py` | `log.refusals` is cumulative and `log.refusals_this_session` counts the running session only (10.1): across a real restart, with a torn last line, without a running gateway, the old keys and `schema_version` unchanged |
 
+After the independent review of the spend controls (2026-12-08, 16.2), these files were added (run
+against the fake provider and temporary ledgers only, nothing contacts a provider):
+
+| File | What it proves |
+| --- | --- |
+| `test_reservation_floor.py` | the floor of 1.1 (5.2): refused by the loader (TOML, mapping, constructor, `with_overrides`), by the plan of `estimate` and by `worst_case_cost`, accepted from 1.1 up; the floor is the number of `pricing.toml` and every `[[unmodelled]]` charge is covered by it or refused by name; end to end, a response billed at the US-only price fits exactly under the ceiling (refused at 1.0999 x the list-price worst case, admitted and answered at 1.1 x, the ledger ending at 17) |
+| `test_anchor_fault.py`, `tests/budget/test_budget_anchor_fault.py` | the head anchor (5.3): an append whose anchor write fails still succeeds and is remembered; `sync_anchor` repairs a lag, appends nothing, and never creates a missing anchor or blesses a cut-back ledger; the gateway refuses with `ledger_anchor_unwritable` (nothing written once the fault is known, the reservation of the first failing request released unspent), settles a request that was already sent, resumes by itself, does not start when it cannot write the anchor and repairs a lag when it starts; the status says so |
+| `test_halt_and_stream_rules.py` | a halt or a stop reaches a request waiting for its token count and one whose reservation is being written (the reservation is released unspent), plain and streamed, and not one that was already sent; a stream is billed exactly only when its last `message_delta` carries `output_tokens` (5 shapes that book in full, 4 that are exact) |
+| `test_status_limits.py` | the status and the attestation report the running gateway's limits (10.1): an edited cap or ceiling is not attested and not ready, one reason per differing limit, money compared as numbers, no gateway or no recorded limits, the sessions use the live cap |
+| `test_scrubber_encodings.py` | base64 (both alphabets, padded or not, every alignment; a Hypothesis property over random secrets and neighbouring bytes, 300 examples per run, and a one-off run of 60,000 examples of each property found no counterexample), percent-encoding in either case, hexadecimal, the key echoed through the gateway; ordinary text and other credentials are left alone |
+| `tests/harbor/test_harbor_task_isolation.py` | `task_network_isolated` (I05): the `main` service decides, every other service must be isolated or share its namespace, two files are merged in Harbor's order, and anything that cannot be judged is not isolated |
+
+The mutation review gained 30 breakages for these findings (names starting `[I01]` to `[I08]`) and
+one changed (the stream rule); `test_mutation_anchors.py` pins that each still finds exactly one place
+to break. Run in full on the sources of that day (`mutation_review.py --jobs 5`, 1,444 seconds): **109
+breakages, 107 killed, 2 survivors, the same two equivalent mutants as before** (a ceiling validated
+twice, a refusal that the allow-list also makes); the 30 new ones are each killed by the test of
+their own finding. The tool's suites now include
+`test_review_gateway_indep_accounting.py` and `_runtime.py` and the tests of the Compose check, the
+preflight and the attestation (`tests/harbor/test_harbor_task_isolation.py`,
+`tests/runner/test_runner_gateway_setup.py`, `tests/runner/test_runner_gateway_client.py`).
+
 The review added `tests/budget/test_budget_ceiling.py` (every rule at its boundary, groups, eight
 processes racing, a process killed before the append, in the middle of the write and before and
 after the anchor) and `tests/review/test_review_gateway_*.py` (a SIGKILL at each of five steps of a
@@ -876,7 +1072,9 @@ first paid request, and write down the date and the value read from the Console.
 4. **Auto-reload off**, and the prepaid balance no larger than the pilot needs, so that the
    balance itself is a lifetime ceiling (`docs/research/api_costs.md` 2.3).
 5. **Workspace default inference geography = global** (a US default multiplies every price by
-   1.1; the gateway covers this with its margin but the owner should not rely on it).
+   1.1. The gateway's 1.1 factor reserves for exactly that, so with a US default nothing is left
+   over for a price rise (section 3); global removes the surcharge, and the owner should not rely on
+   the factor for anything else).
 6. **Read the account's tier and rate limits** on the Rate limits page; an Evaluation tier has
    unpublished, lower limits. Set `max_concurrent` accordingly.
 7. **Check the price table** against the live pricing page on the day (`as_of` in
@@ -918,8 +1116,8 @@ Do not run it, and say so in the pilot's record, if **any** of these is true:
     retried or counted as infrastructure noise; or it retries a trial that was stopped by its
     own cap (`session_cap_exceeded`) instead of scoring it as failed.
 12. Anyone proposes to raise the ceiling or `allow_stale_prices` or `halt_on_anomaly = false` or
-    `halt_on_account_error = false` or `allowed_content_types` or `unbilled_error_statuses` to
-    make a run pass. That needs the owner's explicit decision.
+    `halt_on_account_error = false` or `allowed_content_types` or `allowed_anthropic_versions` or
+    `unbilled_error_statuses` to make a run pass. That needs the owner's explicit decision.
 13. `per_session_cap_usd` is not set, or the agent is not started with
     `--ak 'session_id_headers=["X-Session-ID"]'` (one trial could then use the whole ceiling, or
     the whole run is one session), or `estimate` flags a `TRIAL_CAP_*` problem that nobody has
@@ -1157,3 +1355,53 @@ reservation is written is released with no spend; a handler cancelled while the 
 request leaves a task that finishes and books the usage once; a task cancelled there books the
 whole reservation once; a provider refusal after the client left is released; an unexpected
 exception books the whole reservation and halts.
+
+### 16.2 Independent review of the spend controls (2026-12-08)
+
+A reviewer of another model family read the gateway cold and wrote, in three test files
+(`tests/review/test_review_gateway_indep_*.py`), the behaviour it wanted where the code differed:
+eight candidates, each decided on its merits. Seven are confirmed and fixed here; the eighth (I03) is
+the wording of the owner guide and is handled there. None crossed the 17 USD ceiling in a real run;
+I01 did on a configuration that the loader accepted.
+
+| Id | Severity | Where (before the fix) | Finding | Status |
+| --- | --- | --- | --- | --- |
+| I01 | major, safety | `config.py`, `bounds.py` | `worst_case_multiplier` accepted any value from 1: with 1 a response billed at the US-only price (x1.1) cost more than its reservation, and a ledger of 17 USD ended at 17.008624 with the request answered. | fixed: a floor of 1.1 in the loader, in the plan of `estimate`, in the preflight and in `worst_case_cost` (5.2) |
+| I02 | major, safety | `ledger.py` `_transact` | A failed write of the head anchor was a log warning and nothing else: the gateway kept admitting while the newest entries were unprotected against a cut-back. | fixed: refused with `ledger_anchor_unwritable` until it can be written, resumes by itself (5.3) |
+| I04 | major | `status.py`, `gateway_client.py` | The status and the attestation took the per-session cap (and the ceiling) from the configuration file, which can be edited after the gateway started. | fixed: the running gateway's recorded limits are reported; a difference makes the status not ready (10.1) |
+| I05 | major | `harbor/routes.py` | `task_network_isolated` was true if any service of any Compose file had `network_mode: none`, whichever it was. | fixed: it judges `main`; every other service must be isolated or share its namespace; the files are merged in Harbor's order |
+| I06 | major | `credentials.py` | The scrubber did not know the base64 of a secret (any alignment, either alphabet), nor lower case or fully escaped percent-encoding, nor hexadecimal. | fixed (the `Scrubber` spellings) |
+| I07 | major, safety | `app.py` `_messages` | A request that was waiting for the free token count when the gateway halted was still reserved and forwarded. | fixed: the state is checked after the count and again right before forwarding (5.5) |
+| I08 | minor | `app.py` `_StreamTracker` | A stream whose last `message_delta` lacked the output count was priced from an earlier delta, booking less than was billed. | fixed: booked in full (5.4) |
+
+What the review left to the owner (not decided here): whether the provider's token count needs a
+*minimum* margin (`count_margin_factor`, `count_margin_tokens` and `fallback_overhead_tokens` accept
+1, 0 and 0: the margin is the only cover for a count that is an estimate, and a response whose
+prompt exceeds the bound halts the gateway after booking it, which stops the run but does not
+prevent the overshoot of that one request).
+
+### 16.3 Second independent review (2026-12-08)
+
+A second reviewer (`docs/reviews/gateway_independent_review.md`: another model, fresh context, after
+the interrupted first one) verified the eight candidates above and found four more problems, plus an
+observation and 22 new mutants. None put money at risk, and none was met by a real run (nothing real
+has run): R2-F4 would have made every trial of the paid pilot fail at no cost, which is why it came
+first. All are handled; the tests are in
+`tests/review/test_review_gateway_indep2_{accounting,controls,ledger,mutants}.py` (their strict
+`xfail` markers are gone) and in the files named below.
+
+| Id | Severity | Where (before the fix) | Finding | Status |
+| --- | --- | --- | --- | --- |
+| R2-F4 | major for the pilot, no money at risk | `gateway-pilot-template.toml`, `harbor/routes.py`, `runner/spec.py` | The template suggested `temperature = 0.5` and the route rule required a number. The Claude 5.5 models reject a non-default sampling value with HTTP 400 and Opus 5.5 any value, so every trial would have ended as a `BadRequestError`. | fixed: `sampling.temperature = "provider-default"` sends nothing (part of the spec hash and the manifest); a number only for a model of the table `PAID_SAMPLING`, within the API's 0 to 1; any other model takes none; the template and the docs say so (5.1, `docs/RUNNER.md` 7.5; `tests/harbor/test_harbor_paid_sampling.py`, `tests/runner/test_runner_paid_sampling.py`). The table is the documented behaviour, not a measurement: the canary is its first real test |
+| R2-F1 | minor | `request.py`, `bounds.py` | With `image` allowed, the byte bound (per request) was below the tokens of small, highly compressed images (charged per image). | fixed: `image_allowance_tokens` (at least 4,784) per inline image, nested ones included, added to the byte bound (5.2; `tests/gateway/test_image_allowance_and_versions.py`) |
+| R2-F2 | minor, documentation | section 3 of this document | The same 10 percent was claimed for US routing (5.2) and as a margin for a price rise. With US routing nothing is left for a rise. | fixed: section 3 and 12.5 say so; a rise needs a `worst_case_multiplier` above 1.1 |
+| R2-F3 | minor | `harbor/routes.py` | A gateway condition accepted `extra_env` (Terminus-2 puts it into the shell environment of the task container: a channel from the specification into the container), `llm_backend` and `use_responses_api`. | fixed: the agent options of a paid condition are an allow-list, `GATEWAY_AGENT_OPTIONS`, checked at load, at launch and on Harbor's document (`docs/RUNNER.md` 7.5) |
+| obs. | observation | `request.py` | The client's `anthropic-version` (any date) was forwarded; a newer version can change what a request means and what it costs. | fixed: `allowed_anthropic_versions`, by default only the 2023-06-01 that LiteLLM sends; other versions are refused as `unsupported_version` (5.1) |
+| I06 | nit (wording) | `credentials.py`, section 3 | "In whatever spelling" overstated what the scrubber does. | documented as a literal-echo guard, with the spellings it knows and what it does not cover |
+| m04, m10, m12, m17, m18, m21 | six mutants that the suites let survive | `tests/gateway/tools/mutation_review.py` | Their killers (`test_review_gateway_indep2_*.py`) were not part of the suites that the mutation tool runs; m18 matters most (the runner starts a batch on `available_under_ceiling_usd`). | killed: the files are in the tool's suites and the six mutants are in its table |
+
+The mutation tool (`tests/gateway/tools/mutation_review.py`) has 27 more breakages for this round (the six
+above, six for R2-F1, three for the API version, eight for R2-F4 and four for R2-F3). The whole tool,
+136 breakages, on the final source: 134 killed and the 2 documented equivalent mutants (a plain ceiling
+that is not validated, fast mode accepted), no unexplained survivor (2,060 s, 6 at a time). What the
+first contact with the provider can still change that none of this tests is in 7.1.

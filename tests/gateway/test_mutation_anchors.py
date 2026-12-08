@@ -45,4 +45,7 @@ def test_every_breakage_still_finds_exactly_one_place_to_break(mutation: Any) ->
 def test_the_breakages_have_distinct_names() -> None:
     names = [mutation.name for mutation in MUTATIONS]
     assert len(names) == len(set(names))
-    assert len(names) >= 79  # the review of 2026-12-08: 68 before the cancellation work, 11 after
+    # the review of 2026-12-08: 68 before the cancellation work, 11 after, 30 for the independent
+    # review of the spend controls (I01 to I08, docs/GATEWAY.md 16.2) and 27 for its second round
+    # (the six survivors of the reviewer's own table, R2-F1, R2-F3, R2-F4 and the API version)
+    assert len(names) >= 136

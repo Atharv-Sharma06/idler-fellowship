@@ -310,6 +310,15 @@ def _estimate(
     used = _inputs_line(plan, drafted, drafted_concurrency, concurrency_source, trials)
     if config.per_session_cap_usd is not None:
         plan = replace(plan, per_session_cap_usd=config.per_session_cap_usd)
+    # The estimate must reserve what the gateway will reserve: never less than the margins of the
+    # configuration that will run, whatever the draft plan assumed (cb budget estimate,
+    # cb run --dry-run and the preflight of a real run all come through here).
+    plan = replace(
+        plan,
+        worst_case_multiplier=max(plan.worst_case_multiplier, config.worst_case_multiplier),
+        count_margin_factor=max(plan.count_margin_factor, config.count_margin_factor),
+        count_margin_tokens=max(plan.count_margin_tokens, config.count_margin_tokens),
+    )
     if ledger is not None:
         try:
             total = ledger.state().total

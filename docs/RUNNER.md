@@ -747,7 +747,7 @@ model = "anthropic/claude-opus-5-5"
 base_url = "http://127.0.0.1:18435"        # no path: LiteLLM adds /v1/messages
 api_key_name = "CB_GATEWAY_TOKEN"          # Harbor selects this variable; the launcher fills it with the gateway's per-run token
 [conditions.sampling]
-temperature = 0.5
+temperature = "provider-default"           # no temperature is sent: Opus 5.5 rejects any value (see "Sampling" below)
 max_tokens = 4096                          # LiteLLM would ask for 128,000 and the gateway would refuse
 seed = "unseeded"                          # the provider API has no seed
 [conditions.cost]                          # per-trial estimate: the plan, the authorization check, the halting rule
@@ -764,6 +764,40 @@ gateway), forces `record_terminal_session = false`, and refuses a `gateway` cond
 fixed id would make every trial of the condition one session, with one shared cap), or that has no
 `gateway_config`. It also refuses a task whose name contains `-cont-` or `-summarization-` (the
 gateway would read its trials' session ids as continuations of another trial's).
+
+* **Sampling (`sampling.temperature`).** The value is a number or the word `"provider-default"`. The word
+  means that **no temperature is sent**: the option is left out of the agent options (Terminus-2 then
+  sends no `temperature`, and neither `top_p` nor `top_k`, which no condition can set), and the word
+  itself is part of the spec hash and of the manifest's `conditions`, so the preregistration can state
+  it and a later change of it is a different experiment. The route rule (`harbor/routes.py`, one table
+  `PAID_SAMPLING` with its source and its date) accepts a number on a gateway condition only for a model
+  that takes one:
+
+  | Model | A number |
+  | --- | --- |
+  | Fable 5.x, Mythos 5.x, Opus 5.5, Opus 5, Opus 4.8, Opus 4.7, Sonnet 5 | never: the provider answers any value with HTTP 400 |
+  | Sonnet 5.5, Haiku 5.5 | only the default, 1.0 (any other value is HTTP 400) |
+  | Opus 4.6, Opus 4.5, Sonnet 4.6, Haiku 4.5 | any value of the API's own range, 0 to 1 (the spec's 0 to 2 is the local, OpenAI-style range) |
+  | any model that is not in the table | never: the answer for a model nobody checked is the one that cannot be wrong |
+
+  The table is the documented behaviour of the API as read on 2026-12-08, not a measurement: the canary
+  (docs/PILOT_RUNBOOK.md) is the first real test, and `tests/harbor/test_harbor_paid_sampling.py` fails
+  when a model of `configs/pricing.toml` has no row. The rule is checked at load, again at launch, and a
+  last time on the Harbor document itself. The local route is the opposite: an explicit number is
+  required and the word is refused there (a local server's default is not a recorded setting).
+  `llm_call_kwargs` takes `max_tokens` (and, locally, `seed`) only, so `top_p` and `top_k` cannot be
+  sent on any route.
+* **Agent options (`kwargs`, `effort`) are an allow-list on the paid route.** A gateway condition may
+  carry only `max_turns`, `enable_summarize`, `proactive_summarization_threshold`, `parser_name` and
+  `reasoning_effort` (the condition's `effort`), besides the options the runner writes itself
+  (`temperature`, `llm_call_kwargs`, `model_info`, `record_terminal_session`, `session_id_headers`); the
+  list is `GATEWAY_AGENT_OPTIONS` in `harbor/routes.py`. Every other option is refused with its reason,
+  at load, at launch and on the Harbor document. Named in the tests because they are real Terminus-2
+  options: `extra_env` (it becomes the shell environment of the task container, a channel from the
+  specification into the container), `llm_backend`, `use_responses_api` (a path the gateway does not
+  serve), `max_thinking_tokens` (a fixed thinking budget, which the Claude 5.5 models reject) and
+  `interleaved_thinking`. An allow-list was chosen over a deny-list because a Harbor update that adds an
+  option must not be able to widen what a paid condition sends without a decision here.
 
 * **What the gateway's files must say (read when the spec is loaded, through the gateway package).** The
   configuration named by `gateway_config` must set `per_session_cap_usd` (the per-trial cost cap:

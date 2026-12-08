@@ -61,7 +61,11 @@ from cascadebench.budget import (
     to_money,
 )
 from cascadebench.budget.money import canonical, exact_add, exact_mul, exact_sub
-from cascadebench.gateway.bounds import input_token_bound, worst_case_cost
+from cascadebench.gateway.bounds import (
+    MIN_WORST_CASE_MULTIPLIER,
+    input_token_bound,
+    worst_case_cost,
+)
 from cascadebench.gateway.errors import ConfigError
 
 __all__ = [
@@ -144,6 +148,18 @@ class PlanSpec:
             raise ConfigError("per_session_cap_usd must be positive")
         if self.concurrency < 1:
             raise ConfigError("concurrency must be at least 1")
+        # The plan states the margins of the gateway that will run it.  They follow the same rules
+        # as the gateway's own configuration (config.py): a plan that assumed a smaller
+        # reservation than a gateway can make would pass an estimate that the gateway refuses.
+        if self.worst_case_multiplier < MIN_WORST_CASE_MULTIPLIER:
+            raise ConfigError(
+                f"worst_case_multiplier must be at least {MIN_WORST_CASE_MULTIPLIER} (the price "
+                f"multiplier of US-only inference), got {self.worst_case_multiplier}"
+            )
+        if self.count_margin_factor < 1 or self.count_margin_tokens < 0:
+            raise ConfigError(
+                "count_margin_factor must be at least 1, count_margin_tokens 0 or more"
+            )
         if not (0 <= self.retry_fraction <= self.max_retry_fraction):
             raise ConfigError("need 0 <= retry_fraction <= max_retry_fraction")
         if not self.conditions:
@@ -630,7 +646,10 @@ def evaluate_plan(plan: PlanSpec, prices: PriceTable) -> PlanReport:
     notes.append(
         "not modelled: web search, fast mode, batch discount, regional pricing "
         f"({', '.join(charge.name for charge in prices.unmodelled)}); the gateway refuses requests "
-        "that would use them"
+        "that would use them.  Regional (US-only) inference is the one it cannot refuse, because "
+        "the workspace's default applies when a request names none: every reservation here carries "
+        f"the multiplier of at least {MIN_WORST_CASE_MULTIPLIER} that covers it, but the expected "
+        "and upper totals above are at list price and do not"
     )
     return PlanReport(
         name=plan.name,

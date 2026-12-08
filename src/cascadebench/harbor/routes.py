@@ -42,6 +42,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final, Literal
 
 import yaml
@@ -53,14 +54,19 @@ __all__ = [
     "DEFAULT_LOCAL_CONTEXT_TOKENS",
     "DEFAULT_LOCAL_PORT",
     "DEFAULT_ROUTE_POLICY",
+    "DEFAULT_TEMPERATURE",
     "ENDPOINT_KWARGS",
     "FREE_AGENTS",
+    "GATEWAY_AGENT_OPTIONS",
     "GATEWAY_MODEL_PREFIX",
     "GATEWAY_SESSION_HEADERS",
     "HOST_SIDE_AGENTS",
     "LOCAL_KEY_PREFIX",
     "LOCAL_MODEL_PREFIX",
     "LOOPBACK_HOSTS",
+    "PAID_SAMPLING",
+    "PAID_TEMPERATURE_MAX",
+    "PROVIDER_DEFAULT",
     "ROUTES",
     "ROUTE_AGENTS",
     "LoopbackUrl",
@@ -129,6 +135,101 @@ LOOPBACK_HOSTS: Final = ("127.0.0.1", "localhost", "[::1]")
 
 #: Agent kwargs that would move an endpoint; never allowed in ``kwargs`` of any condition.
 ENDPOINT_KWARGS: Final = frozenset({"api_base", "base_url", "llm_kwargs", "api_version"})
+
+#: What a condition's ``sampling.temperature`` says when it sends no temperature at all: the
+#: provider's own default applies and nothing is claimed about it.  The word is written in the spec
+#: and recorded in its hash and in the manifest; the agent options carry no ``temperature`` then
+#: (Terminus-2 sends none when it is ``None``).
+PROVIDER_DEFAULT: Final = "provider-default"
+
+#: The default sampling temperature of the Claude API: the one number that a model which rejects
+#: every non-default value still accepts.
+DEFAULT_TEMPERATURE: Final = 1.0
+
+#: The largest temperature the Claude API accepts (API version 2023-06-01: "must be 0.0-1.0"), which
+#: is narrower than the 0 to 2 of an OpenAI-style local server: a paid condition may not send more.
+PAID_TEMPERATURE_MAX: Final = 1.0
+
+#: How each model of the paid (gateway) route treats a sampling temperature that the *client* sets,
+#: by model id (without the ``anthropic/`` prefix).  The one place that says so:
+#:
+#: * ``"none"``: the model removed ``temperature``, ``top_p`` and ``top_k``: any value is HTTP 400;
+#: * ``"default"``: only the default (1.0) is accepted: any other value is HTTP 400;
+#: * ``"range"``: a value of the API's own range, 0.0 to :data:`PAID_TEMPERATURE_MAX`.
+#:
+#: Source: the Claude API reference, "Thinking & Effort" table and its error list (the claude-api
+#: skill, models cached 2026-11-03), checked by the orchestrator on 2026-12-08.  Not tested against
+#: the provider: the canary is the first real test.  A model that is not in the table fails closed
+#: (it is sent no temperature), and ``tests/harbor/test_harbor_paid_sampling.py`` fails when a model
+#: of ``configs/pricing.toml`` is missing here.  An API version of 2026-10-21 or later rejects the
+#: three parameters on every model; the gateway forwards only 2023-06-01
+#: (``allowed_anthropic_versions``).
+PAID_SAMPLING: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        # removed: any value is rejected
+        "claude-fable-5-2": "none",
+        "claude-fable-5-1": "none",
+        "claude-fable-5": "none",
+        "claude-mythos-5-2": "none",
+        "claude-mythos-5-1": "none",
+        "claude-mythos-5": "none",
+        "claude-opus-5-5": "none",
+        "claude-opus-5": "none",
+        "claude-opus-4-8": "none",
+        "claude-opus-4-7": "none",
+        "claude-sonnet-5": "none",
+        # non-default values are rejected
+        "claude-sonnet-5-5": "default",
+        "claude-haiku-5-5": "default",
+        # still accepted (rejected with API version 2026-10-21 or later)
+        "claude-opus-4-6": "range",
+        "claude-opus-4-5": "range",
+        "claude-sonnet-4-6": "range",
+        "claude-haiku-4-5": "range",
+    }
+)
+
+#: The agent options a ``gateway`` (paid) condition may carry, by name: everything else is refused.
+#: Each is either set by the runner from a dedicated field of the condition (and checked on its
+#: own) or a bound of the agent loop with no effect on what a request contains beyond its size.
+#: Adding a name is a decision about the paid route: say why in a comment.
+GATEWAY_AGENT_OPTIONS: Final = frozenset(
+    {
+        # set by the runner from sampling, model_info, effort and the route
+        "temperature",
+        "llm_call_kwargs",
+        "model_info",
+        "record_terminal_session",
+        "session_id_headers",
+        "reasoning_effort",
+        # bounds and housekeeping of the loop, written by the owner under ``kwargs``
+        "max_turns",
+        "enable_summarize",
+        "proactive_summarization_threshold",
+        "parser_name",
+    }
+)
+
+#: Options that are refused on a ``gateway`` condition, with the reason that the message gives.
+_GATEWAY_REFUSED_OPTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "extra_env": (
+            "Terminus-2 puts it into the shell environment of the task container: a channel from"
+            " the specification into the container"
+        ),
+        "llm_backend": "only the LiteLLM client has been checked against the gateway",
+        "use_responses_api": (
+            "it sends to a path that the gateway does not serve (POST /v1/messages only)"
+        ),
+        "max_thinking_tokens": (
+            "it asks for a fixed thinking budget (budget_tokens), which the Claude 5.5 models"
+            " reject with HTTP 400; thinking depth is set with the condition's effort"
+        ),
+        "interleaved_thinking": (
+            "it puts the model's reasoning back into the prompt, which has not been checked"
+        ),
+    }
+)
 
 _ENV_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ALIAS: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
@@ -437,16 +538,95 @@ def _check_endpoint_kwargs(request: RouteRequest, what: str) -> None:
             )
 
 
-def _check_sampling(request: RouteRequest, what: str, *, allow_seed: bool) -> dict[str, Any]:
-    kwargs = request.kwargs
-    temperature = kwargs.get("temperature")
-    if isinstance(temperature, str):
+def _temperature_number(value: Any) -> float | None:
+    """``value`` as a temperature from 0 to 2 (a number or numeric text), else ``None``."""
+    if isinstance(value, str):
         try:
-            temperature = float(temperature)
+            value = float(value)
         except ValueError:
-            temperature = None
-    if not _is_number(temperature) or not 0 <= float(temperature) <= 2:
-        raise RouteError(f"{what}: an explicit sampling temperature between 0 and 2 is required")
+            return None
+    if not _is_number(value) or not 0 <= float(value) <= 2:  # a NaN fails both comparisons
+        return None
+    return float(value)
+
+
+def _check_local_temperature(request: RouteRequest, what: str) -> None:
+    """A local condition states its temperature as a number: a local server's default is not a
+    setting that was chosen or recorded (docs/LOCAL_MODELS.md)."""
+    if _temperature_number(request.kwargs.get("temperature")) is None:
+        raise RouteError(
+            f"{what}: an explicit sampling temperature between 0 and 2 is required"
+            f' (the word "{PROVIDER_DEFAULT}" is for the gateway route only)'
+        )
+
+
+def _check_paid_temperature(model: str | None, kwargs: Mapping[str, Any], what: str) -> None:
+    """The temperature of a gateway condition: none (the provider's default), or one the model takes.
+
+    ``kwargs`` are the agent options as Harbor gets them: a spec that says ``"provider-default"``
+    sends no ``temperature`` at all (``None`` counts as none: Terminus-2 sends nothing for it).
+    Any number is looked up in :data:`PAID_SAMPLING`; a model that is not there takes none, so
+    that the answer for a model nobody has checked is the one that cannot be wrong.
+    """
+    value = kwargs.get("temperature")
+    if value is None:
+        return
+    number = _temperature_number(value)
+    if number is None:
+        raise RouteError(
+            f"{what}: the temperature {value!r} is not a number from 0 to {PAID_TEMPERATURE_MAX}"
+            " (the Claude API range); a condition that sends none writes"
+            f' sampling.temperature = "{PROVIDER_DEFAULT}" in its spec, which leaves the option out'
+        )
+    prefix = GATEWAY_MODEL_PREFIX
+    model_id = model[len(prefix) :] if isinstance(model, str) and model.startswith(prefix) else None
+    treatment = PAID_SAMPLING.get(model_id) if model_id is not None else None
+    hint = f'write sampling.temperature = "{PROVIDER_DEFAULT}" instead'
+    if treatment is None:
+        raise RouteError(
+            f"{what}: model {model_id!r} is not in the table of models that take a sampling"
+            f" temperature (harbor/routes.py PAID_SAMPLING), so none may be sent; {hint}"
+        )
+    if treatment == "none":
+        raise RouteError(
+            f"{what}: {model_id} removed temperature, top_p and top_k: the provider answers any"
+            f" value with HTTP 400 and every trial would fail; {hint}"
+        )
+    if treatment == "default" and number != DEFAULT_TEMPERATURE:
+        raise RouteError(
+            f"{what}: {model_id} accepts only the default temperature ({DEFAULT_TEMPERATURE}), not"
+            f" {number}: the provider answers any other value with HTTP 400; {hint}"
+        )
+    if number > PAID_TEMPERATURE_MAX:
+        raise RouteError(
+            f"{what}: the Claude API takes a temperature from 0 to {PAID_TEMPERATURE_MAX}, not"
+            f" {number} (the local route's 0 to 2 is an OpenAI-style range); {hint}"
+        )
+
+
+def _check_gateway_options(kwargs: Mapping[str, Any], what: str) -> None:
+    """Refuse every agent option of a gateway condition that is not on :data:`GATEWAY_AGENT_OPTIONS`."""
+    unknown = sorted(set(kwargs) - GATEWAY_AGENT_OPTIONS)
+    if not unknown:
+        return
+    reasons = "; ".join(
+        f"{name}: {_GATEWAY_REFUSED_OPTIONS.get(name, 'not on the allow-list of the paid route')}"
+        for name in unknown
+    )
+    raise RouteError(
+        f"{what}: these agent options are not allowed on a gateway condition: {reasons}"
+        f" (allowed: {', '.join(sorted(GATEWAY_AGENT_OPTIONS))})"
+    )
+
+
+def _check_sampling(
+    request: RouteRequest, what: str, *, allow_seed: bool, paid: bool = False
+) -> dict[str, Any]:
+    kwargs = request.kwargs
+    if paid:
+        _check_paid_temperature(request.model, kwargs, what)
+    else:
+        _check_local_temperature(request, what)
     call = kwargs.get("llm_call_kwargs")
     if not isinstance(call, Mapping):
         raise RouteError(
@@ -457,6 +637,8 @@ def _check_sampling(request: RouteRequest, what: str, *, allow_seed: bool) -> di
     if unknown:
         raise RouteError(
             f"{what}: llm_call_kwargs may hold only max_tokens and seed, not {unknown}"
+            " (the temperature is set by sampling.temperature alone; top_p and top_k are never"
+            " sent: the Claude 5.5 models reject non-default values and Opus 5.5 any)"
         )
     max_tokens = call.get("max_tokens")
     if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
@@ -637,7 +819,7 @@ def _check_gateway(request: RouteRequest, policy: RoutePolicy, what: str) -> Non
         raise RouteError(
             f"{what}: api_key_value is only for route local; the gateway token is secret"
         )
-    _check_sampling(request, what, allow_seed=False)
+    _check_sampling(request, what, allow_seed=False, paid=True)
     _check_model_info(request, what, zero_cost=False, required=False, context=None)
     if request.kwargs.get("session_id_headers") != list(GATEWAY_SESSION_HEADERS):
         raise RouteError(
@@ -650,6 +832,9 @@ def _check_gateway(request: RouteRequest, policy: RoutePolicy, what: str) -> Non
             " trial of the condition one session (one shared cost cap, costs that cannot be told"
             " apart). Terminus-2 derives a unique id from each trial's own name"
         )
+    # Last, so that the specific messages above keep their words.  An allow-list, not a list of
+    # known evils: a new Terminus-2 option cannot open a channel on the paid route unnoticed.
+    _check_gateway_options(request.kwargs, what)
 
 
 # --------------------------------------------------------------------------- the last look
@@ -701,40 +886,90 @@ def check_harbor_config(
             raise RouteError(f"{what}: the selected key {key!r} is not a CB_LOCAL_* dummy")
         if route == "gateway" and not isinstance(key, str):
             raise RouteError(f"{what}: no key is selected for the gateway")
+        if route == "gateway":
+            # the same two rules the route check applied to the Python objects, on the document
+            _check_paid_temperature(entry.get("model_name"), kwargs, what)
+            _check_gateway_options(kwargs, what)
 
 
 # --------------------------------------------------------------------------- task isolation
 
 
-def _services_without_network(document: Any) -> bool:
-    services = document.get("services") if isinstance(document, Mapping) else None
+#: Harbor's name for the task container, the one the agent works in
+#: (``harbor.environments.docker`` ``MAIN_SERVICE_NAME``).
+_MAIN_SERVICE: Final = "main"
+#: The ``network_mode`` of a service that has no network at all.
+_NO_NETWORK: Final = "none"
+#: The ``network_mode`` of a service that joins the main service's network namespace: it sees
+#: exactly what the main service sees, so it is isolated when the main service is.
+_SHARES_MAIN: Final = f"service:{_MAIN_SERVICE}"
+
+
+def _compose_services(path: Path) -> dict[str, dict[str, Any]] | None:
+    """The ``services`` of one Compose file by name, or ``None`` if isolation cannot be judged.
+
+    ``None`` for a file that cannot be read or parsed, that is not a mapping, whose ``services``
+    is not a mapping, or that ``include`` s other files (services that cannot be seen here).
+    """
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    if document is None:
+        return {}
+    if not isinstance(document, Mapping) or "include" in document:
+        return None
+    services = document.get("services")
+    if services is None:
+        return {}
     if not isinstance(services, Mapping):
-        return False
-    return any(
-        isinstance(service, Mapping) and service.get("network_mode") == "none"
-        for service in services.values()
-    )
+        return None
+    found: dict[str, dict[str, Any]] = {}
+    for name, definition in services.items():
+        if not isinstance(name, str) or not (definition is None or isinstance(definition, Mapping)):
+            return None
+        found[name] = dict(definition or {})
+    return found
 
 
 def task_network_isolated(task_dir: str | Path, extra_compose: str | Path | None = None) -> bool:
-    """Whether the task's main container has no network (a Compose overlay with ``network_mode: none``).
+    """Whether nothing of the task can reach the network (``network_mode: none`` on ``main``).
 
-    Looks at the task's own Compose files (``environment/docker-compose.yaml`` and the other
-    names Harbor reads) and at the experiment's ``extra_compose``.  A file that cannot be read
-    or parsed counts as "not isolated": isolation is never assumed.
+    Judged on what Harbor runs: the task's ``environment/docker-compose.yaml`` (the one Compose
+    file Harbor 0.28.0 reads there; ``compose.yaml`` and the other names it ignores do not count)
+    and then the experiment's ``extra_compose``, merged service by service with the later file
+    winning, as ``docker compose -f a -f b`` does.  It is isolated only if
+
+    * the ``main`` service sets ``network_mode: none`` (Harbor's own definition of it has a
+      network, so a file that does not mention it leaves it open), **and**
+    * every other service of the merged file is isolated as well (``network_mode: none``) or joins
+      the main service's network namespace (``network_mode: service:main``).  A sidecar with a
+      network of its own is a way out for the main service (a shared volume, a socket), so a task
+      that has one is not isolated.
+
+    Anything that cannot be judged counts as "not isolated", since isolation is never assumed: a
+    file that cannot be read or parsed (one of the two, wherever it sits in the order: it could
+    override what the other says), an ``extra_compose`` that does not exist, an ``include``, a
+    service without a ``network_mode`` of its own (``extends`` may bring one from a file that is
+    not read here).
     """
-    candidates: list[Path] = []
-    root = Path(task_dir)
-    for name in ("docker-compose.yaml", "docker-compose.yml", "compose.yaml", "compose.yml"):
-        candidates.append(root / "environment" / name)
+    paths = [Path(task_dir) / "environment" / "docker-compose.yaml"]
     if extra_compose is not None:
-        candidates.append(Path(extra_compose))
-    for path in candidates:
-        try:
-            if path.is_file() and _services_without_network(
-                yaml.safe_load(path.read_text(encoding="utf-8"))
-            ):
-                return True
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
-            continue
-    return False
+        paths.append(Path(extra_compose))
+    merged: dict[str, dict[str, Any]] = {}
+    for position, path in enumerate(paths):
+        if position == 0 and not path.is_file():
+            continue  # a task without a Compose file of its own
+        services = _compose_services(path)
+        if services is None:
+            return False
+        for name, definition in services.items():
+            merged.setdefault(name, {}).update(definition)
+    main = merged.get(_MAIN_SERVICE)
+    if main is None or main.get("network_mode") != _NO_NETWORK:
+        return False
+    return all(
+        definition.get("network_mode") in (_NO_NETWORK, _SHARES_MAIN)
+        for name, definition in merged.items()
+        if name != _MAIN_SERVICE
+    )

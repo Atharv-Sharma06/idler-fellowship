@@ -72,6 +72,18 @@ A ``local`` condition holds everything the model call needs in the spec itself (
     max_input_tokens = 57344
     max_output_tokens = 8192
 
+A ``gateway`` condition (paid, Terminus-2 through the spend-bounding gateway) writes its sampling
+the same way, except that it sends **no temperature**: the Claude 5.5 models reject a non-default
+``temperature``, ``top_p`` or ``top_k`` with HTTP 400 (Opus 5.5 any value), so ``temperature``
+is the word ``"provider-default"`` (not sent; it is part of the spec hash and of the manifest) or,
+for the few models that take one, a number the route rule allows (``harbor/routes.py``
+``PAID_SAMPLING``)::
+
+    [conditions.sampling]
+    temperature = "provider-default"
+    max_tokens = 4096
+    seed = "unseeded"
+
 The allow-lists of aliases and ports a local route is checked against, and the gateway's port
 and configuration, are the optional ``[routes]`` table (defaults: the alias and relay port of this
 workstation).  Agent kwargs are strings (Harbor's option models coerce them), never secrets:
@@ -107,6 +119,7 @@ from cascadebench.harbor.routes import (
     DEFAULT_ROUTE_POLICY,
     ENDPOINT_KWARGS,
     GATEWAY_SESSION_HEADERS,
+    PROVIDER_DEFAULT,
     RouteError,
     RoutePolicy,
     RouteRequest,
@@ -205,20 +218,53 @@ class CostAssumption(_Model):
         )
 
 
+def _temperature(value: Any) -> Any:
+    """A number from 0 to 2 (numeric text too), or the word ``"provider-default"``; else refused.
+
+    A function and not a union of a bounded float and a literal, so that an error is the field's
+    own (with no member of a union in its location) and the template check can tell a placeholder
+    from a mistake.
+    """
+    wanted = f'a number from 0 to 2, or the word "{PROVIDER_DEFAULT}" (sent as no temperature)'
+    if isinstance(value, bool):
+        raise ValueError(f"temperature must be {wanted}, not true or false")
+    if isinstance(value, str):
+        if value == PROVIDER_DEFAULT:
+            return value
+        try:
+            value = float(value)
+        except ValueError:
+            raise ValueError(f"temperature must be {wanted}") from None
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"temperature must be {wanted}")
+    if not 0 <= value <= 2:  # a NaN fails both comparisons; infinity fails the second
+        raise ValueError(
+            f"temperature must be greater than or equal to 0 and less than or equal to 2, got {value}"
+        )
+    return float(value)
+
+
 class SamplingSpec(_Model):
-    """The explicit sampling settings of a host-side condition (nothing is left to a default).
+    """The explicit sampling settings of a host-side condition (nothing is left unsaid).
 
     Attributes:
-        temperature: Sent as the agent's ``temperature`` (0 to 2).
+        temperature: A number from 0 to 2, sent as the agent's ``temperature``, or the word
+            ``"provider-default"``: no temperature is sent and the provider's own default applies.
+            It must be written either way.  The ``local`` route takes a number (a local server's
+            default is not a recorded setting); the ``gateway`` route takes the word for every
+            model and a number only where ``harbor/routes.py`` ``PAID_SAMPLING`` says the model
+            accepts it (the Claude 5.5 models reject a non-default value, Opus 5.5 any).
         max_tokens: Sent as ``llm_call_kwargs.max_tokens``: without it a thinking model can run to
-            the end of its context, and LiteLLM asks the provider for 128,000 tokens.
+            the end of its context, and LiteLLM asks the provider for 128,000 tokens.  With
+            adaptive thinking (the default of the Claude 5.5 models) the thinking tokens are billed
+            as output and count against it.
         seed: An integer sent as ``llm_call_kwargs.seed`` (local route), or the word
             ``"unseeded"``: no seed is sent.  It must be written either way.  A fixed seed makes
             attempts of the same unit near-identical on a deterministic server; the provider API of
             the gateway route has no seed at all.
     """
 
-    temperature: float = Field(ge=0, le=2, allow_inf_nan=False)
+    temperature: Annotated[float | Literal["provider-default"], BeforeValidator(_temperature)]
     max_tokens: StrictInt = Field(ge=1)
     seed: StrictInt | Literal["unseeded"]
 
@@ -388,6 +434,12 @@ class ConditionSpec(_Model):
                 " version option; remove agent_version"
             )
         self._need_host_fields(require_model_info=True)
+        if self.sampling is not None and self.sampling.temperature == PROVIDER_DEFAULT:
+            raise ValueError(
+                f"local condition {self.id!r}: sampling.temperature must be a number: a local"
+                f' server\'s own default is not a recorded setting (the word "{PROVIDER_DEFAULT}"'
+                " is for the gateway route)"
+            )
 
     def _check_gateway(self) -> None:
         if self.agent_version is not None:
@@ -471,10 +523,12 @@ class ConditionSpec(_Model):
         if isinstance(self.sampling.seed, int):
             call["seed"] = self.sampling.seed
         data: dict[str, Any] = {
-            "temperature": self.sampling.temperature,
             "llm_call_kwargs": call,
             "record_terminal_session": self.record_terminal_session,
         }
+        if self.sampling.temperature != PROVIDER_DEFAULT:
+            # "provider-default" leaves the option out: Terminus-2 sends no temperature without it
+            data["temperature"] = self.sampling.temperature
         if self.model_info is not None:
             data["model_info"] = self.model_info.as_json(zero_cost=self.effective_route == "local")
         if self.effective_route == "gateway":

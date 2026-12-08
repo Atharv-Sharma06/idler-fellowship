@@ -13,8 +13,18 @@ Putting all ``N`` tokens in the most expensive input-side field covers the cache
 split between cached and uncached tokens.  ``cost_bounds`` already takes the dearer rate card
 rate by rate when a prompt-length tier (Haiku 5.5, above 100,000 tokens) could apply, output
 included.  ``max_tokens`` bounds all output the model can bill, thinking tokens included.
-``multiplier`` (default 1.10) covers the one modelled surcharge the request cannot rule out:
-``inference_geo = "us"`` multiplies every token category by 1.1 (pricing.toml ``[[unmodelled]]``).
+``multiplier`` (default 1.10) covers the one surcharge that a request which passed the allow-list
+can still be billed at: ``inference_geo = "us"`` multiplies every token category by 1.1
+(pricing.toml ``[[unmodelled]]``).  The request cannot rule it out because the provider applies
+the *workspace's* default inference geography when the request says nothing, and the request is
+not allowed to say anything (``inference_geo`` is refused by name).  The other documented
+surcharges are not reachable: fast mode (about 2x), the priority and batch tiers and server tools
+(web search is 0.01 USD a call) each need a request field that the allow-list refuses, and a
+response that reports one of them is booked at no less than its reservation and halts the
+gateway (:func:`price_usage`).  The multiplier therefore has a **floor**,
+:data:`MIN_WORST_CASE_MULTIPLIER`: a reservation below it could be exceeded by a response that is
+billed at the regional price, and the ceiling would then be crossed with the request answered.
+:func:`worst_case_cost` refuses a lower multiplier and the configuration loader does too.
 
 Why the bytes of a request bound its tokens
 -------------------------------------------
@@ -24,13 +34,19 @@ stands for zero bytes of input).  The text the model reads is a subset of the re
 JSON syntax, the field names and the escape characters add bytes that are never tokenized, and
 a JSON escape (``\\u00e9``) is longer than the UTF-8 character it stands for.  Hence the number
 of text tokens never exceeds the number of body bytes.  What is not text is covered by a fixed
-``fallback_overhead_tokens`` (role markers per message, the tool-use system prompt that
-the provider adds when tools are present, and per-image or per-page charges: an image costs at
-most about 1,600 tokens and a PDF page about 3,000, while their base64 text is many times
-larger in bytes).  The bound is typically three to four times the true count, so a request
-priced this way may be refused by the per-request cap even though it would have been cheap.
-That error is in the safe direction.  An input count obtained from the provider is never
-trusted alone: it is inflated by a margin and capped by this byte bound, and a response whose
+``fallback_overhead_tokens`` (role markers per message and the tool-use system prompt that
+the provider adds when tools are present).  What is not text is covered otherwise.  A PDF, a
+URL and a stored file are never accepted, because their tokens depend on pages or on a fetch.
+An inline image is charged per image, not per byte: it costs ``ceil(width / 28) x
+ceil(height / 28)`` tokens however far it compresses (a lossless WebP of one colour,
+1,568 x 1,568 pixels, is about 150 bytes and 3,136 tokens), so the byte bound adds
+``image_allowance_tokens`` for every image block of the request, at least
+:data:`MIN_IMAGE_ALLOWANCE_TOKENS` (independent review finding R2-F1).  Images are off by default
+(``allowed_content_types``).  The bound is typically three to four times the true count, so a
+request priced this way may be refused by the per-request cap even though it would have been
+cheap.  That error is in the safe direction.  An input count obtained from the provider is never
+trusted alone: it is inflated by a margin and capped by this byte bound (so the allowance also
+protects a request that carries images when the count endpoint answered), and a response whose
 reported prompt is larger than the bound used halts the gateway (an anomaly, see ``app``).
 """
 
@@ -48,7 +64,10 @@ from cascadebench.budget.money import canonical, exact_mul
 __all__ = [
     "INPUT_FIELDS",
     "KNOWN_USAGE_KEYS",
+    "MIN_IMAGE_ALLOWANCE_TOKENS",
+    "MIN_WORST_CASE_MULTIPLIER",
     "ActualCost",
+    "dearest_cost",
     "input_token_bound",
     "price_usage",
     "same_model",
@@ -64,6 +83,19 @@ INPUT_FIELDS: Final = (
 )
 
 _US_GEO_MULTIPLIER: Final = Decimal("1.1")
+#: The least factor a reservation may carry (see the module docstring): the highest price
+#: multiplier the gateway cannot exclude from a request, the one of US-only inference
+#: (configs/pricing.toml ``us_only_inference``, docs/research/api_costs.md section 1.2).  The
+#: configuration loader, the plan loader of ``estimate`` and :func:`worst_case_cost` all hold this
+#: one number, so that the reservation, the estimate and the preflight cannot disagree about it.
+MIN_WORST_CASE_MULTIPLIER: Final = _US_GEO_MULTIPLIER
+#: The least charge per inline image that the byte bound adds: the most one image can cost, 4,784
+#: input tokens (the cap on Claude 4.7 and later, whose images may be 2,576 pixels on a side; the
+#: standard tier caps at 1,568).  The bytes of an image do not bound its tokens, which depend on its
+#: pixel size alone.  Source: the Claude API vision documentation, read 2026-12-08, not measured
+#: against the provider (the canary does not send an image: images are off by default).  The
+#: configuration loader refuses a lower ``image_allowance_tokens``.
+MIN_IMAGE_ALLOWANCE_TOKENS: Final = 4_784
 _STANDARD_TIERS: Final = (None, "standard")
 _STANDARD_SPEEDS: Final = (None, "standard")
 _KNOWN_GEOS: Final = (None, "global", "not_available", "us")
@@ -112,21 +144,39 @@ def same_model(prices: PriceTable, requested: str, answered: str) -> bool:
     )
 
 
+def dearest_cost(prices: PriceTable, model: str, *, input_tokens: int, max_tokens: int) -> Decimal:
+    """Return the most one request of ``model`` can cost at list price, in USD (exact).
+
+    No surcharge margin: this is the arithmetic of the worst-case formula before ``multiplier``.
+    A reservation is never made from it; use :func:`worst_case_cost`.
+    """
+    if input_tokens < 0 or max_tokens < 1:
+        raise ValueError("input_tokens must not be negative and max_tokens must be positive")
+    return max(
+        prices.cost_bounds(model, Usage(**{field: input_tokens}, output_tokens=max_tokens)).upper
+        for field in INPUT_FIELDS
+    )
+
+
 def worst_case_cost(
     prices: PriceTable,
     model: str,
     *,
     input_tokens: int,
     max_tokens: int,
-    multiplier: Decimal = Decimal("1.1"),
+    multiplier: Decimal = MIN_WORST_CASE_MULTIPLIER,
 ) -> Decimal:
-    """Return the most one request of ``model`` can cost, in USD (exact)."""
-    if input_tokens < 0 or max_tokens < 1:
-        raise ValueError("input_tokens must not be negative and max_tokens must be positive")
-    dearest = max(
-        prices.cost_bounds(model, Usage(**{field: input_tokens}, output_tokens=max_tokens)).upper
-        for field in INPUT_FIELDS
-    )
+    """Return the most one request of ``model`` can cost, in USD (exact).
+
+    Raises ``ValueError`` for a ``multiplier`` below :data:`MIN_WORST_CASE_MULTIPLIER`: a
+    reservation that small could be exceeded by a response billed at the US-only price.
+    """
+    if multiplier < MIN_WORST_CASE_MULTIPLIER:
+        raise ValueError(
+            f"the worst-case multiplier {multiplier} is below {MIN_WORST_CASE_MULTIPLIER}, the "
+            "price multiplier of US-only inference that no request can rule out"
+        )
+    dearest = dearest_cost(prices, model, input_tokens=input_tokens, max_tokens=max_tokens)
     return canonical(exact_mul(dearest, multiplier))
 
 

@@ -8,12 +8,15 @@ The order of startup matters and is part of the safety argument:
    ledger file: an ``flock`` that the kernel drops when the process dies, independent of
    ``state_dir`` and of how the ledger path is spelled).  Only now is it certain that every other
    gateway session of this experiment is dead;
-3. **recover**: forget the halt record of the previous run (a restart is the decision to continue)
-   and book every reservation left open by a dead session as spent, in full;
+3. **recover**: forget the halt record of the previous run (a restart is the decision to continue),
+   make the ledger's head anchor current (a crash can leave it behind the last entry; if it cannot
+   be written the gateway does not start) and book every reservation left open by a dead session
+   as spent, in full;
 4. bind a socket on loopback (port 0 picks a free port) and start serving;
 5. write the per-run token (mode 0600) and the status file.
 
-The status file holds the pid, session, address and start time, never a credential.
+The status file holds the pid, session, address, start time and the limits this process enforces,
+never a credential.
 """
 
 from __future__ import annotations
@@ -238,6 +241,7 @@ class GatewayServer:
             raise
         try:
             clear_halt(self.config)  # restarting is the decision to continue
+            controller.anchor_for_start()  # a crash can leave the head anchor behind the ledger
             self.recovered = controller.recover_dead_sessions()
             self._socket = socket.socket(
                 socket.AF_INET6 if ":" in self.config.host else socket.AF_INET, socket.SOCK_STREAM
@@ -264,6 +268,10 @@ class GatewayServer:
             "ledger": str(self.config.ledger),
             "started": utc_stamp(),
             "token_file": str(self.config.token_path),
+            # What this process enforces (it read its configuration once, when it started).  The
+            # configuration file can be edited later; the status document takes these values, and
+            # says so when the file no longer agrees with them (status.collect_status).
+            "limits": self.config.enforced_limits(),
         }
         temporary = self.config.status_path.with_name("gateway.json.tmp")
         temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

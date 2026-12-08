@@ -57,8 +57,9 @@ LOCAL_KWARGS: dict[str, Any] = {
     "model_info": MODEL_INFO,
     "record_terminal_session": False,
 }
+#: A gateway condition that sends no temperature ("provider-default": the key is left out), as
+#: every condition of the paid route does for a model that rejects one (Opus 5.5 rejects any).
 GATEWAY_KWARGS: dict[str, Any] = {
-    "temperature": 0.5,
     "llm_call_kwargs": {"max_tokens": 4096},
     "record_terminal_session": False,
     "session_id_headers": ["X-Session-ID"],

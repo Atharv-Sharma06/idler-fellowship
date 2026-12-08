@@ -58,7 +58,9 @@ def spec(attempts: int = 2) -> ExperimentSpec:
                 model="anthropic/claude-opus-5-5",
                 base_url="http://127.0.0.1:18435",
                 api_key_name="CB_GATEWAY_TOKEN",
-                sampling=SamplingSpec(temperature=0.5, max_tokens=4096, seed="unseeded"),
+                sampling=SamplingSpec(
+                    temperature="provider-default", max_tokens=4096, seed="unseeded"
+                ),
                 cost=CostAssumption(expected_usd="0.4", upper_usd="1.2", assumption="test"),
             ),
         ),

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from cascadebench.budget import (
@@ -31,7 +32,7 @@ from cascadebench.budget import (
 from cascadebench.budget.money import ZERO, canonical, exact_add, exact_sub
 from cascadebench.budget.pricing import default_pricing_path
 from cascadebench.gateway.admission import UNIT_PREFIX, unit_model, unit_session_key
-from cascadebench.gateway.config import GatewayConfig
+from cascadebench.gateway.config import GatewayConfig, limits_differences
 from cascadebench.gateway.records import (
     SCHEMA_VERSION,
     log_summary,
@@ -56,11 +57,27 @@ def _pid_alive(pid: object) -> bool:
     return True
 
 
+def _decimal_or(value: object, fallback: Decimal | None) -> Decimal | None:
+    """``value`` as a finite Decimal, else ``fallback``."""
+    if value is None:
+        return fallback
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return fallback
+    return number if number.is_finite() else fallback
+
+
 def _session_rows(
-    state: LedgerState, config: GatewayConfig, refused: dict[str, dict[str, Any]]
+    state: LedgerState,
+    config: GatewayConfig,
+    refused: dict[str, dict[str, Any]],
+    cap: Decimal | None,
 ) -> dict[str, dict[str, Any]]:
-    """Per-session totals from the ledger's units, merged with the cap-refusal record."""
-    cap = config.per_session_cap_usd
+    """Per-session totals from the ledger's units, merged with the cap-refusal record.
+
+    ``cap`` is the per-session cap in force (the running gateway's own, see ``collect_status``).
+    """
     sums: dict[str, dict[str, Any]] = {}
     for (experiment, unit), balance in state.units.items():
         if experiment != config.experiment or not unit.startswith(UNIT_PREFIX):
@@ -112,6 +129,14 @@ def collect_status(
     Reading is side-effect free.  A ledger that another process keeps locked for longer than
     ``lock_timeout_s`` seconds is reported as ``ledger.busy`` (and not ready), not waited for: the
     runner that polls this must not hang for as long as the ledger's own lock timeout.
+
+    **Limits.**  ``ceiling_usd`` and ``per_session_cap_usd`` (and ``limits.enforced``) are what the
+    *running* gateway enforces, as it recorded them in ``gateway.json`` when it started: the
+    configuration file can be edited afterwards and only a restart makes the gateway read it again.
+    ``limits.configuration_file`` is what the file says now and ``limits.source`` says where the
+    shown values come from.  When the two differ the gateway is not ready, and the reason names
+    each limit; when no gateway is running, or one that did not record its limits, the file's
+    values are shown (and the second case is not ready either).
     """
     reasons: list[str] = []
     warnings: list[str] = []
@@ -120,26 +145,51 @@ def collect_status(
         if ledger is not None
         else Ledger(config.ledger, lock_timeout_s=min(config.ledger_lock_timeout_s, lock_timeout_s))
     )
-    ceiling = config.ceiling_usd
-    out: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "generated_at": utc_stamp(),
-        "experiment": config.experiment,
-        "ceiling_usd": str(ceiling),
-        "per_session_cap_usd": (
-            None if config.per_session_cap_usd is None else str(config.per_session_cap_usd)
-        ),
-    }
 
     # --- the process
     running = gateway_is_running(config)
     info = read_status_file(config) if running else None
     if running and info is not None and not _pid_alive(info.get("pid")):
         running = False  # the kernel drops a dead process's lock; do not trust a leftover file
-    out["running"] = running
-    out["gateway"] = info
     if not running:
         reasons.append("no gateway is running for this experiment")
+
+    # --- the limits: the running gateway's own, then what the file says now
+    file_limits = config.enforced_limits()
+    live_limits: dict[str, Any] | None = None
+    if running:
+        recorded = info.get("limits") if info is not None else None
+        if isinstance(recorded, dict):
+            live_limits = dict(recorded)
+            for name, (seen, wanted) in limits_differences(live_limits, file_limits).items():
+                reasons.append(
+                    f"the running gateway enforces {name} = {seen} but the configuration file "
+                    f"says {wanted}: the file was edited after the gateway started (restart the "
+                    "gateway so that it enforces what the file says, or restore the file)"
+                )
+        else:
+            reasons.append(
+                "the running gateway has not recorded the limits it enforces (gateway.json has "
+                "no `limits`): what it enforces cannot be told from the configuration file; "
+                "restart it"
+            )
+    shown = live_limits if live_limits is not None else file_limits
+    ceiling = _decimal_or(shown.get("ceiling_usd"), config.ceiling_usd) or config.ceiling_usd
+    cap = _decimal_or(shown.get("per_session_cap_usd"), None)
+    out: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": utc_stamp(),
+        "experiment": config.experiment,
+        "ceiling_usd": str(ceiling),
+        "per_session_cap_usd": None if cap is None else str(cap),
+        "limits": {
+            "source": "running gateway" if live_limits is not None else "configuration file",
+            "enforced": shown,
+            "configuration_file": file_limits,
+        },
+        "running": running,
+        "gateway": info,
+    }
 
     # --- halt
     halt = read_halt(config)
@@ -156,19 +206,35 @@ def collect_status(
         "busy": False,
         "entries": 0,
         "head_seq": None,
+        "anchor_lag": None,
         "problems": [],
     }
     try:
         report = store.verify()
         ledger_info.update(ok=report.ok, entries=report.entries, problems=list(report.problems[:3]))
         if report.ok:
-            state = store.read().state
+            view = store.read()
+            state = view.state
             ledger_info["head_seq"] = state.head.seq
+            # Entries the head anchor does not cover yet: 0 while the ledger is healthy (an append
+            # writes the anchor before it lets go of the lock that this reading takes too).
+            ledger_info["anchor_lag"] = view.anchor_lag
     except LedgerLockTimeout:
         ledger_info.update(busy=True, problems=["the ledger is locked by another process"])
     except (BudgetError, OSError) as exc:
         ledger_info["problems"] = [type(exc).__name__]
     out["ledger"] = ledger_info
+    lag = ledger_info["anchor_lag"]
+    if isinstance(lag, int) and lag > 0:
+        # Not a reason for "not ready": a running gateway repairs the anchor by itself as soon as
+        # it can be written, and until then it refuses new requests (the live status says so).
+        warnings.append(
+            f"the ledger's head anchor lags the ledger by {lag} entries (writing it failed: a full "
+            "disk or a read-only file system), so the newest entries are not protected against "
+            "being cut off unnoticed; a running gateway refuses new requests with "
+            "`ledger_anchor_unwritable` until it can write the anchor, then writes it by itself; "
+            "starting a gateway repairs it too (docs/GATEWAY.md 5.3)"
+        )
     if state is None:
         if ledger_info["busy"]:
             reasons.append(
@@ -233,7 +299,7 @@ def collect_status(
                 f"{len(gateway_open)} reservation(s) of an ended gateway session are open; the "
                 "next start (or `recover`) books them as spent"
             )
-        sessions = _session_rows(state, config, read_sessions_record(config))
+        sessions = _session_rows(state, config, read_sessions_record(config), cap)
         out["sessions"] = sessions
         out["sessions_refused_for_cap"] = sorted(
             key for key, row in sessions.items() if row["refused_for_cap"]
@@ -259,7 +325,7 @@ def collect_status(
     except BudgetError as exc:
         reasons.append(f"the price table cannot be read: {exc}")
 
-    if config.per_session_cap_usd is None:
+    if cap is None:
         warnings.append("no per_session_cap_usd is configured: one trial can use the whole ceiling")
 
     # The running gateway's session, so that "this session" is what has happened since its start;

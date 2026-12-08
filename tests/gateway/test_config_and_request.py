@@ -162,8 +162,13 @@ def test_only_custom_tools_are_accepted() -> None:
 
 
 @pytest.mark.parametrize("version", ["2023-06-01", "2026-10-21"])
-def test_anthropic_version_is_passed_when_well_formed(version: str) -> None:
-    assert analyze(raw(), {"anthropic-version": version}).anthropic_version == version
+def test_anthropic_version_is_passed_when_well_formed_and_listed(version: str) -> None:
+    # 2023-06-01 is what LiteLLM sends; any other version needs the configuration to list it
+    # (tests/gateway/test_image_allowance_and_versions.py has the refusals).
+    listed = analyze(
+        raw(), {"anthropic-version": version}, allowed_anthropic_versions=("2023-06-01", version)
+    )
+    assert listed.anthropic_version == version
     assert analyze(raw()).anthropic_version == "2023-06-01"
     with pytest.raises(Refusal):
         analyze(raw(), {"anthropic-version": "latest"})

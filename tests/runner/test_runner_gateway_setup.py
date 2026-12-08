@@ -55,7 +55,7 @@ base_url = "{GATEWAY_URL}"
 api_key_name = "CB_GATEWAY_TOKEN"
 kwargs = {{ enable_summarize = "false", max_turns = "20" }}
 [conditions.sampling]
-temperature = 0.5
+temperature = "provider-default"
 max_tokens = 4096
 seed = "unseeded"
 [conditions.cost]
@@ -267,6 +267,61 @@ def test_the_cap_the_estimate_uses_is_the_gateways_not_the_plans(tmp_path: Path)
     )
     assert setup.per_session_cap_usd == Decimal("0.7")
     assert "TRIAL_CAP_BELOW_UPPER" in setup.flag_names  # the plan's own 4 USD would have said OK
+
+
+def reservation_of(tmp_path: Path, directory: str, *, config: str | None, plan: str | None) -> Any:
+    """The worst-case reservation per request that the estimate shows, for given margins."""
+    extra = None if config is None else {"worst_case_multiplier": f'"{config}"'}
+    files = gateway_files(tmp_path, directory=directory, extra=extra)
+    if plan is not None:
+        files.plan.write_text(
+            files.plan.read_text().replace("[plan]", f'[plan]\nworst_case_multiplier = "{plan}"', 1)
+        )
+    spec = ExperimentSpec(
+        name="rt-gw",
+        tasks=(tmp_path / "tasks" / "a",),
+        conditions=(gateway_condition(),),
+        routes=files.routes,
+    )
+    setup = gateway_setup(spec, trials={"opus-gw": 4})
+    assert setup.estimate is not None, setup.problems
+    return Decimal(setup.estimate["worst_case_reservation_usd"])
+
+
+def test_the_reservation_the_estimate_makes_is_never_below_the_gateways_own(
+    tmp_path: Path,
+) -> None:
+    """``cb budget estimate``, ``cb run --dry-run`` and the preflight reserve what the gateway will.
+
+    The draft plan may say what it likes (or nothing: the floor); the gateway configuration that
+    will run decides when it is the larger.  Both are never below the floor of 1.1.
+    """
+    floor = reservation_of(tmp_path, "floor", config=None, plan=None)
+    assert reservation_of(tmp_path, "same", config="1.10", plan="1.10") == floor
+    wide_config = reservation_of(tmp_path, "config", config="2", plan=None)
+    assert wide_config * Decimal("1.1") == floor * Decimal(2)
+    wide_plan = reservation_of(tmp_path, "plan", config=None, plan="3")
+    assert wide_plan * Decimal("1.1") == floor * Decimal(3)
+    both = reservation_of(tmp_path, "both", config="2", plan="1.5")
+    assert both == wide_config  # the larger of the two, the gateway's here
+
+
+def test_a_plan_below_the_floor_makes_the_experiment_unusable_not_optimistic(
+    tmp_path: Path,
+) -> None:
+    files = gateway_files(tmp_path)
+    files.plan.write_text(
+        files.plan.read_text().replace("[plan]", '[plan]\nworst_case_multiplier = "1"', 1)
+    )
+    spec = ExperimentSpec(
+        name="rt-gw",
+        tasks=(tmp_path / "tasks" / "a",),
+        conditions=(gateway_condition(),),
+        routes=files.routes,
+    )
+    setup = gateway_setup(spec, trials={"opus-gw": 4})
+    assert any("worst_case_multiplier must be at least 1.1" in p for p in setup.problems)
+    assert setup.verdict is None and setup.estimate is None
 
 
 def test_a_plan_that_does_not_describe_the_experiment_is_refused(tmp_path: Path) -> None:

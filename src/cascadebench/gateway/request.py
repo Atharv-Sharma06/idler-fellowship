@@ -16,10 +16,14 @@ table does not model or the worst-case formula cannot bound:
 typed tools               server tools (web search is billed per search); only ``custom``
                           client tools are accepted
 ``anthropic-beta``        any value that is not in ``allowed_betas``
+``anthropic-version``     any value that is not in ``allowed_anthropic_versions`` (by default
+                          only the 2023-06-01 that LiteLLM sends)
 content blocks            any type that is not in ``allowed_content_types`` (by default
                           text, tool_use, tool_result, thinking): a document or an image that
                           the provider fetches (URL, stored file) or renders per page (PDF) has
-                          tokens that the bytes of the request do not bound
+                          tokens that the bytes of the request do not bound; an inline image
+                          that is allowed is charged ``image_allowance_tokens`` on top of its
+                          bytes
 ========================  ===========================================================
 
 The body that is forwarded is **re-serialized from what was validated**, so the provider sees
@@ -116,6 +120,8 @@ class AnalyzedRequest:
     client_session: str | None = None
     session_key: str = DEFAULT_SESSION_KEY
     uncounted_bytes: int = 0
+    #: Inline images in the messages (each one adds ``image_allowance_tokens`` to the byte bound).
+    images: int = 0
 
     @property
     def body_sha256(self) -> str:
@@ -185,12 +191,17 @@ def _check_object(body: Mapping[str, Any], key: str, allowed: frozenset[str]) ->
         )
 
 
-def _check_blocks(content: object, where: str, allowed: frozenset[str], depth: int = 0) -> None:
-    """Refuse any content block whose tokens the bytes of the request do not bound."""
+def _check_blocks(content: object, where: str, allowed: frozenset[str], depth: int = 0) -> int:
+    """Refuse any content block whose tokens the bytes of the request do not bound.
+
+    Returns the number of inline images in ``content``, nested blocks included: an image is charged
+    by its pixels, not its bytes, so the byte bound adds an allowance for each (R2-F1).
+    """
     if isinstance(content, str):
-        return
+        return 0
     if not isinstance(content, list) or depth > _MAX_BLOCK_DEPTH:
         raise _refuse("bad_request", f"{where} must be a string or a list of content blocks")
+    images = 0
     for block in content:
         if not isinstance(block, dict) or not isinstance(block.get("type"), str):
             raise _refuse("bad_request", f"every content block of {where} needs a type")
@@ -202,12 +213,14 @@ def _check_blocks(content: object, where: str, allowed: frozenset[str], depth: i
                 f"(allowed: {sorted(allowed)}): its tokens are not bounded by the request bytes",
             )
         source = block.get("source")
-        if kind == "image" and not (isinstance(source, dict) and source.get("type") == "base64"):
-            raise _refuse(
-                "unsupported_option",
-                f"an image in {where} must be inline base64: a URL or a stored file is fetched "
-                "by the provider and its tokens are not bounded by the request bytes",
-            )
+        if kind == "image":
+            if not (isinstance(source, dict) and source.get("type") == "base64"):
+                raise _refuse(
+                    "unsupported_option",
+                    f"an image in {where} must be inline base64: a URL or a stored file is fetched "
+                    "by the provider and its tokens are not bounded by the request bytes",
+                )
+            images += 1
         if kind == "document":
             if not isinstance(source, dict) or source.get("type") not in ("text", "content"):
                 raise _refuse(
@@ -216,9 +229,12 @@ def _check_blocks(content: object, where: str, allowed: frozenset[str], depth: i
                     "priced per page or fetched, and its tokens are not bounded by the bytes",
                 )
             if source.get("type") == "content":
-                _check_blocks(source.get("content"), f"{where} document", allowed, depth + 1)
+                images += _check_blocks(
+                    source.get("content"), f"{where} document", allowed, depth + 1
+                )
         if kind == "tool_result" and "content" in block:
-            _check_blocks(block["content"], f"{where} tool_result", allowed, depth + 1)
+            images += _check_blocks(block["content"], f"{where} tool_result", allowed, depth + 1)
+    return images
 
 
 def _check_options(body: dict[str, Any]) -> None:
@@ -270,6 +286,15 @@ def _check_headers(
     version = headers.get("anthropic-version", _DEFAULT_VERSION).strip()
     if _VERSION.fullmatch(version) is None:
         raise _refuse("bad_request", "anthropic-version must look like 2023-06-01")
+    if version not in config.allowed_anthropic_versions:
+        # A newer API version can change what a request means and what it costs, and the bounds
+        # of the gateway were checked against the one LiteLLM sends; a second one is a decision.
+        raise _refuse(
+            "unsupported_version",
+            f"the API version {_echo(version)} is not on the gateway's allow-list "
+            f"{list(config.allowed_anthropic_versions)} (a newer version can change what a "
+            "request means and what it costs)",
+        )
     raw_beta = headers.get("anthropic-beta", "")
     betas = tuple(part.strip() for part in raw_beta.split(",") if part.strip())
     for beta in betas:
@@ -341,11 +366,12 @@ def analyze_request(
 
     _check_options(body)
     allowed_blocks = frozenset(config.allowed_content_types)
+    images = 0
     for message in messages:
         if "content" in message:
-            _check_blocks(message["content"], "a message", allowed_blocks)
+            images += _check_blocks(message["content"], "a message", allowed_blocks)
     if isinstance(body.get("system"), list):
-        _check_blocks(body["system"], "system", frozenset({"text"}))
+        _check_blocks(body["system"], "system", frozenset({"text"}))  # text only: no image
 
     session_id: str | None = None
     if "session_id" in body:
@@ -377,7 +403,10 @@ def analyze_request(
         count_body=json.dumps(
             count_payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8", "replace"),
-        byte_bound_tokens=len(raw) + config.fallback_overhead_tokens,
+        # The bytes bound the text; an image is charged by its pixels, however few bytes it takes.
+        byte_bound_tokens=(
+            len(raw) + config.fallback_overhead_tokens + images * config.image_allowance_tokens
+        ),
         session_id=session_id,
         anthropic_version=version,
         anthropic_beta=betas,
@@ -386,4 +415,5 @@ def analyze_request(
         client_session=client_session,
         session_key=session_key(client_session),
         uncounted_bytes=uncounted,
+        images=images,
     )

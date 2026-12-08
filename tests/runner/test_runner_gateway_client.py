@@ -80,6 +80,8 @@ def start(
                 "ledger": str(config.ledger),
                 "started": "2026-12-07T00:00:00.000000Z",
                 "token_file": str(config.token_path),
+                # what the process enforces: it recorded it when it started (server._write_status)
+                "limits": config.enforced_limits(),
             }
         )
     )
