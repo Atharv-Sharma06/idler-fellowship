@@ -29,7 +29,7 @@ Scope covered cell commit `2eb54bb` and its parent runner commit `bc7a783`. **Ve
 **Verified.** From the detached worktree, point the command at the two archives in the main tree.
 
 ```bash
-main=/home/atharv/projects/CascadeBench
+main=<the main working tree>
 python tests/review/test_review_engine_m4_calibration.py \
   "$main/.scratch/engine-calib" "$main/jobs/local-engine-calibration"
 ```
