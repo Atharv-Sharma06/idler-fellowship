@@ -20,6 +20,12 @@ htmlcov/
 build/
 dist/
 
+# --- gateway run state: per-run bearer token and per-request usage (never commit) ---
+# The real budget ledger lives in /ledger/ (an audit record that may be committed after
+# a run); the gateway keeps its run directory next to it.
+/ledger/gateway/
+*.token
+
 # --- machine-local overrides ---
 /configs/local.toml
 

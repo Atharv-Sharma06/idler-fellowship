@@ -302,11 +302,18 @@ def test_f32_within_budget_and_no_better_design_in_the_grid(
         for k_b in range(1, max_k + 1):
             if equal and k_a != k_b:
                 continue
-            n = math.floor(budget / (c0 + k_a * c_a + k_b * c_b) + 1e-9)
+            per_task = c0 + k_a * c_a + k_b * c_b
+            n = math.floor(budget / per_task + 1e-9)
+            # the same affordability rule as the function: the additive 1e-9 forgives float error
+            # in the quotient but does not buy a task that costs more than the budget
+            while n > 0 and n * per_task > budget * (1 + 1e-12):
+                n -= 1
             n = n if pool is None else min(n, pool)
             if n < 20:
                 continue
-            assert (omega2 + s_a / k_a + s_b / k_b) / n >= best_var * (1 - 1e-12)
+            # optimal_design treats variances within a relative 1e-12 as tied (then prefers the
+            # cheaper design), so "no better design" holds up to twice that tolerance plus rounding
+            assert (omega2 + s_a / k_a + s_b / k_b) / n >= best_var * (1 - 1e-11)
 
 
 # ---------------------------------------------------------------------------

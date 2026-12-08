@@ -603,8 +603,17 @@ def paired_design(
     )
 
 
+#: Relative tolerance on "cost <= budget": a few orders above float rounding, far below a cent.
+_BUDGET_RTOL = 1e-12
+
+
 def _affordable_tasks(budget: float, per_task_cost: float, max_tasks: int | None) -> int:
+    # The additive 1e-9 only forgives float error in the quotient (0.3 / 0.1 is
+    # 2.9999999999999996, not 3).  It must not buy a task the budget cannot pay for: a design
+    # whose cost exceeds the budget by more than float noise loses one task.
     tasks = math.floor(budget / per_task_cost + 1e-9)
+    while tasks > 0 and tasks * per_task_cost > budget * (1.0 + _BUDGET_RTOL):
+        tasks -= 1
     return tasks if max_tasks is None else min(tasks, max_tasks)
 
 
