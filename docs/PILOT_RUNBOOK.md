@@ -23,7 +23,11 @@ gives the **Do** (exact command or action), what to **Expect** (real text where 
 2. **Only the OWNER types a budget confirmation.** `cb budget grant`, `cb budget authorize` and the paid `cb run` /
    `cb resume` ask for a typed confirmation on a terminal. The ASSISTANT never passes `--yes-i-am-the-user`, never types
    the confirmation, never sends keystrokes into the OWNER's terminal. (Verified for `grant`, `authorize` and `run`: without a
-   terminal each refuses with exit 3 and writes or launches nothing; a wrong typed word does the same.)
+   terminal each refuses with exit 3 and writes or launches nothing; a wrong typed word does the same.) **This is a
+   safeguard against accidents, not an identity check** (the independent review, `docs/reviews/gateway_independent_review.md`):
+   the commands cannot tell the OWNER from another process of the same operating-system user that has a
+   pseudo-terminal or passes `--yes-i-am-the-user`, and the word to type is printed in the prompt. The hard limits are
+   the Console workspace limit, auto-reload off, and deleting the key (`docs/OWNER_SETUP.md` step 4).
 3. **The key** lives only in a mode-0600 file on the Linux filesystem and is read only by the gateway. It is never on a
    command line, in an environment variable of another process, in a log, in chat, in a repository file. No command in
    this document prints it. If any output ever shows it: stop, the OWNER deletes the key in the Console (phase 8).

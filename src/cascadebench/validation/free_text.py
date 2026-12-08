@@ -130,8 +130,14 @@ def _pipeline(workspace: Path) -> LinePolicy:
 
 
 #: Family name (``[metadata.generator].family``) -> policy builder taking the baseline workspace.
+#: ``cascade-c1d1`` (the engine's first cell, docs/ENGINE.md) keeps the pipeline family's file
+#: names and its FORMATS.md rules R1, R6, R9 and R11 (generated from the same spec objects as its
+#: scorer), so the same published rules leave the same lines free.  Every further engine cell
+#: needs its own entry or, better, a declaration in the task (docs/DECISIONS.md R-4 and the
+#: gates review, decision 14).
 POLICIES: Final[Mapping[str, Callable[[Path], LinePolicy]]] = {
     "fertilizer-pipeline": _pipeline,
+    "cascade-c1d1": _pipeline,
 }
 
 

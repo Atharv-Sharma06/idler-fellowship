@@ -7,7 +7,7 @@ below), [ENGINE_DESIGN.md](ENGINE_DESIGN.md) section F.2, the other reviews in [
 [DECISIONS.md](DECISIONS.md). The method is in [METHODOLOGY.md](METHODOLOGY.md); how to rerun things is in
 [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 
-Written 2026-12-08, against HEAD `790d6c2` plus uncommitted work. Labels: **verified** (checked on that date by
+Written 2026-12-08, against HEAD `790d6c2` plus uncommitted work (committed and pushed later that day). Labels: **verified** (checked on that date by
 reading a file or running a free command), **documented** (a repository document says so; not re-checked),
 **judgement** (an opinion of the author of this document), **planned** (not built). All builders and all
 reviewers so far were AI agents. No outside human has reviewed the work, no paid run has happened, and the
@@ -27,7 +27,8 @@ Labels and sources are in the entries, under the id in brackets.
 6. **The data are synthetic**; local models are quantised free proxies; everything ran on one machine; a pilot of
    6 pairs per cell and tier cannot rank models or show saturation [E1, I5, E4, S1, S2].
 7. **The builders and reviewers were AI agents**; the 24-cell engine is not built; no paid run exists [I9].
-8. **The committed repository does not contain the benchmark** (397 tracked files, toy family only) [O4].
+8. **Nothing is tagged or frozen yet.** The benchmark was committed and pushed on 2026-12-08, but results cannot be
+   tied to a frozen design until the owner approves the preregistration and the freeze tag exists [O4].
 
 ## 2. How to read the entries
 
@@ -334,13 +335,15 @@ not what is intended), **Residual**, and **Would settle it** (the cheapest thing
 - Residual: an interrupted paid trial is a paid failure and runs once more; no disk watchdog (R-1).
 - Would settle it: implement R-1.
 
-**O4. The benchmark is not in the committed repository.**
-- Evidence: HEAD `790d6c2` has 397 tracked files and holds the toy family only; 203 untracked and 58 modified
-  entries held both families, the kits, the gateway, the validation extensions and most documents when checked at
-  07:00 UTC; no git tag exists **verified**.
-- Mitigation today: none beyond local files; the preflight refuses a dirty tree.
-- Residual: a third party cannot reproduce anything from the public remote today.
-- Would settle it: the owner approves a commit, then a freeze tag ([REPRODUCIBILITY.md](REPRODUCIBILITY.md) section 6).
+**O4. Nothing is tagged or frozen.**
+- Evidence: when this document was first written the public remote held only the toy family (HEAD `790d6c2`,
+  397 tracked files) and the rest was uncommitted; it was committed and pushed the same day, and a clean checkout of
+  the pushed commit passes the non-Docker suite (6,014 passed, 11 expected failures) **verified**. `git tag` is empty.
+- Mitigation today: the preflight refuses a dirty tree and a missing freeze tag.
+- Residual: a result obtained now cannot be tied to a frozen design; a third party can reproduce the free parts
+  (generation, scoring, free Docker trials, analysis) but not any paid result, which does not exist.
+- Would settle it: the owner approves the preregistration numbers, then the freeze tag
+  ([REPRODUCIBILITY.md](REPRODUCIBILITY.md) section 6).
 
 **O5. Hardware and runtime dependence of local results.**
 - Evidence: quantised weights, the runtime's own prompt rendering and tool-call parser, server-side sampling

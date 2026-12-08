@@ -11,18 +11,18 @@ also run. Nothing here was run with money, and the paid steps cannot be reproduc
 
 ## 0. Read this first: the state of the repository
 
-- **A clean checkout of the public remote does not contain the benchmark today.** origin/main is HEAD `790d6c2`
-  with 397 tracked files. `cb generate families` on that commit alone would list only the toy family (inferred
-  from the tracked file list: the families directory holds only the toy there). Both real
-  families, the verifier and sandbox kits, the gateway, the extended validation package, the pair-level analysis
-  and most documents (203 untracked and 58 modified entries when checked at 07:00 UTC) exist only in the working
-  tree of the workstation that holds them. No git tag exists **verified**.
-- Everything in sections 2 to 4 therefore describes the **working tree of 2026-12-08**, and works from a clean
-  checkout only after that tree is committed. Committing is the owner's decision and was not done by the author
-  of this document **planned**.
-- Other agents were editing the tree while this document was written (an engine builder, a gates agent, a fixer
-  of the CLI and budget code). Digests and counts below can change when those files do; section 7 says how to
-  tell.
+- **History of this section.** When this document was first written (2026-12-08, 07:00 UTC) the public remote
+  held only the toy family (HEAD `790d6c2`, 397 tracked files) and everything else existed only in the working
+  tree of the workstation. The work was committed and pushed the same day (see `git log`); this section describes
+  the state after that.
+- **A clean checkout reproduces the non-Docker suite.** The suite was run on a detached worktree of commit
+  `955885b` (646 tracked files, nothing untracked, the package imported from the checkout): 6,014 passed, 2 skipped,
+  11 expected failures (the open review findings recorded as strict expected failures), 0 failed, 8 minutes
+  **verified**. Docker gates and any model run were not repeated on a second machine **not run**.
+- **No git tag exists and nothing is frozen.** The freeze tag `prereg-pilot-1` is made only after the owner has
+  approved the preregistration (`docs/PILOT_RUNBOOK.md` 0.11) **verified** (`git tag` is empty).
+- Other agents may still be editing the tree (the engine's next milestone). Digests and counts below can change
+  when those files do; section 7 says how to tell.
 - The paths in the commands are relative to the repository root. The repository must live on the Linux file
   system of WSL2, not under `/mnt/c`; drvfs is slow, loses executable bits and invites CRLF
   ([SETUP.md](SETUP.md) section 2.2) **documented**.
@@ -322,7 +322,7 @@ match, and do not drop a trial to make a number agree. Record the difference and
 
 ## 9. Known gaps in reproducibility
 
-- The repository state (section 0): the benchmark is uncommitted and untagged.
+- The repository state (section 0): the benchmark is committed (pushed 2026-12-08) but untagged and unfrozen.
 - Several documents are stale in places: [GENERATION.md](GENERATION.md) and [SETUP.md](SETUP.md) section 10 say
   that the only family is a toy, while `cb generate families` lists four; [HARDWARE.md](HARDWARE.md) shows the
   WSL memory before the 40 GiB cap; [validation/README.md](validation/README.md) does not list the newest

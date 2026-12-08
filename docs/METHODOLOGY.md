@@ -6,7 +6,8 @@ the document that holds the detail. It does not repeat those documents. The weak
 [THREATS_TO_VALIDITY.md](THREATS_TO_VALIDITY.md); how to rerun things is in
 [REPRODUCIBILITY.md](REPRODUCIBILITY.md); every file of `docs/` is listed in [INDEX.md](INDEX.md).
 
-Written 2026-12-08 against the working tree at HEAD `790d6c2` plus uncommitted work.
+Written 2026-12-08 against the working tree at HEAD `790d6c2` plus uncommitted work; the same work was committed
+and pushed later that day (`git log`).
 
 **Labels.** Every substantive statement carries one of four labels.
 
@@ -36,7 +37,7 @@ reviewed the work; [HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md) lists 
 | Budget ledger and spend-bounding gateway | built and reviewed against a **fake** provider only; no real provider has ever been contacted; no key and no ledger exist in the repository directory | **documented** ([GATEWAY.md](GATEWAY.md)), **verified** (`ls`) |
 | Paid pilot | **not run**. The preregistration is a DRAFT | **documented** ([PREREGISTRATION.md](PREREGISTRATION.md)) |
 | Human validation | none | **documented** |
-| Repository state | origin/main (HEAD `790d6c2`, 397 tracked files) contains the toy family only; both real families, the kits, the gateway and most documents are uncommitted; no git tag exists | **verified** (`git ls-files`, `git status`, `git tag`) |
+| Repository state | the families, kits, gateway, validation gates and documents are committed and pushed (2026-12-08); the non-Docker suite passes on a clean checkout (6,014 passed, 11 expected failures); no git tag exists and nothing is frozen | **verified** (`git ls-files`, a clean-checkout run, `git tag`) |
 
 ## 1. The research question and the construct
 
@@ -356,8 +357,11 @@ The paid route is [GATEWAY.md](GATEWAY.md) (**documented**): a local service tha
 request's worst-case cost on a hash-chained ledger before forwarding it, settles the real cost afterwards, and
 refuses everything it cannot price or attribute. The aggregate ceiling is **17 US dollars** including any canary
 and retries; the remaining credit is not authorised (specification section 10). A per-trial cap, the budget gate
-of the runner, and a spend limit on the provider's workspace are further layers. Only the owner types the ledger
-grant and authorisation commands ([OWNER_SETUP.md](OWNER_SETUP.md), [PILOT_RUNBOOK.md](PILOT_RUNBOOK.md)).
+of the runner, and a spend limit on the provider's workspace are further layers. By rule, only the owner types the
+ledger grant and authorisation commands ([OWNER_SETUP.md](OWNER_SETUP.md), [PILOT_RUNBOOK.md](PILOT_RUNBOOK.md)); the
+rule is procedural: the commands need a terminal and a typed word, which prevents accidents but does not
+authenticate the typist (any process of the same operating-system user could supply both), so the provider-side
+limit and the key are the hard bounds.
 
 The honest status: the gateway, the ledger and the runner were tested against a **fake** provider; no real
 provider has been contacted, no experiment key exists, and the supervised canary has not been done. The runbook

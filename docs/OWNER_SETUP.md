@@ -85,8 +85,15 @@ Then write a short record file the assistant asks for (`ledger/console-record.tx
 
 ## Step 4: what you will type in a terminal (10 minutes)
 
-These commands ask *you* to type a confirmation. That typing is the moment you authorize; the assistant is not
-allowed to do it for you and the program refuses if it tries. Open the Ubuntu window and run
+These commands ask *you* to type a confirmation. That typing is the moment you authorize. Know what this
+safeguard is and what it is not. The commands refuse to run unless a terminal is attached and the exact word is
+typed, which stops a script or the assistant from authorizing something **by accident**. It does **not** prove who is
+typing: any program that runs as the same operating-system user as you can open a pseudo-terminal, or pass the flag
+`--yes-i-am-the-user` (it exists for owners who script the command), and type the word, which is printed in the
+prompt. The assistant is instructed never to do this and nothing in the program can enforce that instruction. What
+limits your money whatever anyone types lies outside the program: the 17 dollar limit you set on the workspace in the
+Console (step 1), auto-reload being off, and your ability to delete the key. That is why step 1 matters more than
+this step. Open the Ubuntu window and run
 `cd ~/projects/CascadeBench && source scripts/env.sh`. Then the assistant gives you the exact lines; they look like
 this (use your own words after `--instruction`; **the text goes into the ledger and may become public** if the
 ledger is published, so write nothing you would not put on a website):

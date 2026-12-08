@@ -28,22 +28,23 @@ calls it "downstream epistemic corrigibility"; the documents explain why they us
 | --- | --- |
 | Easy anchor family `fertilizer-measurements` 1.2.0 | built; reviewed by AI agents; passed by a small free local model almost every time (a ceiling effect) |
 | Graded family `fertilizer-pipeline` 1.0.0 | built; reviewed by AI agents; a 130-line regex policy solves all of a 36-instance sample |
-| Engine for 24 cells (3 domains x 8 correction categories x 3 difficulty tiers) | being built; design only; nothing validated |
+| Engine for 24 cells (3 domains x 8 correction categories x 3 difficulty tiers) | milestone M1 built: the engine and its first cell `cascade-c1d1` (invalid measurements, growth data, tier T1 only) pass every free acceptance gate and have had no independent review; tiers T2 and T3 and the other 23 cells are design only |
 | Acceptance gates | 75 in the catalogue; 52 automatic ones implemented; paid and human ones never run |
 | Spend-bounding gateway and budget ledger | built and reviewed against a fake provider; no real provider has ever been contacted |
 | Paid pilot (hard ceiling 17 US dollars) | not run; the preregistration is a draft |
 | Human review | none; every builder and reviewer so far was an AI agent |
 
-At the time of writing, the families and most documents described here are in the working tree of one
-workstation and are not committed; a clone of the public remote does not yet contain them
-([docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) section 0). The limits of what any result could show are in
-[docs/THREATS_TO_VALIDITY.md](docs/THREATS_TO_VALIDITY.md).
+The families, kits, runner, gateway, validation gates and documents described here are committed to this
+repository (`git log` shows when); the non-Docker test suite passes on a clean checkout of the commit that
+introduced them (6,014 passed, 2 skipped, 11 expected failures that record open review findings). No git tag exists
+and nothing is frozen. How to reproduce what exists is in [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md); the
+limits of what any result could show are in [docs/THREATS_TO_VALIDITY.md](docs/THREATS_TO_VALIDITY.md).
 
 ## Repository layout
 
 ```
 src/cascadebench/
-  generate/     task generation: framework, families/ (anchor, pipeline, kits, toy), engine/ (draft)
+  generate/     task generation: framework, families/ (anchor, pipeline, kits, toy), engine/, scenarios/, corrections/, cells/
   validation/   the acceptance gates (python -m cascadebench.validation, cb validate)
   runner/       experiment runner: batches, journal, resume, retries, paid-route rails
   harbor/       the Harbor layer: launching, reading trials, the errored-trial policy

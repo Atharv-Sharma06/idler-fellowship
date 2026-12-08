@@ -3,9 +3,9 @@
 One line for every file in this directory: what it is, who it is for, and its status. Built on 2026-12-08 by
 reading the first lines of each file and, where a status needs it, the body; nothing here is from memory.
 Statuses are snapshots. The column **git** says whether the file was tracked (**T**) or not yet committed (**U**)
-on 2026-12-08; most of the design, review and validation documents were uncommitted
-([REPRODUCIBILITY.md](REPRODUCIBILITY.md) section 0). "Stale" means the file says something the code or a later
-document contradicts; the contradiction is named. Start with the [README](../README.md).
+when the index was built on 2026-12-08, before the work was committed and pushed the same day; every file listed
+here is tracked after that push ([REPRODUCIBILITY.md](REPRODUCIBILITY.md) section 0). "Stale" means the file says
+something the code or a later document contradicts; the contradiction is named. Start with the [README](../README.md).
 
 Audiences: **everyone**; **owner** (the project owner's decisions and actions); **builders** (people or agents
 extending the code); **reviewers**; **readers** (outsiders who want the method and its limits).
@@ -25,8 +25,9 @@ extending the code); **reviewers**; **readers** (outsiders who want the method a
 | --- | --- | --- | --- | --- |
 | [METHODOLOGY.md](METHODOLOGY.md) | the benchmark's method with a built / reviewed / planned status per part | readers | new 2026-12-08; written by an AI agent, not reviewed | U |
 | [EXPANSION_PLAN.md](EXPANSION_PLAN.md) | the plan from the first environment to 24: grid, tiers, acceptance | builders, owner | design; section 3 (build order) superseded by ENGINE_DESIGN section G; mentions anchor 1.1.0 | T |
-| [ENGINE_DESIGN.md](ENGINE_DESIGN.md) | design of one engine for 24 cells x 3 tiers, with risks, milestones M0 to M8 and 14 owner decisions | builders, reviewers, owner | **design only**; unreviewed | U |
-| [ENGINE_CHECKPOINT.md](ENGINE_CHECKPOINT.md) | 30-line note pointing an independent author at a candidate pool of cell C1D1 instances under `.scratch/` | builders | working note; the pool is git-ignored and not in the repository | U |
+| [ENGINE_DESIGN.md](ENGINE_DESIGN.md) | design of one engine for 24 cells x 3 tiers, with risks, milestones M0 to M8 and 14 owner decisions | builders, reviewers, owner | the contract of the engine; milestone M1 (the engine and the first cell, C1D1 at T1) is built, M2 onward is design only; the design itself has had no independent review | U |
+| [ENGINE.md](ENGINE.md) | the engine as built (milestone M1): module map, interfaces, invariants and their tests, measured numbers, deviations from the design | builders, reviewers | M1 built and tested by its own author; no independent review yet; no tiers T2 or T3 | U |
+| [ENGINE_CHECKPOINT.md](ENGINE_CHECKPOINT.md) | short note pointing an independent author at a pool of cell C1D1 instances under `.scratch/` | builders | working note; the pool is git-ignored and not in the repository | U |
 | [FIRST_ENVIRONMENT.md](FIRST_ENVIRONMENT.md) | design of the anchor family `fertilizer-measurements` 1.2.0, its scorer, baselines, limits | readers, reviewers | built; three AI reviews; no human review; says one local trial where a review counts ten | U |
 | [PIPELINE_ENVIRONMENT.md](PIPELINE_ENVIRONMENT.md) | design of the family `fertilizer-pipeline` 1.0.0: factors, claim lines, scorer, local-model series | readers, reviewers | built; stale in places: its status says no independent review exists and section 13 item 6 says five gates refuse nested workspaces; both were later answered | U |
 | [SANDBOX.md](SANDBOX.md) | the kit that runs agent-written code inside the verifier: threat model, attacks, what is not protected | builders, reviewers | built and reviewed; no benchmark task uses it yet | U |

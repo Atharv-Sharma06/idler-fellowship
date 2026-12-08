@@ -21,6 +21,7 @@ BUILTIN_FAMILIES: Final[dict[str, str]] = {
     "fertilizer-pipeline": (
         "cascadebench.generate.families.fertilizer_pipeline:FertilizerPipelineFamily"
     ),
+    "cascade-c1d1": "cascadebench.generate.families.cells:CascadeC1D1Family",
     "example-toy [EXAMPLE ONLY - NOT A BENCHMARK TASK]": (
         "cascadebench.generate.families.example_toy:ExampleToyFamily"
     ),
