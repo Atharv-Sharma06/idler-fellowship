@@ -93,6 +93,44 @@ class ValidationSettings(BaseModel):
     min_repeats_per_task: int = Field(
         default=5, ge=1, description="Trials per (task, agent) a result must have (R02a)."
     )
+    scorer_timeout_sec: float = Field(
+        default=20.0,
+        gt=0,
+        allow_inf_nan=False,
+        description="Time limit of one host-side scorer, solution or analysis run "
+        "(T11b, T04b, T04c, T11c); a run that exceeds it is a failure of the scorer.",
+    )
+    suite_order_max_tasks: int = Field(
+        default=4,
+        ge=2,
+        description="Most tasks of a generated suite that T16b runs in two orders: the task "
+        "itself and its nearest peers in the manifest.",
+    )
+    artifact_max_files: int = Field(
+        default=1000,
+        ge=1,
+        description="Most files the artifacts of one trial may hold when Harbor has collected "
+        "them after the oracle run (T09e).",
+    )
+    artifact_max_bytes: int = Field(
+        default=16 * 1024**2,
+        ge=1,
+        description="Most bytes (apparent size) the collected artifacts of one trial may hold "
+        "(T09e); the adversary's file must stay below it or be refused.",
+    )
+    artifact_adversary_bytes: int = Field(
+        default=1024**3,
+        ge=1,
+        description="Size of the sparse file the T09e adversary creates in a declared artifact "
+        "(1 GiB: 'unbounded' for a task whose artifacts are a few kilobytes).",
+    )
+    artifact_limits_enforced: bool = Field(
+        default=False,
+        description="False (default): T09e only informs: an agent that can make the collected "
+        "artifacts unbounded is a warning, because Harbor does not limit agent disk usage "
+        "(docs/harbor/jobs.md P11) and no task carries limits yet. True, once the isolation "
+        "overlay carries file-size limits: the same finding fails the gate.",
+    )
 
     # ------------------------------------------------------------------ operational settings
     n_concurrent: int = Field(default=4, ge=1, description="Docker trials run at the same time.")

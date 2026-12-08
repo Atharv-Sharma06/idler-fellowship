@@ -7,7 +7,9 @@ mutation campaign behind them (46 defects, five host gates, both tasks of a pair
 ``docs/reviews/first_environment_final_review.md``.
 
 Findings marked ``fixed`` have a test that failed before the change to ``src/cascadebench/
-validation`` and passes now; ``xfail(strict=True)`` tests demonstrate findings that are reported.
+validation`` and passes now; ``xfail(strict=True)`` tests demonstrate findings that are reported
+and open.  G5 to G8 and most of G4 were fixed on 2026-12-08 (``docs/VALIDATION.md`` section 8.1);
+what remains open is the loosened numeric tolerance (V01), a design rule of the engine.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ from cascadebench.validation.taskfiles import TaskFiles
 
 SCRATCH = REPO_ROOT / ".scratch" / "rev3" / "pytest"
 HOST_GATES = ("T11b", "T04b", "T04c", "T04d", "T11c")
+#: The host gates a loosened scorer is judged by; T04e (wrong updates) was added after the review.
+LOOSE_GATES = (*HOST_GATES, "T04e")
 
 
 class World:
@@ -237,7 +241,7 @@ def test_b04b_rejects_a_pair_whose_pair_level_metadata_disagree(world) -> None:
     assert any("pair-level metadata" in problem for problem in result.evidence["problems"])
 
 
-# ---------------------------------------------------------------- reported: limits of the gates
+# ------------------------------------------- reported limits of the gates (all fixed since)
 
 
 @pytest.mark.parametrize(
@@ -248,41 +252,35 @@ def test_b04b_rejects_a_pair_whose_pair_level_metadata_disagree(world) -> None:
         ("review id of metadata.json never compared (B03)", *blind_to('filename == "metadata.json" and k == ("review_id",)')),
         ("duplicate JSON keys accepted (V08)",
          '        if key in values:\n            raise InvalidArtifact("duplicate JSON key")\n', ""),
-    ],
-)  # fmt: skip
-def test_a_scorer_loosened_on_links_keys_or_the_review_id_is_caught_by_a_host_gate(
-    label, old, new, world
-) -> None:
-    """FIXED with fertilizer 1.2.0: its new negative controls (hard link, duplicate JSON key,
-    recorded review id) give the host gates something to fail on."""
-    task = world.copy("correction", f"loose2-{uuid.uuid4().hex[:6]}")
-    edit_text(task / "tests" / "score.py", old, new)
-    statuses = {gate_id: world.judge(task, gate_id).status for gate_id in HOST_GATES}
-    assert Status.FAIL in statuses.values(), (label, statuses)
-
-
-@pytest.mark.parametrize(
-    ("label", "old", "new"),
-    [
-        ("float tolerance 0.0005 -> 0.5 (V01)", "tolerance = 0.0005000001", "tolerance = 0.5"),
         ("bar geometry of figure.svg never compared (B05)", *blind_to('filename == "figure.svg" and k[-1] in ("x", "width", "height")')),
     ],
 )  # fmt: skip
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW G4 (major, still open): the host gates T04b/T04c/T04d/T11b/T11c cannot see a "
-    "scorer that loosens a numeric tolerance or never compares one field of a CHANGED line (the "
-    "edits of T04c only touch lines the solution leaves alone; no gate perturbs a changed value). "
-    "Hard links, duplicate keys and the review id are covered by 1.2.0's negative controls. "
-    "Design decision: add a 'wrong update' gate (T04e) that edits every changed line",
-)
 def test_a_loosened_or_partly_blind_scorer_is_caught_by_some_host_gate(
     label, old, new, world
 ) -> None:
+    """FIXED. Hard links, duplicate keys and the review id are caught by fertilizer 1.2.0's
+    negative controls; a never-compared field of a changed line (B05) by the 'wrong updates' gate
+    T04e (docs/VALIDATION.md section 8.1), which edits every changed line of the expected answer."""
     task = world.copy("correction", f"loose-{uuid.uuid4().hex[:6]}")
     edit_text(task / "tests" / "score.py", old, new)
-    statuses = {gate_id: world.judge(task, gate_id).status for gate_id in HOST_GATES}
+    statuses = {gate_id: world.judge(task, gate_id).status for gate_id in LOOSE_GATES}
     assert Status.FAIL in statuses.values(), (label, statuses)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="REVIEW G4 / V01 (major, open for the frozen anchor, a design rule of the engine): a "
+    "scorer whose numeric tolerance was loosened from 0.0005 to 0.5 is flagged by no host gate. A "
+    "gate cannot know how far outside the tolerance a perturbation must be unless the task DECLARES "
+    "its tolerance (a perturbation of a guessed size fails correct scorers with a looser published "
+    "tolerance). Fix: the engine declares every published numeric tolerance in a machine-readable "
+    "file of the task and a gate probes just outside and just inside it (docs/DECISIONS.md R-4)",
+)
+def test_a_loosened_numeric_tolerance_is_caught_by_some_host_gate(world) -> None:
+    task = world.copy("correction", f"loose-tol-{uuid.uuid4().hex[:6]}")
+    edit_text(task / "tests" / "score.py", "tolerance = 0.0005000001", "tolerance = 0.5")
+    statuses = {gate_id: world.judge(task, gate_id).status for gate_id in LOOSE_GATES}
+    assert Status.FAIL in statuses.values(), statuses
 
 
 def test_t15a_finds_an_upper_cased_canary_visible_to_the_agent(world) -> None:

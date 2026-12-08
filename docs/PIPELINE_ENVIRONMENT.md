@@ -633,12 +633,15 @@ Limitations:
    graph. Whether that is too hard or too easy is unmeasured.
 5. **Branch B is compared by bytes only**, so a change in its meaning cannot be told apart from a
    change in its formatting; that is intended (the review cannot affect it).
-6. **Validation framework hook missing (nested workspaces).** `cb validate` runs 38 of 43 gates; the
-   five gates that exercise the artifact-scorer contract (T04b, T04c, T04d, T11b, T11c) refuse a
-   workspace that is not a flat directory of regular files (`validation/artifacts.py`,
-   `_flat_files`, `prepare_workspaces`). Spec 9.1 requires a tree. The family's own tests cover what
-   those gates cover (stale and unnecessary detection, fuzzing, independent recomputation); the gates
-   themselves cannot run until the framework walks trees.
+6. **Validation framework hook (nested workspaces): FIXED 2026-12-08.** When this family was built,
+   the five gates that exercise the artifact-scorer contract (T04b, T04c, T04d, T11b, T11c) refused a
+   workspace that is not a flat directory of regular files, so `cb validate` ran only 38 of 43 gates.
+   The validation package now walks trees (`validation/artifacts.py` `scan_workspace`: sorted
+   relative paths; symlinks, hard links, special files, unusable names and over-large trees are
+   refused and named) and `cb validate` passes every free gate on a correction and a control of this
+   family (`docs/VALIDATION.md` 9.3; verdict `pass-auto0`, 5 gates not run: the paid and human ones).
+   The 1.0.0 task bytes did not change. The text of the row at the top of section 10 above records
+   the earlier run and is kept as the record of what was run.
 7. **Gate T15a (canary policy) passes**: the canary is in five source files and the framework's
    isolation overlay `environment/docker-compose.yaml` is exempt byte for byte; it is listed here only
    because it was a known risk for the anchor.
@@ -674,7 +677,7 @@ Decisions for the project owner (the conservative option is implemented):
    `science_metrics.json` under `headline.preservation`) or the fact-weighted one.
 3. Whether the control's `ids` form should list ids that do not exist (implemented) or state that
    no reading is invalid.
-4. Whether the framework should walk nested workspaces in the artifact-scorer contract (6 above).
+4. (Resolved: the framework walks nested workspaces, item 6 above.)
 5. Whether the analysis should treat `artifact_count` as a covariate (it is a function of the other
    two factors).
 6. Whether the runner should collect `science_metrics.json` into `results.jsonl` (METRICS.md 9).

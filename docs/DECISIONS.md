@@ -68,6 +68,17 @@ silently.
 | R-2 | **The clean arm is not handled by the pair-level analysis** (`cb analyze` pairs the correction and the control; a third arm of the same pair would be read as a second control) | a clean-arm run would be mis-tabulated | open: exclude `arm = "clean"` from pairs until it has its own block; do not run the clean arm in a pilot before then |
 | R-3 | **`cb analyze` reports `n_eff = n - 1` for mixed pass/fail pair rates**, while the scientific-validity review P4 says n_eff is the number of pairs when every pair is all-pass or all-fail (true only when all pairs agree) | the shipped interval is slightly more conservative than the review text; the preregistration uses the shipped function | documented in `docs/METRICS.md` section 11; the review text is historical |
 
+### Engine requirement R-4 (from the gates review, 2026-12-08)
+
+A scorer whose numeric tolerance was loosened (the review's defect V01, 0.0005 to 0.5; V02 for the
+figure geometry) is flagged by no host gate, and cannot be by a gate that guesses the size of a
+perturbation. The engine must therefore **declare every published numeric tolerance in a
+machine-readable file of the task** (for example `tests/tolerances.json`, generated from the same
+spec objects as `FORMATS.md`), and the validation package must gain a gate that perturbs just
+outside each tolerance (must fail) and just inside it (must pass). The frozen anchor and pipeline
+families have no such declaration; their open item is the strict expected failure in
+`tests/review/test_review_env_gates.py`.
+
 ## 4. How to change a decision
 
 Edit the row (class, status, notes), add the date and the reason in a new line below the table, and

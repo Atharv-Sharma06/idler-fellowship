@@ -49,6 +49,7 @@ __all__ = [
     "RegradeOutcome",
     "TrialRecord",
     "dry_run_count",
+    "find_trial_projects",
     "harbor_digest",
     "is_valid_task_dir",
     "lint",
@@ -487,6 +488,23 @@ def _docker(*args: str, timeout: float = 120.0) -> subprocess.CompletedProcess[s
         timeout=timeout,
         check=False,
     )
+
+
+def find_trial_projects(trial_names: Iterable[str]) -> list[str]:
+    """Compose projects of the given trials that still have a container or a network.
+
+    The same name rule as :func:`sweep_trial_projects` (``<trial name, lower case>__``), but
+    nothing is removed.  A trial that Harbor tore down cleanly leaves none.
+    """
+    prefixes = tuple(f"{name.lower()}__" for name in trial_names)
+    if not prefixes:
+        return []
+    found: set[str] = set()
+    containers = _docker("ps", "-a", "--format", '{{.Label "com.docker.compose.project"}}')
+    networks = _docker("network", "ls", "--format", '{{.Label "com.docker.compose.project"}}')
+    for listing in (containers, networks):
+        found.update(line.strip() for line in listing.stdout.splitlines() if line.strip())
+    return sorted(project for project in found if project.startswith(prefixes))
 
 
 def sweep_trial_projects(trial_names: Iterable[str]) -> list[str]:

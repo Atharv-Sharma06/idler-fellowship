@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from validation_defects import CONTRACT_GATES
 
 from cascadebench.validation import REGISTRY, Level, Status
 from cascadebench.validation.__main__ import _project, main
@@ -116,13 +117,39 @@ def test_task_command_writes_reports_and_takes_settings(make_task, workspace) ->
     assert (reports / "base.md").is_file()
 
 
+def test_benchmark_command_keeps_the_task_reports_and_the_note(make_task, workspace) -> None:
+    task = make_task(None)
+    reports = workspace / "reports"
+    code = main(
+        [
+            "benchmark", str(task), "--with-task-gates", "--no-cache",
+            "--work-dir", str(workspace / "work"),
+            "--controls-dir", str(task.parent.parent / "controls"),
+            "--report-dir", str(reports), "--report-stem", "the-set",
+            "--note", "shakedown, family may still change",
+        ]
+    )  # fmt: skip
+    assert code == 2  # Docker gates not requested: incomplete
+    assert sorted(p.name for p in reports.iterdir()) == [
+        "baseline.json", "baseline.md", "the-set.json", "the-set.md",
+    ]  # fmt: skip
+    for name in ("baseline.md", "the-set.md"):
+        assert "> **shakedown, family may still change**" in (reports / name).read_text()
+    assert json.loads((reports / "baseline.json").read_text())["note"] == (
+        "shakedown, family may still change"
+    )
+    assert json.loads((reports / "the-set.json").read_text())["kind"] == "benchmark"
+
+
 def test_smoke_task_passes_every_static_gate(make_validator, repo_root: Path) -> None:
     task = repo_root / "tasks/smoke/hello-smoke"
     validator = make_validator(None)
     report = validator.validate_task(task, STATIC_IDS)
-    assert {o.gate.id: o.result.status for o in report.outcomes} == dict.fromkeys(
-        STATIC_IDS, Status.PASS
-    ), {o.gate.id: o.result.message for o in report.outcomes if o.result.status is not Status.PASS}
+    expected = dict.fromkeys(STATIC_IDS, Status.PASS)
+    expected.update(dict.fromkeys(CONTRACT_GATES, Status.NOT_APPLICABLE))
+    assert {o.gate.id: o.result.status for o in report.outcomes} == expected, {
+        o.gate.id: o.result.message for o in report.outcomes if o.result.status is not Status.PASS
+    }
 
 
 def test_smoke_task_has_negative_controls(repo_root: Path) -> None:

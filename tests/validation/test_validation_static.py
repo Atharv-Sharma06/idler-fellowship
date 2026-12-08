@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from validation_defects import DEFECTS
+from validation_defects import CONTRACT_GATES, DEFECTS
 
 from cascadebench.validation import REGISTRY, Level, Status
 from cascadebench.validation.gates_static import unknown_keys
@@ -24,7 +24,9 @@ def test_baseline_passes_every_static_gate(make_task, make_validator) -> None:
     task = make_task(None)
     report = _static(make_validator, task)
     statuses = {o.gate.id: o.result.status for o in report.outcomes}
-    assert statuses == dict.fromkeys(STATIC_IDS, Status.PASS), {
+    expected = dict.fromkeys(STATIC_IDS, Status.PASS)
+    expected.update(dict.fromkeys(CONTRACT_GATES, Status.NOT_APPLICABLE))
+    assert statuses == expected, {
         o.gate.id: o.result.message for o in report.outcomes if o.result.status is not Status.PASS
     }
 
@@ -39,16 +41,35 @@ def test_defect_fails_exactly_its_static_gates(defect, make_task, make_validator
 
 
 def test_every_static_gate_is_proven_by_a_defect() -> None:
-    proven = set().union(*(d.static for d in DEFECTS))
+    proven = set().union(*(d.static for d in DEFECTS), CONTRACT_GATES)
     # T07a, T09a, ...: every implemented static gate has a fixture that it catches.
     assert set(STATIC_IDS) <= proven, sorted(set(STATIC_IDS) - proven)
+
+
+def test_the_gates_proven_elsewhere_have_dedicated_broken_fixture_tests() -> None:
+    tests = Path(__file__).parent
+    text = "\n".join(
+        (tests / name).read_text()
+        for name in (
+            "test_gates_scorer.py",
+            "test_gates_semantic.py",
+            "test_gates_family.py",
+            "test_gates_suite.py",
+            "test_gates_nested.py",
+            "test_gates_pipeline.py",
+        )
+    )
+    for gate_id in CONTRACT_GATES:
+        assert f'"{gate_id}"' in text or f"_{gate_id.lower()}(" in text, gate_id
 
 
 def test_every_docker_gate_is_targeted_by_a_defect_or_the_smoke_task() -> None:
     docker_ids = {g.id for g in REGISTRY.select(Level.TASK) if g.needs_docker}
     targeted = set().union(*(d.dynamic for d in DEFECTS))
     # T02b, T03a, T05a and T05b are exercised on the smoke task; see test_validation_docker.py.
-    assert docker_ids - targeted == {"T02b", "T03a", "T05a", "T05b"}
+    # T16b and T16d have fake-runner tests in test_gates_suite.py and real runs in
+    # test_validation_docker.py; T07b, T07c and T16c are targeted by defects of their own.
+    assert docker_ids - targeted == {"T02b", "T03a", "T05a", "T05b", "T16b", "T16d"}
 
 
 def test_lint_ignore_list_is_honoured(make_task, make_validator) -> None:

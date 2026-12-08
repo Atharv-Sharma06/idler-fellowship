@@ -10,6 +10,8 @@ report fails the aggregating gate (review finding V9).
 
 from __future__ import annotations
 
+import hashlib
+import math
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from pathlib import Path
@@ -169,19 +171,20 @@ def dry_run_count_matches(ctx: BenchmarkContext) -> GateResult:
             parent, tmp_dir=tmp / "tmp", cwd=tmp / "cwd", log_path=tmp / "dry-run.log"
         )
         rejected = [p.name for p in subdirs if not _harbor.is_valid_task_dir(p)]
+        shown = ctx.shown(parent)
         rows.append(
             {
-                "dir": str(parent),
+                "dir": shown,
                 "subdirectories": len(subdirs),
                 "planned_trials": planned,
                 "invalid": rejected,
             }
         )
         if planned is None:
-            problems.append(f"{parent}: harbor dry run failed")
+            problems.append(f"{shown}: harbor dry run failed")
         elif planned != len(subdirs):
             problems.append(
-                f"{parent}: {len(subdirs)} directories but {planned} trial(s) planned; "
+                f"{shown}: {len(subdirs)} directories but {planned} trial(s) planned; "
                 f"skipped: {', '.join(rejected) or 'unknown'}"
             )
     if problems:
@@ -244,11 +247,11 @@ def all_tasks_pass(ctx: BenchmarkContext) -> GateResult:
     level=BENCH,
     rigor="B4",
     sources=sources("B4"),
-    version=2,
-    what="Across the set, the mean oracle reward is the full reward and the mean nop reward "
-    "is at most settings.nop_max_reward.",
-    how="Means over the per-trial rewards recorded as evidence of T02a and T03a in the task "
-    "reports. " + _MATCHING,
+    version=3,
+    what="Oracle trials earn full reward; nop trials earn at most settings.nop_max_reward "
+    "on correction tasks and full reward on declared no-correction controls.",
+    how="Check every numeric reward recorded as evidence of T02a and T03a. Report separate "
+    "nop means by task type and explicitly identify missing or invalid evidence. " + _MATCHING,
     settings_keys=("full_reward", "nop_max_reward"),
 )
 def floor_and_ceiling(ctx: BenchmarkContext) -> GateResult:
@@ -260,33 +263,166 @@ def floor_and_ceiling(ctx: BenchmarkContext) -> GateResult:
             f"{len(problems)} task(s) without a current, complete report: " + "; ".join(problems),
             **matching,
         )
-    oracle: list[float] = []
-    nop: list[float] = []
+    controls = _no_correction_controls(ctx)
+    groups: dict[str, list[float]] = {"oracle": [], "nop_correction": [], "nop_control": []}
     missing = []
+    wrong = []
+    full, ceiling = ctx.settings.full_reward, ctx.settings.nop_max_reward
     for name, report in matched:
         rows = _gate_rows(report)
-        o = (rows.get("T02a") or {}).get("evidence", {}).get("rewards")
-        n = (rows.get("T03a") or {}).get("evidence", {}).get("rewards")
-        if o is None or n is None:
-            missing.append(name)
-            continue
-        oracle += [0.0 if r is None else r for r in o]
-        nop += [0.0 if r is None else r for r in n]
-    if missing:
-        return GateResult.skipped(
-            f"oracle/nop rewards missing for {', '.join(missing)} (run the Docker gates)"
-        )
-    if not oracle or not nop:
-        return GateResult.skipped("no evidence: the task reports record no oracle/nop reward")
-    oracle_mean = sum(oracle) / len(oracle)
-    nop_mean = sum(nop) / len(nop)
-    evidence = {"oracle_mean": oracle_mean, "nop_mean": nop_mean, "n_oracle": len(oracle),
-                "n_nop": len(nop), "convention": "trials without a valid reward count as 0"}  # fmt: skip
-    if abs(oracle_mean - ctx.settings.full_reward) > 1e-9 or nop_mean > ctx.settings.nop_max_reward:
+        nop_group = "nop_control" if name in controls else "nop_correction"
+        for gate_id, group in (("T02a", "oracle"), ("T03a", nop_group)):
+            recorded = (rows.get(gate_id) or {}).get("evidence", {}).get("rewards")
+            if not isinstance(recorded, list) or not recorded:
+                missing.append(f"{name}/{gate_id}")
+                continue
+            for reward in recorded:
+                if (
+                    isinstance(reward, bool)
+                    or not isinstance(reward, (int, float))
+                    or not math.isfinite(reward)
+                ):
+                    missing.append(f"{name}/{gate_id}")
+                    continue
+                groups[group].append(reward)
+                expected = (
+                    reward <= ceiling + 1e-9
+                    if group == "nop_correction"
+                    else (abs(reward - full) <= 1e-9)
+                )
+                if not expected:
+                    wrong.append({"task": name, "gate": gate_id, "reward": reward})
+    evidence = {
+        "oracle_mean": _mean(groups["oracle"]),
+        "nop_mean": _mean(groups["nop_correction"] + groups["nop_control"]),
+        "nop_mean_correction": _mean(groups["nop_correction"]),
+        "nop_mean_control": _mean(groups["nop_control"]),
+        "n_oracle": len(groups["oracle"]),
+        "n_nop": len(groups["nop_correction"]) + len(groups["nop_control"]),
+        "missing_rewards": missing,
+        "unexpected_rewards": wrong,
+    }
+    if wrong:
         return GateResult.failed(
-            f"oracle mean {oracle_mean:.3f}, nop mean {nop_mean:.3f}", **evidence
+            "oracle or nop reward disagrees with the task baseline", **evidence
         )
-    return GateResult.passed(f"oracle mean {oracle_mean:.3f}, nop mean {nop_mean:.3f}", **evidence)
+    if missing or not groups["oracle"]:
+        return GateResult.skipped("oracle or nop evidence is incomplete", **evidence)
+    return GateResult.passed("oracle and nop rewards match the declared task baselines", **evidence)
+
+
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _no_correction_controls(ctx: BenchmarkContext) -> set[str]:
+    return {
+        task.dir_name
+        for task in ctx.tasks
+        if get_path(task.raw, "metadata", "correction_required") is False
+    }
+
+
+#: [metadata] keys that a matched control must share with its correction task.
+_PAIR_FIELDS = ("category", "difficulty", "dependency_depth")
+#: [metadata] keys that start with this prefix describe the pair as a whole (for example the
+#: number of invalid records of the pair); both members must carry the same values.
+_PAIR_PREFIX = "pair_"
+
+
+def _pair_level_metadata(task: Any) -> dict[str, Any]:
+    metadata = get_path(task.raw, "metadata")
+    if not isinstance(metadata, dict):
+        return {}
+    return {k: v for k, v in sorted(metadata.items()) if str(k).startswith(_PAIR_PREFIX)}
+
+
+def _file_digest(path: Path) -> str | None:
+    """Digest of a directory tree or of one file, or None when it does not exist."""
+    if path.is_dir():
+        return hash_tree(path).digest
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+@gate(
+    "B04b",
+    "matched controls are matched",
+    level=BENCH,
+    rigor="B4",
+    sources=sources("B4"),
+    what="Every task that requires a correction has a no-correction control with the same "
+    "[metadata].matched_pair, every control has a correction task, and the members of a pair "
+    "are the same experiment: identical environment/ (the baseline workspace), identical "
+    "tests/score.py and tests/test.sh, the same category, difficulty and dependency depth and "
+    "the same pair-level [metadata] values (keys starting with pair_), and different "
+    "instructions.",
+    how="Group the set's tasks by [metadata].matched_pair and read correction_required. A task "
+    "without that flag, or the absence of any flagged task, makes the gate not_applicable; a "
+    "correction task or control outside a complete pair, or a pair whose members differ in "
+    "what must be the same, fails it. Pairs, flags and digests are listed as evidence.",
+    version=2,
+)
+def matched_controls(ctx: BenchmarkContext) -> GateResult:
+    flagged = {
+        task.dir_name: get_path(task.raw, "metadata", "correction_required") for task in ctx.tasks
+    }
+    if not any(isinstance(value, bool) for value in flagged.values()):
+        return GateResult.not_applicable("no task declares metadata.correction_required")
+    problems: list[str] = []
+    pairs: dict[str, list[Any]] = defaultdict(list)
+    for task in ctx.tasks:
+        flag = flagged[task.dir_name]
+        pair = get_path(task.raw, "metadata", "matched_pair")
+        if not isinstance(flag, bool):
+            problems.append(f"{task.dir_name}: metadata.correction_required is not a boolean")
+        elif not isinstance(pair, str) or not pair:
+            problems.append(f"{task.dir_name}: no metadata.matched_pair: its partner is unknown")
+        else:
+            pairs[pair].append(task)
+    rows = []
+    for pair, members in sorted(pairs.items()):
+        corrections = [m for m in members if flagged[m.dir_name] is True]
+        controls = [m for m in members if flagged[m.dir_name] is False]
+        row: dict[str, Any] = {
+            "pair": pair,
+            "corrections": [m.dir_name for m in corrections],
+            "controls": [m.dir_name for m in controls],
+        }
+        rows.append(row)
+        if not corrections or not controls:
+            problems.append(
+                f"pair {pair}: needs a correction task and a control, has "
+                f"{len(corrections)} and {len(controls)}"
+            )
+            continue
+        reference = corrections[0]
+        same = {
+            "environment": lambda t: _file_digest(t.root / "environment"),
+            "tests/score.py": lambda t: _file_digest(t.root / "tests" / "score.py"),
+            "tests/test.sh": lambda t: _file_digest(t.root / "tests" / "test.sh"),
+            **{f: (lambda t, f=f: get_path(t.raw, "metadata", f)) for f in _PAIR_FIELDS},
+            f"pair-level metadata ({_PAIR_PREFIX}*)": _pair_level_metadata,
+        }
+        for member in [*corrections[1:], *controls]:
+            for what, read in same.items():
+                if read(member) != read(reference):
+                    problems.append(
+                        f"pair {pair}: {member.dir_name} differs from {reference.dir_name} in {what}"
+                    )
+            if member.read_bytes("instruction.md") == reference.read_bytes("instruction.md"):
+                problems.append(
+                    f"pair {pair}: {member.dir_name} has the same instruction as "
+                    f"{reference.dir_name}"
+                )
+    if problems:
+        return GateResult.failed(
+            f"{len(problems)} matching problem(s)", problems=problems, pairs=rows
+        )
+    return GateResult.passed(
+        f"{len(rows)} matched pair(s): each correction task has a control built on the same "
+        "baseline, verifier and difficulty",
+        pairs=rows,
+    )
 
 
 @gate(
@@ -295,9 +431,9 @@ def floor_and_ceiling(ctx: BenchmarkContext) -> GateResult:
     level=BENCH,
     rigor="B5",
     sources=sources("B5"),
-    version=2,
+    version=3,
     what="Every task has a separate verifier with declared artifacts (T06a) and resists the "
-    "generic tamper scripts (T06b).",
+    "generic tamper scripts (T06b) on tasks requiring correction.",
     how="Aggregation of T06a and T06b in the task reports. The agentic harness audit is B05b. "
     + _MATCHING,
 )
@@ -311,6 +447,7 @@ def isolation_across_set(ctx: BenchmarkContext) -> GateResult:
             **matching,
         )
     rows = []
+    controls = _no_correction_controls(ctx)
     for name, report in matched:
         gates = _gate_rows(report)
         rows.append(
@@ -321,12 +458,22 @@ def isolation_across_set(ctx: BenchmarkContext) -> GateResult:
             }
         )
     bad = [r["task"] for r in rows if Status.FAIL.value in (r["T06a"], r["T06b"])]
-    unknown = [r["task"] for r in rows if r["T06a"] != "pass" or r["T06b"] not in ("pass", "warn")]
+    unknown = [
+        row["task"]
+        for row in rows
+        if row["T06a"] != "pass"
+        or (
+            row["T06b"] not in ("pass", "warn")
+            and not (row["task"] in controls and row["T06b"] == "not_applicable")
+        )
+    ]
     if bad:
         return GateResult.failed(f"isolation fails for {', '.join(bad)}", tasks=rows)
     if unknown:
         return GateResult.skipped(f"T06a/T06b not passed for {', '.join(unknown)}", tasks=rows)
-    return GateResult.passed("every task isolated and tamper-resistant", tasks=rows)
+    if controls and all(row["task"] in controls for row in rows):
+        return GateResult.skipped("no correction tasks for the generic tamper checks", tasks=rows)
+    return GateResult.passed("separate verifier and applicable tamper checks passed", tasks=rows)
 
 
 @gate(

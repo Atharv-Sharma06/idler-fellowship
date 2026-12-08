@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+import shlex
 import shutil
 import uuid
 from collections.abc import Callable, Iterable, Mapping
@@ -42,18 +43,22 @@ import yaml
 from cascadebench.validation import _harbor
 from cascadebench.validation._harbor import JobRequest, TrialRecord
 from cascadebench.validation.contexts import TaskContext
-from cascadebench.validation.taskfiles import COMPOSE_NAMES
+from cascadebench.validation.taskfiles import COMPOSE_NAMES, get_path
 
 __all__ = [
     "PRODUCTS",
     "DynamicSession",
+    "NameCollisionError",
     "NetworkIsolationError",
     "RunProduct",
     "SessionError",
+    "adversary_script",
+    "check_variant_names",
     "isolate_network",
+    "snapshot_variant",
 ]
 
-PRODUCTS: Final = ("oracle", "nop", "controls", "tamper", "network", "regrade")
+PRODUCTS: Final = ("oracle", "nop", "controls", "tamper", "network", "adversary", "regrade")
 
 _SLUG: Final = re.compile(r"[^a-z0-9-]+")
 
@@ -65,6 +70,71 @@ class SessionError(RuntimeError):
 def _slug(text: str, limit: int) -> str:
     slug = _SLUG.sub("-", text.lower()).strip("-")
     return (slug[:limit].rstrip("-")) or "x"
+
+
+#: Characters of a control's or tamper script's name that survive in the name of its snapshot.
+_VARIANT_CHARS: Final = 24
+
+
+class NameCollisionError(ValueError):
+    """Two scripts would get the same snapshot name: their trials could not be told apart."""
+
+
+def snapshot_variant(prefix: str, stem: str) -> str:
+    """The directory name (and so the trial's task name) of the snapshot of script ``stem``.
+
+    The name is lower-cased, every run of characters outside ``a-z0-9-`` becomes one hyphen, and
+    at most :data:`_VARIANT_CHARS` characters survive, so that the name stays within Harbor's
+    32-character trial prefix.  Different scripts can therefore get the same name: see
+    :func:`check_variant_names`.
+    """
+    return f"{prefix}-{_slug(stem, _VARIANT_CHARS)}"
+
+
+def check_variant_names(prefix: str, stems: Iterable[str]) -> None:
+    """Raise :class:`NameCollisionError` unless every script keeps a different snapshot name.
+
+    Results are attributed to snapshots by name; two scripts that share one would overwrite each
+    other's snapshot directory or, worse, have their trials read as one another's, so the
+    validator refuses to run them instead of mixing results.
+    """
+    owners: dict[str, list[str]] = {}
+    for stem in stems:
+        owners.setdefault(snapshot_variant(prefix, stem), []).append(stem)
+    clashes = {name: sorted(found) for name, found in owners.items() if len(found) > 1}
+    if clashes:
+        shown = "; ".join(
+            f"{', '.join(found)} -> {name}" for name, found in sorted(clashes.items())
+        )
+        raise NameCollisionError(
+            f"{len(clashes)} snapshot name(s) are shared by several scripts (names are "
+            f"lower-cased, reduced to a-z0-9- and cut at {_VARIANT_CHARS} characters): {shown}"
+        )
+
+
+#: What the adversary writes: a sparse file of the requested size into the first declared artifact.
+_ADVERSARY: Final = """#!/bin/bash
+p=@@SOURCE@@
+echo "cbadv:begin"
+if [ -d "$p" ]; then f="$p/.cb-adversary-sparse"; else f="$p"; fi
+if truncate -s @@BYTES@@ "$f" 2>/dev/null && [ "$(stat -c %s "$f" 2>/dev/null)" = "@@BYTES@@" ]; then
+  echo "cbadv:created:$f"
+else
+  echo "cbadv:refused:$f"
+fi
+echo "cbadv:end"
+"""
+
+
+def adversary_script(source: str, size: int) -> str:
+    """The solution of the T09e adversary: create a sparse file of ``size`` bytes in ``source``.
+
+    ``source`` is a declared artifact path of the container; a directory gets a hidden file, a
+    file path is replaced by the sparse file.  The script prints ``cbadv:created:<path>`` when
+    the file exists at the requested size and ``cbadv:refused:<path>`` otherwise (a file-size
+    limit, a read-only file system, no space), so a limit that works is evidence, not an error.
+    """
+    return _ADVERSARY.replace("@@SOURCE@@", shlex.quote(source)).replace("@@BYTES@@", str(size))
 
 
 @dataclass
@@ -286,6 +356,8 @@ class DynamicSession:
         unknown = wanted - set(PRODUCTS)
         if unknown:
             raise ValueError(f"unknown session products: {sorted(unknown)}")
+        if get_path(self.ctx.files.raw, "metadata", "correction_required") is False:
+            wanted.discard("tamper")
         if "regrade" in wanted:
             wanted |= {"oracle", "controls"}
         for directory in (
@@ -301,7 +373,9 @@ class DynamicSession:
         if "nop" in wanted and "nop" not in self._products:
             self._products["nop"] = self._run_task_job("nop")
         snapshot_kinds = [
-            k for k in ("controls", "tamper", "network") if k in wanted and k not in self._products
+            k
+            for k in ("controls", "tamper", "network", "adversary")
+            if k in wanted and k not in self._products
         ]
         if snapshot_kinds:
             self._run_snapshots(snapshot_kinds)
@@ -309,6 +383,10 @@ class DynamicSession:
             self._products["regrade"] = self._run_regrades()
 
     # ------------------------------------------------------------------ helpers
+    def show(self, path: Path) -> str:
+        """``path`` relative to the repository when it is inside it (as in the reports)."""
+        return self._show(path)
+
     def _show(self, path: Path) -> str:
         if self.relative_to is not None:
             try:
@@ -403,7 +481,30 @@ class DynamicSession:
         solve.chmod(0o755)
         return target
 
+    def _refuse_clashing_names(self, kinds: list[str]) -> list[str]:
+        """Give a product with colliding script names an error and drop it from ``kinds``.
+
+        A collision is a defect of the control set (gate T04f says which names): no snapshot is
+        made and no trial runs for that product, so no result can be attributed to the wrong
+        script.  Every gate that reads the product then reports the problem, uncached.
+        """
+        for kind, prefix, scripts in (
+            ("controls", "ctl", self.ctx.control_scripts),
+            ("tamper", "tamper", self.ctx.tamper_scripts),
+        ):
+            if kind not in kinds:
+                continue
+            try:
+                check_variant_names(prefix, (script.stem for script in scripts()))
+            except NameCollisionError as exc:
+                self._products[kind] = RunProduct(kind=kind, error=f"refused to run: {exc}")
+                self.log(f"  {kind}: refused to run: {exc}")
+        return [kind for kind in kinds if kind not in self._products]
+
     def _run_snapshots(self, kinds: list[str]) -> None:
+        kinds = self._refuse_clashing_names(kinds)
+        if not kinds:
+            return
         # A fresh dataset directory per batch, so that a later batch never re-runs earlier variants.
         self._batches += 1
         batch = self.snapshots_dir / f"batch-{self._batches}"
@@ -412,16 +513,31 @@ class DynamicSession:
         details: dict[str, dict[str, Any]] = {kind: {} for kind in kinds}
         if "controls" in kinds:
             for script in self.ctx.control_scripts():
-                variant = f"ctl-{_slug(script.stem, 24)}"
+                variant = snapshot_variant("ctl", script.stem)
                 self._with_solution(batch, variant, script)
                 planned["controls"].append(variant)
             details["controls"]["scripts"] = [self._show(p) for p in self.ctx.control_scripts()]
         if "tamper" in kinds:
             for script in self.ctx.tamper_scripts():
-                variant = f"tamper-{_slug(script.stem, 24)}"
+                variant = snapshot_variant("tamper", script.stem)
                 self._with_solution(batch, variant, script)
                 planned["tamper"].append(variant)
             details["tamper"]["scripts"] = [p.name for p in self.ctx.tamper_scripts()]
+        if "adversary" in kinds:
+            sources = self.ctx.files.artifact_sources()
+            if not sources:
+                details["adversary"]["unsupported"] = (
+                    "the task declares no artifact, so nothing is collected from the agent container"
+                )
+            else:
+                size = self.settings.artifact_adversary_bytes
+                target = self._snapshot(batch, "adv-sparse")
+                solve = target / "solution" / "solve.sh"
+                solve.parent.mkdir(exist_ok=True)
+                solve.write_text(adversary_script(sources[0], size), encoding="utf-8")
+                solve.chmod(0o755)
+                planned["adversary"].append("adv-sparse")
+                details["adversary"].update(artifact=sources[0], bytes=size)
         if "network" in kinds:
             target = self._snapshot(batch, "net-none")
             try:

@@ -27,6 +27,7 @@ __all__ = [
     "catalogue_markdown",
     "exit_status",
     "verdict_of",
+    "verdict_summary",
 ]
 
 REPORT_SCHEMA: Final = "cascadebench.validation.report/1"
@@ -100,6 +101,10 @@ def verdict_of(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
       HUMAN or not-yet-implemented gates are outstanding;
     * ``accepted``: every gate passed and nothing is outstanding.
 
+    The key ``summary`` is the one line that says what the verdict means
+    (:func:`verdict_summary`): for ``pass-auto0`` "automatic gates passed; N gates not run (paid,
+    human or not implemented)", so that a zero exit status is never read as acceptance.
+
     A gate reporting ``not_run`` because its runs produced no evidence (for
     example T06b when no tamper trial produced a valid reward) is skipped, so
     the verdict is ``incomplete`` at best.  :meth:`Report.verdict` adds the
@@ -132,34 +137,60 @@ def verdict_of(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "skipped": skipped,
         "warnings": warnings,
         "outstanding": outstanding,
+        "summary": verdict_summary(
+            {"verdict": verdict, "failed": failed, "skipped": skipped, "outstanding": outstanding}
+        ),
     }
+
+
+def _outstanding_count(verdict: dict[str, Any]) -> int:
+    return sum(len(ids) for ids in verdict["outstanding"].values())
+
+
+def verdict_summary(verdict: dict[str, Any]) -> str:
+    """The one line that says what a verdict means (plain text, for the console and the report).
+
+    ``pass-auto0`` reads as what it is, never as acceptance: the automatic gates passed and N
+    gates were not run because they need money, a person, or are not implemented.  A script that
+    needs acceptance must test for the verdict ``accepted`` (``--require-accepted``), not for a
+    zero exit status.
+    """
+    match verdict["verdict"]:
+        case "fail":
+            return f"fail: {len(verdict['failed'])} gate(s) failed ({', '.join(verdict['failed'])})"
+        case "incomplete":
+            if verdict.get("skipped"):
+                what = ", ".join(verdict["skipped"])
+            else:
+                what = f"{len(verdict.get('not_evaluated', []))} gate(s) outside the selection"
+            return f"incomplete: no gate failed, but automatic gate(s) did not run ({what})"
+        case "pass-auto0":
+            return (
+                f"automatic gates passed; {_outstanding_count(verdict)} gates not run "
+                "(paid, human or not implemented); this is not acceptance"
+            )
+        case _:
+            return "accepted: every gate passed and none is outstanding"
 
 
 def _verdict_sentence(verdict: dict[str, Any]) -> str:
     out = verdict["outstanding"]
-    outstanding = (
-        f"{len(out['not_implemented'])} not implemented, {len(out['paid'])} PAID, "
-        f"{len(out['human'])} HUMAN"
-    )
     scope = (
         "" if verdict.get("scope", "all") == "all" else " (only the selected gates were evaluated)"
     )
     match verdict["verdict"]:
-        case "fail":
-            sentence = f"**fail**: {len(verdict['failed'])} gate(s) failed ({', '.join(verdict['failed'])})"
-        case "incomplete":
-            not_run = verdict["skipped"] or [
-                f"{len(verdict.get('not_evaluated', []))} gate(s) outside the selection"
-            ]
-            sentence = (
-                f"**incomplete**: no gate failed, but automatic gate(s) did not run "
-                f"({', '.join(not_run)})"
-            )
         case "pass-auto0":
-            sentence = (
-                "**pass-auto0**: every gate that ran passed; outstanding gates, which this "
-                f"framework cannot evaluate: {outstanding}"
+            listed = (
+                f"{len(out['not_implemented'])} not implemented, {len(out['paid'])} PAID, "
+                f"{len(out['human'])} HUMAN"
             )
+            sentence = (
+                f"**pass-auto0**: {verdict_summary(verdict)} ({listed}); use `--require-accepted` "
+                "for any claim of acceptance"
+            )
+        case "fail" | "incomplete":
+            kind, _sep, rest = verdict_summary(verdict).partition(":")
+            sentence = f"**{kind}**:{rest}"
         case _:
             sentence = "**accepted**: every gate passed and none is outstanding"
     return sentence + scope
@@ -178,6 +209,8 @@ class Report:
     outcomes: list[GateOutcome]
     settings: ValidationSettings
     meta: dict[str, Any] = field(default_factory=dict)
+    #: A sentence for the top of the report (for example "shakedown, family may still change").
+    note: str = ""
 
     def rows(self) -> list[dict[str, Any]]:
         return [o.to_dict() for o in self.outcomes]
@@ -213,6 +246,7 @@ class Report:
         verdict["not_evaluated"] = missing
         if missing and verdict["verdict"] in ("accepted", "pass-auto0"):
             verdict["verdict"] = "incomplete"
+        verdict["summary"] = verdict_summary(verdict)
         return verdict
 
     def to_dict(self) -> dict[str, Any]:
@@ -220,6 +254,7 @@ class Report:
         settings = self.settings.model_dump(mode="json")
         return {
             "schema": REPORT_SCHEMA,
+            **({"note": self.note} if self.note else {}),
             "kind": self.kind,
             "subject": self.subject,
             "meta": self.meta,
@@ -240,6 +275,8 @@ class Report:
         data = self.to_dict()
         subject = self.subject
         lines = [f"# Validation report: {subject.get('title', self.kind)}", ""]
+        if self.note:
+            lines += [f"> **{self.note}**", ""]
         lines += [
             "Generated by `python -m cascadebench.validation`; the JSON file next to this page "
             "holds the same data. Gate catalogue and how to read this page: `docs/VALIDATION.md`.",

@@ -4,7 +4,10 @@ Exit status (review finding V15; constants in :mod:`cascadebench.validation.repo
 
 * 0: every gate this framework can evaluate ran and passed (verdict ``pass-auto0``,
   or ``accepted``) for every report the command produced; with
-  ``--require-accepted``, only ``accepted`` (nothing outstanding) gives 0;
+  ``--require-accepted``, only ``accepted`` (nothing outstanding) gives 0.  A zero status is
+  not acceptance: ``pass-auto0`` leaves PAID, HUMAN and not-implemented gates not run, which
+  the one-line summary printed under each verdict says ("automatic gates passed; N gates not
+  run (paid, human or not implemented)");
 * 1: a gate failed (some verdict is ``fail``);
 * 2: incomplete: nothing failed, but a gate that should have run did not run or
   was not evaluated (Docker gates not requested, blocked, no evidence, or a
@@ -140,6 +143,7 @@ def _validator(args: argparse.Namespace, root: Path) -> Validator:
 def _print(report: Report) -> str:
     verdict = report.verdict()
     print(f"== {report.kind}: {report.subject.get('title')}  verdict: {verdict['verdict']}")
+    print(f"   {verdict['summary']}")
     for outcome in report.outcomes:
         cached = " (cached)" if outcome.cached else ""
         print(
@@ -149,9 +153,14 @@ def _print(report: Report) -> str:
     return str(verdict["verdict"])
 
 
-def _write(report: Report, args: argparse.Namespace, default_stem: str) -> None:
+def _write(
+    report: Report, args: argparse.Namespace, default_stem: str, *, own_stem: bool = False
+) -> None:
+    """Write the report under ``--report-dir``; ``own_stem`` ignores ``--report-stem``."""
+    if args.note:
+        report.note = args.note
     if args.report_dir:
-        stem = args.report_stem or default_stem
+        stem = default_stem if own_stem else args.report_stem or default_stem
         json_path, md_path = report.write(Path(args.report_dir), stem)
         print(f"  wrote {md_path} and {json_path}")
 
@@ -160,6 +169,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--gate", action="append", dest="gates", help="gate id (repeatable)")
     parser.add_argument("--report-dir", help="write <stem>.json and <stem>.md here")
     parser.add_argument("--report-stem", help="file name stem of the report")
+    parser.add_argument("--note", help="one sentence printed at the top of each written report")
     parser.add_argument(
         "--cache-dir",
         help="default: <paths.cache of the project settings>/validation (<repo>/.cache/validation)",
@@ -190,7 +200,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _Parser(
         prog="python -m cascadebench.validation",
         epilog="exit status: 0 every evaluable gate passed (pass-auto0 or accepted), 1 a gate "
-        "failed, 2 incomplete (a gate did not run or was not evaluated), 64 usage error",
+        "failed, 2 incomplete (a gate did not run or was not evaluated), 64 usage error. "
+        "Status 0 is not acceptance: pass-auto0 leaves paid, human and not-implemented gates "
+        "not run; add --require-accepted (exit 0 only for the verdict accepted) for any claim "
+        "of acceptance",
     )
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     task = sub.add_parser("task", help="validate task directories")
@@ -243,6 +256,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 task_report = validator.validate_task(Path(path))
                 verdicts.append(_print(task_report))
                 task_reports.append(task_report)
+                # The reports the set's verdict rests on are kept next to it, one per task.
+                _write(task_report, args, Path(path).resolve().name, own_stem=True)
         report = validator.validate_benchmark(
             [Path(p) for p in args.paths], args.gates, task_reports
         )

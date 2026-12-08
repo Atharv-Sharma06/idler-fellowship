@@ -36,6 +36,7 @@ class TaskContext:
     controls_dir: Path | None
     tamper_dir: Path
     session: DynamicSession | None = None
+    work_dir: Path | None = None
 
     @property
     def root(self) -> Path:
@@ -64,7 +65,19 @@ class BenchmarkContext:
     settings: ValidationSettings
     work_dir: Path
     task_reports: Sequence[Any] = field(default_factory=list)
+    #: The repository root: evidence shows paths below it relative to it, so a published report
+    #: does not carry the path of the checkout it was made in.
+    root: Path | None = None
     _digests: dict[Path, tuple[str, str | None]] = field(default_factory=dict, repr=False)
+
+    def shown(self, path: Path) -> str:
+        """``path`` relative to the repository root when it lies below it, else as given."""
+        if self.root is not None:
+            try:
+                return Path(path).resolve().relative_to(self.root).as_posix()
+            except ValueError:
+                pass
+        return str(path)
 
     def digests(self, files: TaskFiles) -> tuple[str, str | None]:
         """``(hash_tree digest, Harbor content digest)`` of one task, computed once."""

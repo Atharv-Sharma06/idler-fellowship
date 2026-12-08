@@ -29,6 +29,15 @@ def test_unique_names_and_digests(make_task, make_validator) -> None:
     assert validator.validate_benchmark([first, second], ["B02a"]).status_of("B02a") is Status.PASS
 
 
+def test_set_report_says_whether_docker_gates_were_requested(make_task, make_validator) -> None:
+    """The set gates read task reports that hold Docker results; the header must not deny them."""
+    task = make_task(None)
+    with_docker = make_validator(task, docker=True).validate_benchmark([task], ["B02a"])
+    without = make_validator(task, docker=False).validate_benchmark([task], ["B02a"])
+    assert with_docker.meta["docker_gates"] == "requested"
+    assert without.meta["docker_gates"] == "not requested"
+
+
 @pytest.mark.slow
 def test_dry_run_count_detects_a_silently_skipped_task(make_task, make_validator) -> None:
     good = make_task(None)
@@ -44,6 +53,41 @@ def test_dry_run_count_detects_a_silently_skipped_task(make_task, make_validator
     assert (
         row["subdirectories"] == 2 and row["planned_trials"] == 1 and row["invalid"] == ["broken"]
     )
+
+
+def test_evidence_paths_are_relative_to_the_repository_when_they_lie_below_it(tmp_path) -> None:
+    """A published report must not carry the path of the checkout it was made in."""
+    from cascadebench.validation import ValidationSettings
+    from cascadebench.validation.contexts import BenchmarkContext
+
+    def context(root):
+        return BenchmarkContext(
+            tasks=[], settings=ValidationSettings(), work_dir=tmp_path, root=root
+        )
+
+    inside = tmp_path / "tasks" / "family"
+    assert context(tmp_path).shown(inside) == "tasks/family"
+    assert context(tmp_path).shown(tmp_path) == "."
+    assert context(tmp_path / "elsewhere").shown(inside) == str(inside)  # not below the root
+    assert context(None).shown(inside) == str(inside)  # no root known
+
+
+@pytest.mark.slow
+def test_dry_run_evidence_does_not_carry_the_checkout_path(
+    make_task, workspace, operational
+) -> None:
+    from cascadebench.validation import ValidationSettings, Validator
+
+    task = make_task(None)
+    validator = Validator(
+        ValidationSettings(**operational),
+        root=task.parent.parent,
+        work_dir=workspace / "work",
+    )
+    outcome = validator.validate_benchmark([task], ["B02b"]).outcome("B02b")
+    assert outcome.result.status is Status.PASS, outcome.result
+    assert [row["dir"] for row in outcome.result.evidence["parents"]] == ["tasks"]
+    assert str(task.parent.parent) not in json.dumps(outcome.result.to_dict())
 
 
 def _task_report(task: Path, statuses: dict[str, str], oracle=(1.0,), nop=(0.0,),

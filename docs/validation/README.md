@@ -19,6 +19,75 @@ python -m cascadebench.validation benchmark tasks/smoke/hello-smoke --with-task-
     --report-dir docs/validation --report-stem smoke-set
 ```
 
+## Shakedown of the first real environment (2026-12-07)
+
+**Shakedown, family may still change.** These reports ran the complete zero-cost suite, Docker
+gates included, on instances of the `fertilizer-measurements` family while the family could still
+change. They are not the final validation run, no digest in them is final, and a passing gate is
+evidence about the infrastructure and the verifier, never about the scientific validity of the
+tasks. Only the free `oracle` and `nop` agents ran (repeats 3, at most two trials at once, job
+prefix `gates2`, no cache). Gate counts per report: 43 task gates (38 automatic), 16 set gates.
+
+| Report | Subject | Verdict | pass / fail / n.a. / not run | Failing gates |
+| --- | --- | --- | --- | --- |
+| [`fertilizer-0-9be719e3.md`](fertilizer-0-9be719e3.md) | correction task, version 1.1.0, public seed `gates2-shakedown` | `pass-auto0` | 38 / 0 / 0 / 5 | none |
+| [`fertilizer-1-9be719e3.md`](fertilizer-1-9be719e3.md) | its matched control | `pass-auto0` | 36 / 0 / 2 / 5 | none |
+| [`fertilizer-v110-set.md`](fertilizer-v110-set.md) | that pair, benchmark gates | `pass-auto0` | 6 / 0 / 0 / 10 | none |
+| [`fertilizer-0-d66a8cec.md`](fertilizer-0-d66a8cec.md) | correction task of the development set, version 1.0.0 | `fail` | 35 / 3 / 0 / 5 | T11a, T16a, T17 |
+| [`fertilizer-1-7eb99782.md`](fertilizer-1-7eb99782.md) | its control | `fail` | 33 / 3 / 2 / 5 | T11a, T16a, T17 |
+| [`fertilizer-dev-set.md`](fertilizer-dev-set.md) | the development pair, benchmark gates | `fail` | 5 / 1 / 0 / 10 | B02c (the task failures) |
+
+Why the development pair fails (family 1.0.0; all three are addressed by 1.1.0): T11a, the
+verifier writes its reward from a Python heredoc, which the static shell reader cannot see (a
+documented limit of the gate, not a missing reward); T16a, nine workspace files in the build
+context are not digest-checked (true positive); T17, the manifest needs family 1.0.0 and the code
+is at 1.1.0, so the instances cannot be regenerated (true positive).
+`not_run` is five gates per task that need money or a person (T09d, T10b, T12, T13, T14) and ten
+set gates (human, paid, or not implemented). `not_applicable` on the control is T04b and T06b
+(its solution changes nothing). The per-gate numbers, the reading of each failure and the
+commands that reproduce the 1.1.0 reports are in `docs/VALIDATION.md` section 9.2; the review of the gate
+code that produced them is [`gates2_review.md`](gates2_review.md). The first run of the dev
+reports (before decision 13, the canary exemption for the generation framework's isolation
+overlay) also failed T15a; the reports here are from the rerun. The two `*-set` reports were
+evaluated once more over the stored task reports with the final gate code, which records
+repository-relative paths in the evidence of B02b (it used to record the checkout's absolute
+path); the task reports are the Docker runs themselves and were not touched.
+
+## Second family and re-run of the first (gates3, 2026-12-08)
+
+The third gate round: the host-level gates (T04b to T04d, T11b, T11c) walk workspaces with
+sub-directories, T04e, T04f and T09e are new, and the second family (`fertilizer-pipeline`, 14 artifacts in
+five directories) is validated for the first time with every free gate. Free agents only (`oracle`, `nop`),
+repeats 3, two trials at a time, job prefix `gates3`, no cache. Details, the per-gate table and the reading of
+every warning and failure are in `docs/VALIDATION.md` section 9.3; the instances are generated, not
+committed (`cb generate generate --public`: the second family with `--family fertilizer-pipeline
+--seed-name g3 --seed 20261212 --indices 0-5`, the first with `--family fertilizer --seed-name g3a --seed
+20261213 --indices 0-1`; both made with the generation framework 1.1.0).
+
+| Report | Subject | Verdict | pass / fail / n.a. / not run | Failing gates |
+| --- | --- | --- | --- | --- |
+| [`pipeline-0-7a9053ed.md`](pipeline-0-7a9053ed.md) | second family (fertilizer-pipeline 1.0.0), correction task (depth 3, ids) | `pass-auto0` | 41 / 0 / 0 / 5 | none |
+| [`pipeline-1-7a9053ed.md`](pipeline-1-7a9053ed.md) | its matched control | `pass-auto0` | 38 / 0 / 3 / 5 | none |
+| [`pipeline-pair-7a9053ed.md`](pipeline-pair-7a9053ed.md) | that pair, benchmark gates | `pass-auto0` | 6 / 0 / 0 / 10 | none |
+| [`fertilizer-0-9a14b04d.md`](fertilizer-0-9a14b04d.md) | first family (fertilizer-measurements 1.2.0), correction task | `pass-auto0` | 41 / 0 / 0 / 5 | none |
+| [`fertilizer-1-9a14b04d.md`](fertilizer-1-9a14b04d.md) | its matched control | `pass-auto0` | 38 / 0 / 3 / 5 | none |
+| [`fertilizer-pair-9a14b04d.md`](fertilizer-pair-9a14b04d.md) | that pair, benchmark gates | `pass-auto0` | 6 / 0 / 0 / 10 | none |
+
+Regenerate (the task directories and the controls come from `cb generate generate --out <root>`):
+
+```bash
+source scripts/env.sh
+cb validate <root>/tasks/<correction task> <root>/tasks/<its control> --benchmark --repeats 3 \
+    --concurrency 2 --job-prefix gates3 --no-cache --controls-dir <root>/controls \
+    --report-dir docs/validation --report-stem <pair name>
+```
+
+`T09e` (collected artifacts and agent disk use bounded) passes: the isolation overlay of framework version
+1.1.0 carries `ulimits: fsize` and `pids_limit`, so the container refuses the adversary's 1 GiB sparse file
+(Harbor itself limits no disk, `docs/harbor/jobs.md` P11); it warns for a task that declares no file-size limit
+and fails when a declared limit does not hold or `--set artifact_limits_enforced=true` is given. The set reports
+show the benchmark gates; `B02c` there aggregates the task reports.
+
 ## Changes made to the smoke task to pass the gates (2026-12-05)
 
 The first static run of the gates on `tasks/smoke/hello-smoke` 1.0.0 (Harbor

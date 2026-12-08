@@ -13,10 +13,14 @@ See ``docs/VALIDATION.md`` for the catalogue and the decisions still open.
 from __future__ import annotations
 
 from cascadebench.validation import (  # noqa: F401  (imported to register the gates)
+    gates_acceptance,
     gates_benchmark,
+    gates_clean,
     gates_deferred,
     gates_dynamic,
+    gates_image,
     gates_result,
+    gates_semantic,
     gates_static,
 )
 from cascadebench.validation._harbor import TrialRecord, load_trials

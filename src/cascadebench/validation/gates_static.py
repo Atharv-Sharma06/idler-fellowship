@@ -12,6 +12,7 @@ import posixpath
 import re
 import stat
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from types import UnionType
 from typing import Annotated, Any, Final, Union, get_args, get_origin
@@ -1240,19 +1241,95 @@ def _canary_required_files(files: Any) -> list[str]:
     return sorted(set(required))
 
 
+def _isolation_overlay() -> tuple[str, bytes] | None:
+    """The generation framework's network-isolation overlay as ``(path, exact bytes)``.
+
+    Imported from ``cascadebench.generate._pure`` and never copied here: a copy could drift from
+    what the framework writes and would then exempt the wrong bytes.  ``None`` when the
+    constants cannot be imported, in which case nothing is exempt.
+    """
+    try:
+        from cascadebench.generate._pure import _ISOLATED_COMPOSE, _ISOLATED_COMPOSE_PATH
+    except ImportError:
+        return None
+    if not (
+        isinstance(_ISOLATED_COMPOSE_PATH, str)
+        and isinstance(_ISOLATED_COMPOSE, bytes)
+        and _ISOLATED_COMPOSE
+    ):
+        return None
+    return _ISOLATED_COMPOSE_PATH, _ISOLATED_COMPOSE
+
+
+def _overlay_key(_ctx: TaskContext) -> list[str] | None:
+    """Cache-key part: the exempt overlay, so a change of the framework's constant is a new key."""
+    overlay = _isolation_overlay()
+    return None if overlay is None else [overlay[0], overlay[1].hex()]
+
+
+def _canary_view(text: str) -> str:
+    """``text`` as a reader (or a corpus filter) would see it: compatibility characters folded
+    (full-width letters and digits), invisible and format characters (zero-width spaces and
+    joiners, the soft hyphen, a byte order mark) removed, case folded."""
+    folded = unicodedata.normalize("NFKC", text)
+    visible = "".join(
+        char for char in folded if unicodedata.category(char) not in ("Cf", "Cc") or char in "\n\t"
+    )
+    return visible.casefold()
+
+
+def shows_canary(guid: str, text: str) -> bool:
+    """Whether ``text`` shows the canary GUID to an agent that reads it, however it is spelt.
+
+    The exact text counts, and so does the GUID in another letter case, with invisible
+    characters inside, in full-width forms, or without its hyphens: all of them identify the
+    dataset to whoever reads the file, so none may be visible to the agent.
+    """
+    seen = _canary_view(text)
+    wanted = _canary_view(guid)
+    return wanted in seen or wanted.replace("-", "") in seen.replace("-", "")
+
+
+def _exempt_overlay(files: Any, required: list[str]) -> list[str]:
+    """Required files that are the framework's isolation overlay, byte for byte.
+
+    The overlay is fixed infrastructure (``services: main: network_mode: none``) with no
+    benchmark content, so it carries no canary.  The comparison is on raw bytes at the
+    framework's own path: any other path, and any difference at all, even one byte, ends the
+    exemption and the file must carry the canary like every other compose file.
+    """
+    overlay = _isolation_overlay()
+    if overlay is None:
+        return []
+    path, content = overlay
+    if path in required and files.read_bytes(path) == content:
+        return [path]
+    return []
+
+
 @gate(
     "T15a",
     "canary policy",
     level=TASK,
     rigor="T15",
     sources=sources("T15", "also rigor B6", f"{HARBOR_TASKS} s3, s7.1"),
+    version=3,
     what="The project canary GUID is in every authored source file (task.toml, instruction, "
     "README, Dockerfiles, compose files, test.sh, solve.sh) and nowhere the agent can see it: "
     "not in the instruction after Harbor strips its leading canary lines, and not in "
-    "environment/ files other than Dockerfiles and compose files.",
-    how="Substring search for settings.canary_guid; Harbor's strip_canary applied to the "
-    "instruction. Data fixtures compared byte for byte are exempt.",
+    "environment/ files other than Dockerfiles and compose files, in any spelling (upper case, "
+    "invisible characters inside, full-width letters, without hyphens). The one exception is the "
+    "generation framework's fixed network-isolation overlay, environment/docker-compose.yaml "
+    "with exactly the framework's bytes: it has no benchmark content and carries no canary.",
+    how="Exact substring search for settings.canary_guid in the source files (what a corpus "
+    "filter looks for); in what the agent sees (Harbor's strip_canary applied to the instruction, "
+    "the environment/ files) the search is on the NFKC-folded, case-folded text with format and "
+    "control characters removed, with and without hyphens (shows_canary). The overlay exemption compares raw bytes with the constants of "
+    "cascadebench.generate._pure (imported, not copied): any difference, even one byte, or a "
+    "different path ends the exemption, and nothing is exempt when the constants cannot be "
+    "imported. Data fixtures compared byte for byte are exempt.",
     settings_keys=("canary_guid", "canary_required"),
+    extra_key=_overlay_key,
 )
 def canary_policy(ctx: TaskContext) -> GateResult:
     if not ctx.settings.canary_required:
@@ -1260,17 +1337,22 @@ def canary_policy(ctx: TaskContext) -> GateResult:
     files = ctx.files
     guid = ctx.settings.canary_guid
     required = _canary_required_files(files)
-    missing = [name for name in required if guid not in (files.read_text(name) or "")]
+    exempt = _exempt_overlay(files, required)
+    missing = [
+        name
+        for name in required
+        if name not in exempt and guid not in (files.read_text(name) or "")
+    ]
     visible = []
     for name in files.instruction_files():
-        if guid in _harbor.strip_canary(files.read_text(name) or ""):
+        if shows_canary(guid, _harbor.strip_canary(files.read_text(name) or "")):
             visible.append(f"{name} (still present after canary stripping)")
     for name in files.files_under("environment"):
         base = name.rsplit("/", 1)[-1]
         if (
             base != "Dockerfile"
             and base not in COMPOSE_NAMES
-            and guid in (files.read_text(name) or "")
+            and shows_canary(guid, files.read_text(name) or "")
         ):
             visible.append(f"{name} (agent-visible environment file)")
     if missing or visible:
@@ -1279,9 +1361,21 @@ def canary_policy(ctx: TaskContext) -> GateResult:
             parts.append(f"canary missing from {', '.join(missing)}")
         if visible:
             parts.append(f"canary visible to the agent in {', '.join(visible)}")
-        return GateResult.failed("; ".join(parts), missing=missing, visible=visible, guid=guid)
-    return GateResult.passed(f"canary present in {len(required)} source file(s), hidden from the agent",
-                             files=required, guid=guid)  # fmt: skip
+        return GateResult.failed(
+            "; ".join(parts), missing=missing, visible=visible, exempt=exempt, guid=guid
+        )
+    carrying = [name for name in required if name not in exempt]
+    note = (
+        f", {', '.join(exempt)} exempt (the framework's isolation overlay, byte for byte)"
+        if exempt
+        else ""
+    )
+    return GateResult.passed(
+        f"canary present in {len(carrying)} source file(s){note}, hidden from the agent",
+        files=carrying,
+        exempt=exempt,
+        guid=guid,
+    )
 
 
 def _sibling_names(ctx: TaskContext) -> list[list[str]]:

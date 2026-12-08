@@ -337,6 +337,7 @@ class Validator:
             settings=self.settings,
             controls_dir=self.controls_dir,
             tamper_dir=self.tamper_dir,
+            work_dir=self.work_dir,
         )
         self.log(f"validating task {subject['path']} ({len(gates)} gate(s))")
         outcomes: dict[str, GateOutcome] = {}
@@ -409,7 +410,11 @@ class Validator:
         set_digest = sha256_bytes(canonical_json(digests))
         reports = list(task_reports or [])
         ctx = BenchmarkContext(
-            tasks=tasks, settings=self.settings, work_dir=self.work_dir, task_reports=reports
+            tasks=tasks,
+            settings=self.settings,
+            work_dir=self.work_dir,
+            task_reports=reports,
+            root=self.root,
         )
         subject = {
             "title": f"{len(tasks)} task(s)",
@@ -423,7 +428,9 @@ class Validator:
         # Benchmark gates are cheap and depend on more than the task digests (sibling
         # directories, the task reports), so they are always evaluated, never cached.
         outcomes = [self._run(gate, ctx, None) for gate in gates]
-        return Report("benchmark", subject, outcomes, self.settings, self._meta(False))
+        # The set gates read the task reports, which hold the Docker results: the report says
+        # whether Docker gates were requested of this validator, not that none ran in here.
+        return Report("benchmark", subject, outcomes, self.settings, self._meta(self.docker))
 
     # ------------------------------------------------------------------ results
     def validate_results(

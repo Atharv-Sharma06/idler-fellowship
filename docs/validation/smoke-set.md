@@ -111,7 +111,7 @@ Status: **pass**. dry run plans one trial per task directory
 {
   "parents": [
     {
-      "dir": "/home/atharv/projects/CascadeBench/tasks/smoke",
+      "dir": "<repo>/tasks/smoke",
       "subdirectories": 1,
       "planned_trials": 1,
       "invalid": []

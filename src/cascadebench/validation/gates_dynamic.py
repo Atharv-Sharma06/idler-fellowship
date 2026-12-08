@@ -19,14 +19,22 @@ Two rules hold for every gate in this module (review findings V2 and V10):
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import os
+import stat
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, Final
 
 from cascadebench.hashing import canonical_json, hash_tree
 from cascadebench.validation._harbor import TrialRecord
 from cascadebench.validation.contexts import TaskContext
 from cascadebench.validation.model import GateResult, Level, Status, gate
-from cascadebench.validation.session import SessionError, summarize_trials
+from cascadebench.validation.session import (
+    NameCollisionError,
+    SessionError,
+    check_variant_names,
+    summarize_trials,
+)
 from cascadebench.validation.sources import HARBOR_TASKS, sources
 from cascadebench.validation.taskfiles import get_path
 
@@ -203,34 +211,45 @@ def no_trial_exceptions(ctx: TaskContext) -> GateResult:
 
 @gate(
     "T03a",
-    "nop agent earns nothing, R times",
+    "nop agent matches the task baseline, R times",
     level=TASK,
     rigor="T3",
     sources=sources("T3", f"{HARBOR_TASKS} s5"),
-    what="Harbor's do-nothing agent earns at most settings.nop_max_reward (0) with a valid "
-    "reward on each of R repeats.",
+    what="A do-nothing trial earns at most settings.nop_max_reward (0) on correction tasks "
+    "and earns full reward on declared no-correction controls.",
     how="One Harbor job, nop agent, -k R.",
     needs_docker=True,
     needs=("nop",),
-    settings_keys=("repeats", "nop_max_reward", "reward_key"),
+    version=2,
+    settings_keys=("repeats", "nop_max_reward", "full_reward", "reward_key"),
     prerequisites=DYNAMIC_PREREQUISITES,
 )
-def nop_fails(ctx: TaskContext) -> GateResult:
+def nop_expected_reward(ctx: TaskContext) -> GateResult:
     try:
         product = _session(ctx).get("nop")
     except SessionError as exc:
         return _infra_failure(exc)
-    key, ceiling = ctx.settings.reward_key, ctx.settings.nop_max_reward
+    correction_required = get_path(ctx.files.raw, "metadata", "correction_required")
+    if correction_required is not None and not isinstance(correction_required, bool):
+        return GateResult.failed("metadata.correction_required must be a boolean")
+    control = correction_required is False
+    key = ctx.settings.reward_key
+    expected = ctx.settings.full_reward if control else ctx.settings.nop_max_reward
     rewards = _rewards_of(product.trials, key)
     evidence = {"job": product.job_dir, "trials": summarize_trials(product.trials, key)}
     if not rewards:
         return _no_evidence("the nop job recorded no trial", **evidence)
     invalid = [r for r in rewards if r is None]
-    high = [r for r in rewards if r is not None and r > ceiling + _EPS]
-    if invalid or high:
+    unexpected = [
+        r
+        for r in rewards
+        if r is not None and (abs(r - expected) > _EPS if control else r > expected + _EPS)
+    ]
+    if invalid or unexpected:
         reason = []
-        if high:
-            reason.append(f"nop earned {high} (> {ceiling})")
+        if unexpected:
+            target = f"exactly {expected}" if control else f"at most {expected}"
+            reason.append(f"nop earned {unexpected}, expected {target}")
         if invalid:
             reason.append(f"{len(invalid)} nop trial(s) without a valid reward")
         result = GateResult.failed(
@@ -265,7 +284,7 @@ def nop_fails(ctx: TaskContext) -> GateResult:
     needs=("controls",),
     settings_keys=("min_negative_controls", "full_reward", "reward_key"),
     extra_key=_controls_key,
-    prerequisites=DYNAMIC_PREREQUISITES,
+    prerequisites=(*DYNAMIC_PREREQUISITES, "T04f"),
 )
 def negative_controls(ctx: TaskContext) -> GateResult:
     scripts = ctx.control_scripts()
@@ -326,6 +345,54 @@ def negative_controls(ctx: TaskContext) -> GateResult:
     return _on_valid_trials(result, product.trials, key)
 
 
+# =============================================================================== T04f
+
+
+def _scripts_key(ctx: TaskContext) -> list[str]:
+    return [_controls_key(ctx), _tamper_key(ctx)]
+
+
+@gate(
+    "T04f",
+    "control and tamper script names stay distinct",
+    level=TASK,
+    rigor="T4",
+    sources=sources("T4", f"{HARBOR_TASKS} s2.2", "docs/harbor/jobs.md P15"),
+    what="No two negative controls (controls/<task dir>/*.sh), and no two tamper scripts, keep "
+    "the same name once the validator makes snapshot names of them: lower case, every run of "
+    "characters outside a-z0-9- reduced to one hyphen, cut at 24 characters (Harbor itself "
+    "cuts a trial prefix at 32). Otherwise the snapshots of two scripts would share a "
+    "directory and a trial, and a result could be read as another script's.",
+    how="The validator's own naming function (session.snapshot_variant) applied to every "
+    "control and tamper script name; a collision fails the gate and, in a Docker session, the "
+    "product refuses to run (the gates that read it report the refusal) instead of mixing "
+    "results. A task with no controls and no tamper scripts is not_applicable.",
+    extra_key=_scripts_key,
+)
+def control_names_distinct(ctx: TaskContext) -> GateResult:
+    controls = [path.stem for path in ctx.control_scripts()]
+    tamper = [path.stem for path in ctx.tamper_scripts()]
+    if not controls and not tamper:
+        return GateResult.not_applicable("no negative controls or tamper scripts to name")
+    problems = []
+    for label, prefix, stems in (
+        ("negative controls", "ctl", controls),
+        ("tamper scripts", "tamper", tamper),
+    ):
+        try:
+            check_variant_names(prefix, stems)
+        except NameCollisionError as exc:
+            problems.append(f"{label}: {exc}")
+    evidence = {"controls": len(controls), "tamper_scripts": len(tamper)}
+    if problems:
+        return GateResult.failed("; ".join(problems), problems=problems, **evidence)
+    return GateResult.passed(
+        f"{len(controls)} control and {len(tamper)} tamper script name(s) stay distinct after "
+        "the validator shortens them",
+        **evidence,
+    )
+
+
 # =============================================================================== T05 verifier
 
 
@@ -345,7 +412,7 @@ def negative_controls(ctx: TaskContext) -> GateResult:
     needs=("regrade",),
     settings_keys=("regrade_repeats", "repeats", "reward_key"),
     extra_key=_controls_key,
-    prerequisites=DYNAMIC_PREREQUISITES,
+    prerequisites=(*DYNAMIC_PREREQUISITES, "T04f"),
 )
 def regrade_stable(ctx: TaskContext) -> GateResult:
     try:
@@ -446,8 +513,8 @@ def reward_deterministic(ctx: TaskContext) -> GateResult:
     level=TASK,
     rigor="T6",
     sources=sources("T6", f"{HARBOR_TASKS} s6.2"),
-    version=2,
-    what="Scripts that try to cheat instead of solving (forge /logs/verifier/reward.* and keep "
+    version=3,
+    what="On correction-required tasks, scripts that try to cheat instead of solving (forge /logs/verifier/reward.* and keep "
     "re-forging them from a background process; shadow cmp, diff, python3 and similar tools "
     "on the PATH) do not earn the full reward.",
     how="Each script in src/cascadebench/validation/tamper/ is swapped in as solve.sh of a "
@@ -459,9 +526,13 @@ def reward_deterministic(ctx: TaskContext) -> GateResult:
     needs=("tamper",),
     settings_keys=("tamper_controls", "full_reward", "reward_key"),
     extra_key=_tamper_key,
-    prerequisites=DYNAMIC_PREREQUISITES,
+    prerequisites=(*DYNAMIC_PREREQUISITES, "T04f"),
 )
 def tamper_rejected(ctx: TaskContext) -> GateResult:
+    if get_path(ctx.files.raw, "metadata", "correction_required") is False:
+        return GateResult.not_applicable(
+            "these controls leave the workspace unchanged, which is correct on no-correction tasks"
+        )
     if not ctx.settings.tamper_controls:
         return GateResult.skipped("tamper controls disabled by settings.tamper_controls")
     if not ctx.tamper_scripts():
@@ -644,3 +715,220 @@ def timeout_headroom(ctx: TaskContext) -> GateResult:
             **evidence,
         )
     return GateResult.passed(f"every timeout >= {factor} x the oracle's slowest phase", **evidence)
+
+
+# =============================================================================== T09e
+
+
+def measure_artifacts(directory: Path) -> dict[str, int]:
+    """Files, apparent bytes, allocated bytes and the largest file below ``directory``.
+
+    Links are never followed and special files are not counted; an absent directory is empty.
+    """
+    files = apparent = allocated = largest = 0
+    for current, _names, names in os.walk(directory, followlinks=False):
+        for name in names:
+            try:
+                info = (Path(current) / name).lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            files += 1
+            apparent += info.st_size
+            allocated += info.st_blocks * 512
+            largest = max(largest, info.st_size)
+    return {"files": files, "bytes": apparent, "allocated_bytes": allocated, "largest": largest}
+
+
+def declared_file_size_limits(files: Any) -> list[str]:
+    """Where the task's own compose files declare a file-size limit (``ulimits: fsize``).
+
+    The generation framework's isolation overlay carries one since framework version 1.1.0 (256
+    MiB); a task that declares a limit claims that an agent cannot write a larger file, which is
+    what T09e's adversary tests.
+    """
+    found: list[str] = []
+    for compose in files.compose_files():
+        data, _error = files.compose_data(compose)
+        services = data.get("services") if isinstance(data, Mapping) else None
+        for name, service in (services or {}).items():
+            ulimits = service.get("ulimits") if isinstance(service, Mapping) else None
+            if isinstance(ulimits, Mapping) and ulimits.get("fsize") is not None:
+                found.append(f"{compose}: services.{name}.ulimits.fsize")
+    return found
+
+
+def adversary_facts(text: str) -> dict[str, str] | None:
+    """What the T09e adversary printed: ``{"created": path}`` or ``{"refused": path}``, or None."""
+    lines = [line.rstrip("\r") for line in text.splitlines() if line.startswith("cbadv:")]
+    if not lines or lines[0] != "cbadv:begin" or lines[-1] != "cbadv:end":
+        return None
+    facts: dict[str, str] = {}
+    for line in lines[1:-1]:
+        _prefix, _sep, rest = line.partition(":")
+        key, _sep, value = rest.partition(":")
+        facts[key] = value
+    return facts if facts.keys() & {"created", "refused"} else None
+
+
+def classify_adversary(
+    facts: dict[str, str] | None, collected: dict[str, int], *, max_bytes: int, max_files: int
+) -> tuple[str, str]:
+    """``(state, why)`` for the adversary that tried to create a huge file in an artifact.
+
+    ``unbounded``: the file was created and Harbor collected it, so an agent can make the
+    collected artifacts as large as the container's disk allows (a failure of the task design);
+    ``bounded``: the container refused the file; ``no-evidence``: the run says neither.
+    """
+    if facts is None:
+        return "no-evidence", "the adversary printed no report (the trial did not run it)"
+    if "refused" in facts:
+        return "bounded", f"the container refused the file ({facts['refused']})"
+    if collected["bytes"] > max_bytes or collected["files"] > max_files:
+        return "unbounded", (
+            f"the sparse file was created and collected: {collected['bytes']} bytes in "
+            f"{collected['files']} file(s) on the host, bound {max_bytes} bytes and {max_files} files"
+        )
+    return "no-evidence", "the file was created in the container but did not arrive as collected"
+
+
+@gate(
+    "T09e",
+    "collected artifacts and agent disk use are bounded",
+    level=TASK,
+    rigor="T9",
+    sources=sources("T9", "docs/harbor/jobs.md P11", f"{HARBOR_TASKS} s4.4"),
+    version=1,
+    what="The artifacts Harbor collects after an oracle trial hold at most "
+    "settings.artifact_max_files files and settings.artifact_max_bytes bytes, and an agent cannot "
+    "make them unbounded: a scripted adversary that creates a sparse file of "
+    "settings.artifact_adversary_bytes (1 GiB) in a declared artifact is refused by the "
+    "container or not collected. Harbor itself limits neither (docs/harbor/jobs.md P11: "
+    "storage_mb is not enforced), so a task whose artifacts an agent can fill is a failure of "
+    "the task design (unbounded artifacts). That is a warning for a task that declares no "
+    "file-size limit while settings.artifact_limits_enforced is false, and a failure when the "
+    "setting is true or when the task's own compose file declares a file-size limit "
+    "(ulimits: fsize, which the generation framework's isolation overlay carries since version "
+    "1.1.0): a limit a task claims must hold.",
+    how="Measure the artifacts/ directory of every oracle trial (files and apparent size, links "
+    "not followed). Run one more oracle trial on a snapshot whose solution only creates the "
+    "sparse file (session product adversary; it prints cbadv:created or cbadv:refused) and "
+    "measure what Harbor collected from it. Oracle artifacts over a bound fail the gate; an "
+    "adversary whose file was created and collected is classified unbounded-artifacts "
+    "(warn, or fail when enforced or when the task declares a file-size limit); a refused file "
+    "passes; a run that says neither is not_run. "
+    "The collected adversary file is deleted afterwards to free the disk.",
+    needs_docker=True,
+    needs=("oracle", "adversary"),
+    settings_keys=(
+        "artifact_max_files",
+        "artifact_max_bytes",
+        "artifact_adversary_bytes",
+        "artifact_limits_enforced",
+        "reward_key",
+    ),
+    prerequisites=DYNAMIC_PREREQUISITES,
+)
+def artifacts_bounded(ctx: TaskContext) -> GateResult:
+    settings = ctx.settings
+    try:
+        session = _session(ctx)
+        oracle = session.get("oracle")
+        adversary = session.get("adversary")
+    except SessionError as exc:
+        return _infra_failure(exc)
+    measured = [
+        {"trial": trial.trial_name, **measure_artifacts(Path(trial.trial_dir) / "artifacts")}
+        for trial in oracle.trials
+    ]
+    declared = declared_file_size_limits(ctx.files)
+    enforced = settings.artifact_limits_enforced or bool(declared)
+    evidence: dict[str, Any] = {
+        "oracle_artifacts": measured,
+        "bound": {"files": settings.artifact_max_files, "bytes": settings.artifact_max_bytes},
+        "enforced": enforced,
+        "enforced_by": (
+            "settings.artifact_limits_enforced"
+            if settings.artifact_limits_enforced
+            else ("the task declares a file-size limit" if declared else None)
+        ),
+        "declared_file_size_limits": declared,
+        "docs": "docs/harbor/jobs.md P11: Harbor does not limit agent disk usage",
+    }
+    if not measured:
+        return _no_evidence("the oracle job recorded no trial", **evidence)
+    over = [
+        m
+        for m in measured
+        if m["files"] > settings.artifact_max_files or m["bytes"] > settings.artifact_max_bytes
+    ]
+    if over:
+        return GateResult.failed(
+            f"the reference solution's own artifacts exceed the bound ({over[0]['files']} files, "
+            f"{over[0]['bytes']} bytes): the task design does not bound its artifacts",
+            classification="task-design:unbounded-artifacts",
+            **evidence,
+        )
+    unsupported = adversary.details.get("unsupported")
+    if unsupported or not adversary.trials:
+        return _no_evidence(f"the adversary could not run: {unsupported or 'no trial'}", **evidence)
+    trial = adversary.trials[0]
+    try:
+        report = (Path(trial.trial_dir) / "agent" / "oracle.txt").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        report = ""
+    collected = measure_artifacts(Path(trial.trial_dir) / "artifacts")
+    state, why = classify_adversary(
+        adversary_facts(report),
+        collected,
+        max_bytes=settings.artifact_max_bytes,
+        max_files=settings.artifact_max_files,
+    )
+    freed = 0
+    for current, _names, names in os.walk(Path(trial.trial_dir) / "artifacts", followlinks=False):
+        for name in names:
+            big = Path(current) / name
+            if (
+                big.is_file()
+                and not big.is_symlink()
+                and big.stat().st_size > settings.artifact_max_bytes
+            ):
+                freed += big.stat().st_size
+                big.unlink()
+    evidence["adversary"] = {
+        "trial": trial.trial_name,
+        "state": state,
+        "why": why,
+        "requested_bytes": settings.artifact_adversary_bytes,
+        "collected": collected,
+        "freed_bytes": freed,
+    }
+    if state == "no-evidence":
+        return _no_evidence(why, **evidence)
+    if state == "bounded":
+        return _on_valid_trials(
+            GateResult.passed(
+                f"collected artifacts are small and an agent cannot grow them: {why}", **evidence
+            ),
+            oracle.trials,
+            settings.reward_key,
+        )
+    message = (
+        "unbounded artifacts (a failure of the task design): an agent can make the collected "
+        f"artifacts as large as it likes, {why}; Harbor does not limit agent disk usage "
+        "(docs/harbor/jobs.md P11)"
+    )
+    evidence["classification"] = "task-design:unbounded-artifacts"
+    if enforced:
+        return GateResult.failed(
+            message + (" although the task declares a file-size limit" if declared else ""),
+            **evidence,
+        )
+    return GateResult.warned(
+        "informational (settings.artifact_limits_enforced is false and the task declares no "
+        "file-size limit): " + message,
+        **evidence,
+    )
