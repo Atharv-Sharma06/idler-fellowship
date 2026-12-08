@@ -319,3 +319,67 @@ def test_the_cli_has_its_own_exit_code_for_a_disk_stop(
     assert result.exit_code == 5, result.output
     assert "STOPPED, DISK SPACE LOW (disk space low:" in result.output
     assert "cb resume" in result.output
+
+
+# --------------------------------------------------------------------------- review M4-08, M4-09
+
+
+def test_a_trip_while_the_instances_are_marked_claims_and_launches_nothing(
+    tmp_path: Path, tasks, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watch trips after the gates, while the run marks its instances: no unit is claimed."""
+    from cascadebench.runner import engine
+
+    reader = FreeSpace()
+    stop = threading.Event()
+    real_mark = engine.mark_run_instances
+
+    def mark_while_the_disk_fills(*args: Any, **kwargs: Any) -> Any:
+        with reader.lock:
+            reader.default = 1.0
+        assert stop.wait(5), "the watch did not trip"
+        return real_mark(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "mark_run_instances", mark_while_the_disk_fills)
+    run_dir = tmp_path / "run"
+    report = run(
+        free_spec(tasks, preregistered=True),
+        run_dir=run_dir,
+        settings=settings,
+        launcher=_refused_launch,
+        sweeper=no_sweep,
+        stop_event=stop,
+        disk_space=space(reader, None, poll_s=0.01),
+    )
+    assert report.disk_stop and str(report.stop_reason).startswith(DISK_STOP_PREFIX)
+    (manifest,) = [json.loads(p.read_text()) for p in (run_dir / "batches").iterdir()]
+    assert manifest["state"] == "refused"
+    journal = replay_journal(run_dir / "journal.jsonl")
+    assert all(r.state.value == "pending" for r in journal.units.values())
+    assert len(_events(run_dir, "run.disk_stop")) == 1
+
+
+def test_an_absent_mount_is_left_out_and_a_denied_one_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    reader = FreeSpace()
+    missing = tmp_path / "no-drive"
+    assert space(reader, missing).targets(tmp_path) == [tmp_path]
+    denied = tmp_path / "mnt-c"
+    denied.mkdir()
+    real_stat = Path.stat
+
+    def stat(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == denied:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    disk = space(reader, denied)
+    targets = disk.targets(tmp_path)
+    assert targets == [tmp_path, denied]
+    (short,) = find_shortages(targets, 20, disk)
+    assert short.path == str(denied) and short.free_bytes is None
+    assert "PermissionError" in short.describe()

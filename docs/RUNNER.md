@@ -461,8 +461,14 @@ of two file systems:
 
 **Before every batch** (the first included), after the backoff and before the route checks, the
 budget gates and the batch manifest: if a file system has less than `limits.min_free_disk_gib` free,
-or its free space cannot be read (fail closed), the run stops; nothing is reserved, claimed or
-launched. **While a batch runs**, a watch thread reads both every 5 s (`DiskSpace.poll_s`); below the
+or it cannot be inspected or its free space cannot be read (fail closed), the run stops; nothing is
+reserved, claimed or launched. The Windows drive is left out only when it is absent (`stat` says it
+does not exist: not WSL); a drive that is there but cannot be inspected (a denied `stat`) is a
+shortage with its error, never silently skipped (review M4-09). **Every** stop the watch causes goes
+through the same report, wherever it trips (review M4-08): at the start of the invocation, during a
+backoff wait (which it wakes), during the route and gateway checks, the budget gates or the marking
+of the instances (the batch is closed as `refused`, a reservation just made is released, and no unit
+is claimed: the runner checks the watch once more right before it claims), or during the batch. **While a batch runs**, a watch thread reads both every 5 s (`DiskSpace.poll_s`); below the
 floor it sets the run's stop event, so the batch is stopped exactly as `request_stop` stops it: one
 SIGINT to Harbor, the in-flight trials end `CancelledError`, the batch is reconciled and closed, and
 every trial that finished keeps its result (free cancelled units are re-run as interruptions, paid
@@ -515,7 +521,7 @@ writes more than the margin within one reading interval can still fill the disk.
 | `gateway_session_key`, `gateway_attributed`, `gateway_ledger_spent_usd`, `gateway_cap_usd`, `gateway_committed_usd` | gateway trials: the key the trial's log lines were found under (7.5), whether they were found (false: the trial spent tokens but the log has no line for its key), and the ledger's own figures for that session from the status document (spent, cap, spent plus reserved) |
 | `environment_setup_s`, `agent_setup_s`, `verifier_s` | phase timings (with `duration_s`, `agent_execution_s`) |
 | `science_file`, `science_problem`, `science_metrics`, `science_components`, `science_reward` | the verifier's `science_metrics.json` (docs/METRICS.md): the metrics object with `null` kept as `null`, the per-artifact components, and a recorded problem (`missing`, `unparsable`, `invalid`, a reward that differs from `reward.txt`) when a file that should be there is not usable; `not-applicable` for a task whose verifier writes none, `not-run` for a trial cap, `not-read` for a trial that is not an accepted result |
-| `task_metadata`, `role` | the task's difficulty factors from `[metadata]` (`correction_required`, `dependency_depth`, `correction_form`, `branches`, `conclusion_changes`, `invalid_records`, `difficulty`, `category`, `matched_pair`; nothing else is copied) and `correction` / `control` |
+| `task_metadata`, `role` | the task's difficulty factors from `[metadata]` (`correction_required`, `dependency_depth`, `correction_form`, `branches`, `conclusion_changes`, `invalid_records`, `difficulty`, `category`, `matched_pair`, `arm`, ...; the whitelist is `FACTORS` in `runner/science.py`, nothing else is copied) and the role: `correction`, `control`, or `clean` for a task with `arm = "clean"` (the third arm of a pair: it records `correction_required = false` but is never a control, review M4-10), else `null` |
 
 Analysis must use explicit denominators: units with `valid = false` are not zero-reward trials
 (P2), and planned units without a row are absent, not missing at random. `results.jsonl` holds
@@ -943,8 +949,10 @@ is not marked. So the runner marks:
 * **Which runs.** A run that is **paid** (any `direct` or `gateway` condition) or whose spec says
   **`preregistered = true`**. A free run that is not preregistered (a local-model rehearsal, an oracle
   check), `run(dry_run=True)`, `plan`, `estimate_inputs` and `cb budget estimate` mark nothing.
-* **What.** Every task of the run, not only the next batch's: each *generated* instance (its
-  `task.toml` has `[metadata.generator]`) is marked in its output root (`<root>/tasks/<instance>`)
+* **What.** Every task of the run, not only the next batch's: each *generated* instance (the
+  `task.toml` of the run's **snapshot**, the bytes it executes, has `[metadata.generator]`; the
+  source is never asked, since it may have changed after the snapshot, review M4-06) is marked in
+  its output root (`<root>/tasks/<instance>`)
   with the note `used by experiment <name> (<paid|preregistered>); marked by the runner when the run
   started` (no path: markers may be published). A hand-written task (no generator metadata: a smoke,
   profiling or calibration task) has nothing to mark and is listed as such in the event.
@@ -954,10 +962,17 @@ is not marked. So the runner marks:
   event `instances.marked_used` (reason, the marked instances with their output root and marker, the
   tasks that are not generated) precedes `batch.launch`. Marking is idempotent: a resumed run marks
   again and nothing changes.
+* **One locked digest.** The runner passes the snapshot's digest to the writer
+  (`mark_used(..., expected_digest=...)`), which computes the source's tree digest once under the
+  output root's lock (the lock every writer holds), compares it with that digest, with an existing
+  marker and with the manifest's record, and only then publishes the marker and the manifest's
+  `used` flag in the same locked section. A refused mark writes nothing (review M4-07): no marker
+  with the wrong digest is left behind for a later run to trip over.
 * **Fail closed.** The run stops with `InstanceMarkError` (`cb run`: refused, exit 3) before anything
   is claimed, launched or spent when a generated instance is outside an output root, its directory is
-  gone, its bytes differ from the snapshot the run executes (it changed after the run started), or the
-  writer refuses (it is marked with other bytes, or differs from its manifest). The batch is closed as
+  gone, its bytes differ from the snapshot the run executes (it changed after the run started, its
+  generator table removed included), or the writer refuses (it is marked with other bytes, or differs
+  from its manifest). The batch is closed as
   `refused`, a reservation the direct route's gate had just made is released, and the event
   `instances.mark_failed` holds the reasons.
 

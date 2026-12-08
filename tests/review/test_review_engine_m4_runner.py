@@ -37,10 +37,6 @@ def events(directory, name):
     return [item for item in read_events(directory / "events.jsonl") if item["event"] == name]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-06 original generated task is treated as handwritten if source metadata is removed after snapshot",
-)
 def test_preregistered_run_refuses_generated_source_with_removed_metadata(
     tmp_path,
     generated_task,
@@ -75,10 +71,6 @@ def test_preregistered_run_refuses_generated_source_with_removed_metadata(
     assert stopped and not launcher.calls and not gen.is_used(root, task.name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-06 used-marker digest must be checked atomically against the snapshot digest",
-)
 def test_marking_and_snapshot_comparison_have_one_locked_digest(
     tmp_path,
     generated_task,
@@ -106,10 +98,6 @@ def test_marking_and_snapshot_comparison_have_one_locked_digest(
     assert (refused and recorded is None) or recorded == snap.digest
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-07 writer publishes a marker before rejecting a manifest mismatch",
-)
 def test_rejected_mark_does_not_pin_wrong_source_bytes(tmp_path, generated_task):
     root, task = generated_task
     instruction = task / "instruction.md"
@@ -132,10 +120,6 @@ def disk_condition():
     return shortage, DiskSpace(free_bytes=reader, windows_mount=None, poll_s=0.01)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-08 watchdog can trip after the disk preflight but a new batch is still claimed and launched",
-)
 def test_disk_trip_during_prelaunch_checks_prevents_claim_and_launch(
     tmp_path,
     tasks,
@@ -168,10 +152,6 @@ def test_disk_trip_during_prelaunch_checks_prevents_claim_and_launch(
     assert commands._report_run(report) == 5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-08 a watchdog stop during retry backoff loses its disk classification and exit code",
-)
 def test_disk_trip_during_backoff_keeps_exit_code_five(tmp_path, tasks, settings, monkeypatch):
     falling, space = disk_condition()
     root = tmp_path / "run"
@@ -197,10 +177,6 @@ def test_disk_trip_during_backoff_keeps_exit_code_five(tmp_path, tasks, settings
     assert commands._report_run(report) == 5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-09 failure to stat the Windows mount is not reported as a disk shortage",
-)
 def test_unreadable_windows_mount_is_a_classified_disk_stop(tmp_path, tasks, settings, monkeypatch):
     windows = tmp_path / "windows"
     windows.mkdir()
@@ -228,17 +204,10 @@ def test_unreadable_windows_mount_is_a_classified_disk_stop(tmp_path, tasks, set
     assert not launch.calls
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4-10 the runner exports clean trials with role control"
-)
 def test_runner_result_role_preserves_clean_identity():
     assert task_role({"arm": "clean", "correction_required": False}) == "clean"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-10 standalone failure classification folds a clean trial into controls",
-)
 def test_standalone_failure_classifier_preserves_clean_identity():
     row = {
         "task_metadata": {"arm": "clean", "correction_required": False},

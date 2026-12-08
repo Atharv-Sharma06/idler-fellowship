@@ -68,7 +68,7 @@ silently.
 
 | ID | Gap | Why it matters | Status |
 | --- | --- | --- | --- |
-| R-1 | **No disk watchdog in the runner.** The isolation overlay (framework version 1.1.0, `docs/ISOLATION.md`) bounds processes, open files, file size and swap, but many files of up to 256 MiB can still fill the disk until the agent timeout; only `cb doctor` looks at free space, and only before a session | an unattended run on the owner's own workstation could fill the Windows disk | done 2026-12-08: a free-space check before every batch and a watch every 5 s during one, on the run directory's file system and `/mnt/c`; below `[limits] min_free_disk_gib` the run stops resumably (exit 5, event `run.disk_stop`; `docs/RUNNER.md` 5.6). The default floor, 20 GiB, is a **proposal** for the owner; it bounds growth, it does not give space back |
+| R-1 | **No disk watchdog in the runner.** The isolation overlay (framework version 1.1.0, `docs/ISOLATION.md`) bounds processes, open files, file size and swap, but many files of up to 256 MiB can still fill the disk until the agent timeout; only `cb doctor` looks at free space, and only before a session | an unattended run on the owner's own workstation could fill the Windows disk | done 2026-12-08: a free-space check before every batch and a watch every 5 s during one, on the run directory's file system and `/mnt/c`; below `[limits] min_free_disk_gib` the run stops resumably (exit 5, event `run.disk_stop`; `docs/RUNNER.md` 5.6). The default floor, 20 GiB, is a **proposal** for the owner; it bounds growth, it does not give space back. Review M4-08 and M4-09 fixed 2026-12-08: every trip of the watch (backoff, route checks, gates, marking, batch) is reported as a disk stop and nothing is claimed after it; a present but uninspectable `/mnt/c` is a shortage, not skipped |
 | R-2 | **The clean arm is not handled by the pair-level analysis** (`cb analyze` pairs the correction and the control; a third arm of the same pair would be read as a second control) | a clean-arm run would be mis-tabulated | done 2026-12-08: rows with `arm = "clean"` never enter a pair (every other section equals the report without them, tested) and get their own descriptive block `[14] clean arm` (counts per condition, no inference); `docs/METRICS.md` 11.1. Whether the pilot runs the clean arm is still D-14 |
 | R-3 | **`cb analyze` reports `n_eff = n - 1` for mixed pass/fail pair rates**, while the scientific-validity review P4 says n_eff is the number of pairs when every pair is all-pass or all-fail (true only when all pairs agree) | the shipped interval is slightly more conservative than the review text; the preregistration uses the shipped function | documented in `docs/METRICS.md` section 11; the review text is historical |
 
@@ -99,6 +99,9 @@ stops the run before any spend (`cb run`: refused, exit 3; a direct-route reserv
 run that is not preregistered and every dry run or estimate mark nothing. The writer's refusal to regenerate a used
 instance with other bytes is tested in `tests/generate/test_generate_writer.py` and, after a run marked it, in
 `tests/runner/test_runner_marking.py`. The runbook's launch phase says so; nobody marks instances by hand.
+Review M4-06 and M4-07 (fixed 2026-12-08): whether an instance is generated is read from the run's snapshot, not
+the source; the writer compares the source with the snapshot's digest under the output root's lock and publishes
+the marker and the manifest flag in the same locked section, and a refused mark writes nothing.
 
 ### Held-out task metadata (R-6, engine review E11, 2026-12-08)
 

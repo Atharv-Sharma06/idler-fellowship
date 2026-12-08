@@ -125,7 +125,15 @@ def task_metadata(task_dir: str | Path) -> dict[str, Any]:
 
 
 def task_role(metadata: Mapping[str, Any]) -> str | None:
-    """``"correction"`` or ``"control"`` from ``correction_required``, else ``None``."""
+    """``"correction"``, ``"control"`` or ``"clean"`` for a task, else ``None``.
+
+    ``"clean"`` when ``arm = "clean"`` (the third arm of a pair, docs/DECISIONS.md R-2 and
+    M4-10): it records ``correction_required = false`` but is not a control, and a consumer of
+    the row's ``role`` must not mix it into the controls.  Otherwise the role follows
+    ``correction_required``.
+    """
+    if metadata.get("arm") == "clean":
+        return "clean"
     required = metadata.get("correction_required")
     if isinstance(required, bool):
         return "correction" if required else "control"

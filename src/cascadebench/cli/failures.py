@@ -29,7 +29,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from cascadebench.cli.pairs import ARMS, arm_of, is_success, is_valid_attempt, natural_key, trial_id
+from cascadebench.cli.pairs import (
+    ARMS,
+    CLEAN_ARM,
+    arm_of,
+    is_clean_arm,
+    is_success,
+    is_valid_attempt,
+    natural_key,
+    trial_id,
+)
 
 __all__ = [
     "CLASSES",
@@ -284,13 +293,14 @@ def classify_failure(row: Mapping[str, Any]) -> Classification:
     The arm is the row's own (``correction_required``); a row without one is read as a correction
     if any of its components is affected and as a control otherwise (``unknown`` if it has no
     components either).  Rows of the second kind are rare and are bucketed under the arm they were
-    read as.
+    read as.  A clean-arm row (``task_metadata.arm = "clean"``) keeps the arm ``clean``: it is
+    judged by the control's rules (nothing is to change in either) but never counted as a control.
     """
     outcome = str(row.get("outcome_key") or "")
     comps = _components(row)
     metrics = row.get("science_metrics")
     metrics = metrics if isinstance(metrics, Mapping) else {}
-    arm = arm_of(row)
+    arm = CLEAN_ARM if is_clean_arm(row) else arm_of(row)
     if arm is None:
         if comps is None:
             arm = "unknown"
@@ -344,7 +354,7 @@ def failure_taxonomy(
         if condition not in order:
             order.append(condition)
         if is_success(row):
-            arm = arm_of(row) or "unknown"
+            arm = CLEAN_ARM if is_clean_arm(row) else (arm_of(row) or "unknown")
             per[(condition, arm)]["successes"].append(trial_id(row))
             continue
         verdict = classify_failure(row)

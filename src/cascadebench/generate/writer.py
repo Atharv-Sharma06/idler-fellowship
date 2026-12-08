@@ -418,12 +418,25 @@ def write_instance(
         )
 
 
-def mark_used(out_root: str | os.PathLike[str], name: str, *, note: str = "") -> Path:
+def mark_used(
+    out_root: str | os.PathLike[str],
+    name: str,
+    *,
+    note: str = "",
+    expected_digest: str | None = None,
+) -> Path:
     """Record instance ``name`` as used; from now on it is never modified.
 
     Writes ``used/<name>.json`` (with the instance's current digests) and sets
     ``used`` in the manifest when the root has one.  The on-disk instance must
-    match the manifest's record.  Marking twice is harmless.
+    match the manifest's record and, when ``expected_digest`` is given (the
+    runner passes the digest of the snapshot a run executes), that digest.
+    Marking twice is harmless.
+
+    Every check comes first and nothing is written unless all pass; the one
+    tree digest they use is computed under the root's lock, the lock every
+    writer holds, so the marker always records the bytes that were checked.
+    A refused mark leaves no marker and no manifest change behind.
 
     Returns:
         The path of the used-marker.
@@ -435,11 +448,26 @@ def mark_used(out_root: str | os.PathLike[str], name: str, *, note: str = "") ->
             raise _pure.GenerationError(f"no instance {name!r} in {root.tasks}")
         files = read_task_files(task)
         tree = hash_tree(task).digest
+        if expected_digest is not None and tree != expected_digest:
+            raise InstanceUsedError(
+                f"{name} on disk ({tree[:12]}) is not the expected tree"
+                f" ({expected_digest[:12]}); not marking other bytes than were run"
+            )
         marker = root.used_marker(name)
-        if marker.exists():
-            if _used_marker_digest(root, name) != tree:
-                raise InstanceUsedError(f"{name} is marked used with a different digest")
-        else:
+        if marker.exists() and _used_marker_digest(root, name) != tree:
+            raise InstanceUsedError(f"{name} is marked used with a different digest")
+        manifest = load_manifest(root.manifest_path) if root.manifest_path.exists() else None
+        record = None
+        if manifest is not None:
+            record = manifest.record(name)
+            if record is None:
+                raise _pure.GenerationError(f"{name} is not in {root.manifest_path}")
+            if record.tree_digest != tree:
+                raise _pure.GenerationError(
+                    f"{name} on disk ({tree[:12]}) differs from the manifest"
+                    f" ({record.tree_digest[:12]}); not marking it used"
+                )
+        if not marker.exists():
             body = {
                 "format": _USED_FORMAT,
                 "name": name,
@@ -451,22 +479,12 @@ def mark_used(out_root: str | os.PathLike[str], name: str, *, note: str = "") ->
             root.used.mkdir(parents=True, exist_ok=True)
             _write_file(marker, canonical_json(body) + b"\n", FILE_MODE)
             fsync_directory(root.used)
-        if root.manifest_path.exists():
-            manifest = load_manifest(root.manifest_path)
-            record = manifest.record(name)
-            if record is None:
-                raise _pure.GenerationError(f"{name} is not in {root.manifest_path}")
-            if record.tree_digest != tree:
-                raise _pure.GenerationError(
-                    f"{name} on disk ({tree[:12]}) differs from the manifest"
-                    f" ({record.tree_digest[:12]}); not marking the manifest"
-                )
-            if not record.used:
-                updated = manifest.with_changes(
-                    instances=[
-                        r.model_copy(update={"used": True}) if r.name == name else r
-                        for r in manifest.instances
-                    ]
-                )
-                save_manifest(updated, root.manifest_path)
+        if manifest is not None and record is not None and not record.used:
+            updated = manifest.with_changes(
+                instances=[
+                    r.model_copy(update={"used": True}) if r.name == name else r
+                    for r in manifest.instances
+                ]
+            )
+            save_manifest(updated, root.manifest_path)
         return marker

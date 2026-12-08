@@ -178,8 +178,11 @@ def test_only_the_whitelisted_factors_of_the_metadata_are_copied(tmp_path: Path)
     }
     assert "secret_note" not in metadata and "secret_key" not in metadata
     assert "generator" not in metadata
+    # arm = "clean" names the role whatever correction_required says (review M4-10), as in the
+    # pair-level analysis (cli.pairs.is_clean_arm)
+    assert task_role(metadata) == "clean"
     assert (
-        task_role(metadata) == "correction"
+        task_role({"correction_required": True}) == "correction"
         and task_role({"correction_required": False}) == "control"
     )
     assert task_role({}) is None and task_metadata(tmp_path / "missing") == {}

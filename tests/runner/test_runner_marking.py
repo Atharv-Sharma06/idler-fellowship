@@ -300,7 +300,7 @@ def test_an_instance_changed_after_the_snapshot_is_not_marked(
     )  # snapshots taken, nothing launched or marked
     assert not (out_root / "used").exists()
     (instances[0] / "instruction.md").write_text("changed after the run started\n")
-    with pytest.raises(InstanceMarkError, match="differs from the snapshot"):
+    with pytest.raises(InstanceMarkError, match="is not the expected tree"):
         run(spec, run_dir=run_dir, settings=settings, launcher=_refused_launch, sweeper=no_sweep)
     assert not is_used(out_root, instances[0].name)
 

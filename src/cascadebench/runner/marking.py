@@ -11,10 +11,12 @@ Rules (fail closed):
 * Only a run that is **paid** (any ``direct`` or ``gateway`` condition) or declares
   ``preregistered = true`` marks anything; a free run that is not preregistered (a local-model
   rehearsal, an oracle check), a dry run, a plan and an estimate never do.
-* Every task of the run is handled, not only the next batch's.  A *generated* instance (its
-  ``task.toml`` has ``[metadata.generator]``) must sit in an output root (``<root>/tasks/<name>``)
-  and its directory must still hold exactly the bytes of the run's snapshot; it is then marked.
-  Marking twice is harmless (resume).  A task that is not a generated instance (a hand-written
+* Every task of the run is handled, not only the next batch's.  A *generated* instance (the
+  ``task.toml`` of the run's **snapshot** has ``[metadata.generator]``; the source is never asked,
+  it may have changed since) must sit in an output root (``<root>/tasks/<name>``) and its directory
+  must still hold exactly the bytes of the snapshot.  The writer checks that, with one tree digest
+  computed under the output root's lock, and publishes the marker (and the manifest's ``used``) in
+  the same locked section, or refuses and writes nothing.  Marking twice is harmless (resume).  A task that is not a generated instance (a hand-written
   smoke or calibration task) has no output root and nothing to mark; it is listed as such.
 * Anything else raises :class:`InstanceMarkError` and the run stops before anything is launched
   or spent: an instance that cannot be shown to be marked must not be run for a result.
@@ -28,8 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from cascadebench.hashing import hash_tree
-from cascadebench.runner.snapshot import SNAPSHOT_IGNORE, TaskSnapshot
+from cascadebench.runner.snapshot import TaskSnapshot
 from cascadebench.runner.spec import ExperimentSpec
 
 __all__ = [
@@ -94,7 +95,8 @@ def mark_run_instances(spec: ExperimentSpec, snapshots: Sequence[TaskSnapshot]) 
     reason = mark_reason(spec)
     if reason is None:
         raise ValueError("this run marks nothing (neither paid nor preregistered)")
-    from cascadebench.generate import GenerationError, mark_used
+    # Through the package attribute, at call time: one function, the writer's, marks.
+    import cascadebench.generate as generation
 
     marked: list[dict[str, str]] = []
     not_generated: list[str] = []
@@ -102,14 +104,10 @@ def mark_run_instances(spec: ExperimentSpec, snapshots: Sequence[TaskSnapshot]) 
     note = f"used by experiment {spec.name} ({reason}); marked by the runner when the run started"
     for snap in snapshots:
         source = snap.source
-        if not source.is_dir():
-            problems.append(
-                f"{snap.dir_name}: its task directory {source} is gone, so the instance cannot be"
-                " marked used"
-            )
-            continue
+        # Whether the task is a generated instance is read from the snapshot, the immutable
+        # bytes the run executes, never from the source, which may have changed since (M4-06).
         try:
-            generator = _generator(source)
+            generator = _generator(snap.path)
         except InstanceMarkError as exc:
             problems.append(f"{snap.dir_name}: {exc}")
             continue
@@ -122,16 +120,20 @@ def mark_run_instances(spec: ExperimentSpec, snapshots: Sequence[TaskSnapshot]) 
                 f" (<root>/{_TASKS_DIR}/<instance>); its used-marker has no place"
             )
             continue
-        if hash_tree(source, ignore=SNAPSHOT_IGNORE).digest != snap.digest:
+        if not source.is_dir():
             problems.append(
-                f"{snap.dir_name}: the instance on disk differs from the snapshot this run executes"
-                " (it changed after the run started); refusing to mark other bytes than were run"
+                f"{snap.dir_name}: its task directory {source} is gone, so the instance cannot be"
+                " marked used"
             )
             continue
         out_root = source.parent.parent
         try:
-            marker = mark_used(out_root, source.name, note=note)
-        except (GenerationError, OSError, ValueError) as exc:
+            # The writer compares the source with the snapshot's digest under the root's lock
+            # and publishes the marker in the same locked section, or refuses and writes nothing.
+            marker = generation.mark_used(
+                out_root, source.name, note=note, expected_digest=snap.digest
+            )
+        except (generation.GenerationError, OSError, ValueError) as exc:
             problems.append(f"{snap.dir_name}: {type(exc).__name__}: {exc}")
             continue
         marked.append({"task": snap.dir_name, "out_root": str(out_root), "marker": str(marker)})

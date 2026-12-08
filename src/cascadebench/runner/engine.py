@@ -1948,6 +1948,10 @@ def _emit_stop(events: EventLog, stops: Sequence[Mapping[str, Any]], message: st
         events.emit("run.human_stop", stops=list(human), message=message)
 
 
+class _DiskTripped(Exception):
+    """The free-space watch tripped between planning a batch and claiming its units."""
+
+
 def _disk_stop(
     disk: DiskWatch,
     events: EventLog,
@@ -2113,6 +2117,9 @@ def _run_batches(
             events.emit("run.backoff", seconds=round(seconds, 3), units=len(waiting))
             say(f"{len(waiting)} unit(s) wait {seconds:.0f} s before their retry (backoff)")
             if _wait(stop, watch, seconds):
+                # The watch may have woken the wait: a disk stop keeps its own report (M4-08).
+                if disk.tripped:
+                    return _disk_stop(disk, events, say, disk.shortages, during_batch=False)
                 return "stop requested"
             continue
         # Free space before every batch (5.6): below the floor nothing is reserved or launched.
@@ -2121,6 +2128,9 @@ def _run_batches(
             return _disk_stop(disk, events, say, shortages, during_batch=False)
         batch = plan_batches(ready, batch_size=spec.batch_size)[0]
         gateway_report, problem = _check_routes(spec, batch, checks=checks, ledger=ledger)
+        if disk.tripped:
+            # The watch tripped while the routes were checked: nothing is reserved or claimed.
+            return _disk_stop(disk, events, say, disk.shortages, during_batch=False)
         if problem is not None:
             events.emit("route.unavailable", problem=problem)
             say(f"stopping before the next batch: {problem}")
@@ -2169,27 +2179,33 @@ def _run_batches(
                 )
                 say(message)
                 return message
-        report, outcome = _launch_batch(
-            batch,
-            spec=spec,
-            paths=paths,
-            journal=journal,
-            events=events,
-            ledger=ledger,
-            cost_model=cost_model,
-            units=by_id,
-            n=n,
-            overlay=overlay,
-            host_refs=host_refs,
-            overlay_refs=overlay_refs,
-            launcher=launcher,
-            stop=stop,
-            say=say,
-            checks=checks,
-            gateway_report=gateway_report,
-            local_records=local_records,
-            before_launch=mark_once,
-        )
+        if disk.tripped:
+            return _disk_stop(disk, events, say, disk.shortages, during_batch=False)
+        try:
+            report, outcome = _launch_batch(
+                batch,
+                spec=spec,
+                paths=paths,
+                journal=journal,
+                events=events,
+                ledger=ledger,
+                cost_model=cost_model,
+                units=by_id,
+                n=n,
+                overlay=overlay,
+                host_refs=host_refs,
+                overlay_refs=overlay_refs,
+                launcher=launcher,
+                stop=stop,
+                say=say,
+                checks=checks,
+                gateway_report=gateway_report,
+                local_records=local_records,
+                before_launch=mark_once,
+                disk=disk,
+            )
+        except _DiskTripped:
+            return _disk_stop(disk, events, say, disk.shortages, during_batch=False)
         launched += 1
         reports.append(report)
         _write_results(paths, spec, units, journal.state())
@@ -2551,6 +2567,7 @@ def _launch_batch(
     gateway_report: GatewayReport | None,
     local_records: Mapping[str, Mapping[str, Any]],
     before_launch: Callable[[], None] | None = None,
+    disk: DiskWatch | None = None,
 ) -> tuple[BatchReport, JobOutcome | None]:
     seq = (_batch_seqs(paths) or [0])[-1] + 1
     job_name = _job_name(spec, seq)
@@ -2586,22 +2603,30 @@ def _launch_batch(
         ledger=ledger,
         cost_model=cost_model,
     )
+
+    def refuse_after_gate(why: str) -> None:
+        # Nothing was claimed or launched: hand back the reservation the gate just made (direct
+        # route) and close the batch as refused.
+        if permit is not None and ledger is not None:
+            ledger.release(experiment=spec.name, units=list(keys.values()), reason=why)
+        _close(paths, manifest, "refused", refusal=[why])
+
     if before_launch is not None:
         # Marking the instances used (R-7): after the gates, before any unit is claimed or any
-        # trial launched.  A failure stops the run with nothing spent: the reservation the gate
-        # just made (direct route) is handed back and the batch is closed as refused.
+        # trial launched.  A failure stops the run with nothing spent.
         try:
             before_launch()
         except InstanceMarkError as exc:
-            if permit is not None and ledger is not None:
-                ledger.release(
-                    experiment=spec.name,
-                    units=list(keys.values()),
-                    reason="the run's instances could not be marked used; nothing was launched",
-                )
-            _close(paths, manifest, "refused", refusal=[str(exc)])
+            refuse_after_gate(
+                f"the run's instances could not be marked used; nothing was launched: {exc}"
+            )
             events.emit("instances.mark_failed", job=job_name, error=str(exc))
             raise
+    if disk is not None and disk.tripped:
+        # The free-space watch tripped after the batch was planned (route checks, gates,
+        # marking): no unit is claimed and nothing is launched (M4-08).
+        refuse_after_gate("disk space low: the free-space watch tripped before the launch")
+        raise _DiskTripped
     agents = _agents(spec, batch, caps)
     job = _job_spec(
         spec, batch, agents, job_name=job_name, jobs_dir=paths.jobs, n_concurrent=n, overlay=overlay
@@ -2621,6 +2646,9 @@ def _launch_batch(
         c: dict(local_records[c]) for c in batch.conditions if c in local_records
     }
     write_json_atomic(paths.batch_manifest(job_name), manifest)
+    if disk is not None and disk.tripped:
+        refuse_after_gate("disk space low: the free-space watch tripped before the launch")
+        raise _DiskTripped
     for unit in batch.units:
         journal.claim(unit.unit_id)
     manifest["state"] = "launched"

@@ -190,3 +190,27 @@ def test_cb_analyze_with_a_preregistration_evaluates_the_same_claims_with_the_cl
     assert doc2["pair_report"]["claims"]["evaluated"] is True
     assert doc3["pair_report"]["claims"] == doc2["pair_report"]["claims"]
     assert without(doc3["pair_report"]) == without(doc2["pair_report"])
+
+
+# --------------------------------------------------------------------------- review M4-10
+
+
+def test_the_standalone_taxonomy_keeps_clean_trials_out_of_the_controls() -> None:
+    from cascadebench.cli.failures import classify_failure, failure_taxonomy
+
+    clean = clean_rows("local-qwen", {0: [0.0, 1.0]})
+    clean[0]["science_components"] = {"README.md": {"affected": False, "correct": False}}
+    assert classify_failure(clean[0]).arm == "clean"
+    taxonomy = failure_taxonomy(clean + pair_rows("local-qwen", all_pass(1)))
+    arms = taxonomy["by_condition"]["local-qwen"]
+    assert arms["clean"]["failed"] == 1 and arms["clean"]["successes"] == 1
+    assert arms["control"]["failed"] == 0 and arms["control"]["successes"] == 3
+
+
+def test_the_runner_row_role_of_a_clean_task_is_clean() -> None:
+    from cascadebench.runner.science import task_role
+
+    assert task_role({"arm": "clean", "correction_required": False}) == "clean"
+    assert task_role({"arm": "control", "correction_required": False}) == "control"
+    assert task_role({"correction_required": True}) == "correction"
+    assert task_role({}) is None
