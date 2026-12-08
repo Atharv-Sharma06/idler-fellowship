@@ -714,6 +714,7 @@ Expect (rehearsal text; the names are the rehearsal's): the plan, the gateway es
 ```
 This launches PAID trials of 'pilot-1' through the gateway; upper estimate ... USD, checked against the authorization only: the runner reserves nothing, the gateway reserves every request itself against its ceiling.
 To confirm, type the experiment name exactly (pilot-1) and press Enter: pilot-1
+[01:08:41] marked 2 instance(s) used (paid run)
 [01:08:41] batch pilot-1-b0001: 2 task(s) x 3 condition(s), -n 2
 ...
 INCOMPLETE (max_batches=1 reached); continue with: cb resume jobs/pilot-1        (exit 4)
@@ -721,6 +722,11 @@ INCOMPLETE (max_batches=1 reached); continue with: cb resume jobs/pilot-1       
 (The rehearsal printed `reserved upper estimate ... USD.` here, which was wrong for the gateway route: the runner reserves nothing, the gateway reserves per request; the figure is only the authorization-headroom check. Fixed, section 11 item 7: the direct route keeps `reserved upper estimate` because it does reserve, and what must be typed is the same on both.) The run directory is
 `jobs/pilot-1/`. If it is refused: `refused: experiment ... give --ledger PATH` (exit 3, no ledger), `refused: standard input is not a terminal` (exit 3: not a terminal), `refused: gateway setup: ...`,
 `refused: budget gate: WOULD REFUSE: ...` (exit 3, nothing written) or `INCOMPLETE (gateway not available: ...)` (exit 4): read the text, fix the cause, never lower a rail.
+(The `marked ... used` line is not in the rehearsal's text: it was added on 2026-12-08, `docs/RUNNER.md` 7.6. The runner marks **every** generated instance of the pilot used, in its output root, after the first batch passed the
+budget gates and before anything is launched or spent; nobody marks instances by hand any more, and B07 then finds them marked. `refused: used-markers: ...` (exit 3, nothing launched or spent) means an instance is outside its
+output root, changed since the run's snapshot, or is already marked with other bytes: never regenerate or edit a pilot instance; find out what changed.)
+(Free disk space: no batch starts, and a running one is stopped as by `cb stop`, while the run directory's file system or `/mnt/c` has less than `[limits] min_free_disk_gib` free, default 20 GiB (`docs/RUNNER.md` 5.6): the run
+ends with exit 5, `STOPPED, DISK SPACE LOW (disk space low: ...)`. Check `df -h . /mnt/c` before 4.8.)
 STOP if: any refusal you do not understand; the confirmation is typed by anyone but the OWNER.
 
 **4.9 Review the first batch before more money is spent.** ASSISTANT, with the OWNER told the numbers. Do:
@@ -812,6 +818,8 @@ Do: the OWNER reads the Console. If the workspace limit (17 USD) is reached whil
   A difference that is a recovered dead session (5.7) or an adjustment is explained: say which. Otherwise treat as 5.9.
 * **Key suspected leaked** (it appeared anywhere it should not, or the Console shows usage nobody made): 5.9.
 * **Docker, disk or memory trouble**: the runner stops by itself after `limits.max_infra_batches` (3) batches that ended only in infrastructure failures; `cb doctor`, free space, then resume.
+  Low disk space stops it on its own, before or during a batch (exit 5, `disk space low: ...`, event `run.disk_stop`; the in-flight paid trials are cancelled as on `cb stop` and count as paid failures, 5.2): free space
+  (`docker system df`, `cb cleanup`), tell the OWNER, and let the OWNER type `cb resume`. Never lower `min_free_disk_gib` to go on.
 * **The month ends within two days**: stop between batches; the Console limit resets on the 1st.
 * **A blocked batch or `stop for a person`** (a trial that cannot be attributed to a unit; an artifact error nobody classified): only the OWNER resolves it (`docs/RUNNER.md` 4.1 and `docs/ERROR_POLICY.md` 7); the ASSISTANT never decides it.
 

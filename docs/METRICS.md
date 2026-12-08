@@ -1130,7 +1130,8 @@ implements P2, P4, P5, P8, P9, P11 and P18 of
 3.4, 5, 6 and 9). Code: `src/cascadebench/cli/pairs.py` (cells, policies, estimates, J, the profile),
 `failures.py` (the classes), `prereg.py` (the file), `claims.py` (the rules), `pairreport.py` and
 `pairrender.py` (assembly and text). Tests: `tests/cli/test_cli_pairs.py`, `test_cli_failures.py`,
-`test_cli_prereg.py`, `test_cli_claims.py`, `test_cli_pair_report.py`. Everything is a pure function
+`test_cli_prereg.py`, `test_cli_claims.py`, `test_cli_pair_report.py`, `test_cli_pairs_clean_arm.py`.
+Everything is a pure function
 of the rows of `results.jsonl` (and of `plan.json` and `journal.jsonl` for the unit accounting): no
 model, no clock, no network.
 
@@ -1153,6 +1154,22 @@ pair with two tasks in one arm, are *malformed*: they are left out of the pair-l
 listed in the configuration block with the number of their rows (never silently dropped). A *cell*
 is one (condition, pair, arm); each condition (a model, `oracle`, `nop`, a scripted policy) has its
 own cells and local and API conditions are never compared.
+
+**The clean arm is not part of a pair** (`docs/DECISIONS.md` D-06 and R-2). A task with
+`task_metadata.arm = "clean"` (the instance without the fault and without a review,
+`docs/ENGINE_DESIGN.md`) shares the `matched_pair` of its correction and control tasks and records
+`correction_required = false`, so before 2026-12-08 it was read as a second control and the whole pair
+became malformed. Its rows are now taken out **before anything is paired, counted or classified**: they
+never form a cell, never count as unpaired, excluded or outside the pairs, and enter no failure class,
+diagnostic, ladder, cost line, denominator policy or claim. Every section of the report of a results file
+that holds all three arms is therefore identical to the report of the same file without the clean rows
+(`tests/cli/test_cli_pairs_clean_arm.py` checks it for the JSON, the text and the claim checks). The
+clean arm gets one block of its own, last ([14], JSON `clean_arm`): per condition its route and model
+kind, the clean instances and pairs it ran, attempts, valid attempts, strict passes, valid failures and
+rows that are not valid. It is **descriptive only**: counts, no rate, no interval, no test, never pooled
+with or compared to the other arms. A task whose rows say clean in some rows and not in others is
+conflicting metadata (malformed, listed). In the scientific diagnostics (section 8) the clean arm is a
+role of its own (`roles.clean`), never part of `roles.control`.
 
 **Valid attempt, success.** A row is a *valid attempt* when the runner accepted it (`valid` is true)
 and it has a finite numeric `reward`: the rule of the existing analysis. A graded failure is valid:
@@ -1402,14 +1419,16 @@ raw-data flag counts), (8) the trivial-policy ladder (the model-free conditions;
 1 and 1 and `nop` 0 and 1 or the batch is `INVALID BATCH (P14)`; other free conditions have no fixed
 expectation), (9) cost and time (from the existing diagnostics block, over both arms), (10) both
 denominator policies side by side with the change, (11) the claim checks, (12) limitations, (13)
-what is not claimed.
+what is not claimed, and, only when the run has clean-arm rows, (14) the clean arm (descriptive
+counts, 11.1).
 
 `analysis.json` keeps every existing key and `format` stays `cascadebench.cli.analyze/1`: the change
 is **additive** and only for runs with matched pairs or `--prereg`. New top-level keys:
 `preregistration` (`status` `preregistered` or `exploratory`, `file`, `sha256`, `values`,
 `deviations`, `note`) and `pair_report` (`format` `cascadebench.cli.pair-report/1`, `sections`,
 `configuration`, `trial_accounting`, `arms`, `profile`, `failure_classes`, `diagnostics`, `ladder`,
-`cost_and_time`, `denominator_policies`, `claims`, `limitations`, `not_claimed`; `failure_classes`
+`cost_and_time`, `denominator_policies`, `claims`, `limitations`, `not_claimed`, `clean_arm` (`null`
+without clean-arm rows; else `reading`, `tasks` and `by_condition` with the counts of 11.1); `failure_classes`
 carries its own `format` `cascadebench.cli.failures/1`). Per condition `arms` and `profile` hold both
 policies (`exclude`, `count_as_zero`); `profile[...]["per_pair"]` lists every pair with each arm's
 valid and counted attempts, successes, rate and pass, fail or tie. Every number is finite or
@@ -1429,6 +1448,7 @@ only when `plan.json` names them.
 | no matched pair in the run | no pair report; with `--prereg`, claims `NOT EVALUABLE` |
 | rows of two model kinds | each condition on its own, grouped by kind in the notes; claim (c) between kinds `NOT EVALUABLE` |
 | malformed pair, conflicting metadata | left out and listed (`configuration.problems`); rows counted outside the pairs |
+| clean-arm rows (`task_metadata.arm = "clean"`) | never in a pair; every other section unchanged; counted in `clean_arm` only (11.1) |
 | no `plan.json` | the spec's K on every task of every condition with a row; stops cannot be told from absent |
 | no readable `journal.jsonl` | `budget-stopped` and `human-stopped` are `n/a` (`null`), never 0 |
 | `min_valid_attempts` above the planned attempts | note "no cell can be analysable"; every cell unresolved |

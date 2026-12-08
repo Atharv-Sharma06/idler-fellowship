@@ -133,13 +133,16 @@ A comparison is `degenerate`, with `degenerate_reason`, when:
 For runs whose tasks carry matched pairs, `cb analyze` adds a pair-level report
 (`docs/METRICS.md` section 11, `docs/CLI.md`). The unit of an arm is its **cell**, one
 (condition, pair, arm), whose attempts are averaged first; the pair is the unit of every joint
-outcome; the arms are never pooled or differenced. It calls the functions above and adds no
-estimator. Which interval is used where:
+outcome; the arms are never pooled or differenced. A pair is the correction task and its control
+only: a clean-arm task of the same pair (`task_metadata.arm = "clean"`) never enters it and is
+reported apart as counts, with no interval and no test (`docs/METRICS.md` 11.1). It calls the
+functions above and adds no estimator. Which interval is used where:
 
 | Quantity | Interval or test | Function |
 |---|---|---|
 | mean over pairs of the per-pair success rate, per (condition, arm) | Wilson interval on the effective sample size from the pair-level standard error (never a t interval for a rate) | `condition_mean` (`wilson_effective_interval`) |
 | pair-level joint success | none (descriptive) | - |
+| clean arm, per condition: instances, attempts, passes | none (counts only, never compared) | - |
 | Youden-type index J = mean(c) + mean(k) - 1 | t interval on the per-pair values c + k - 1, exact two-sided sign-flip test (Monte Carlo above 40 non-zero values), flagged degenerate when all values are equal | `paired_diff_ci`, `sign_flip_pvalue` |
 | difference between two conditions on their shared pairs (claim c) | t interval of the per-pair differences, flagged degenerate; compared with the minimum detectable difference of the design | `paired_diff_ci`, `se_diff_paired`, `mde_from_se` |
 | any bootstrap | not computed (P9: not below about 20 pairs; none is offered) | - |

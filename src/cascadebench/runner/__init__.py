@@ -16,6 +16,10 @@ Entry points (no CLI framework here; ``cb`` will wrap these):
 * :func:`request_stop`: ask the runner working on a run directory to stop
   gracefully (a stop file it polls); :func:`lock_owner`: its pid and session.
 
+A paid or preregistered run marks its generated instances used before it launches anything
+(:mod:`cascadebench.runner.marking`), and every real run stops, resumably, when free disk space
+falls below ``limits.min_free_disk_gib`` (:mod:`cascadebench.runner.diskwatch`).
+
 Every condition has a route (``free``, ``direct``, ``local``, ``gateway``); a local condition
 runs only if its model server answers, a gateway condition only through the spend-bounding
 gateway.  The errored-trial policy (infrastructure failures retried under a bounded, explicit
@@ -27,6 +31,7 @@ Design and semantics: ``docs/RUNNER.md``.  The layer below is
 
 from __future__ import annotations
 
+from cascadebench.runner.diskwatch import DISK_STOP_PREFIX, DiskShortage, DiskSpace
 from cascadebench.runner.engine import (
     STOP_POLL_S,
     BatchReport,
@@ -66,6 +71,7 @@ from cascadebench.runner.gateway_client import (
 )
 from cascadebench.runner.layout import RunLockedError, RunPaths, lock_owner
 from cascadebench.runner.localmodel import capture_local_record, compare_records
+from cascadebench.runner.marking import InstanceMarkError, MarkReport, mark_run_instances
 from cascadebench.runner.planning import BatchPlan, Unit, make_units, plan_batches
 from cascadebench.runner.preflight import RouteChecks, RoutePreflightError
 from cascadebench.runner.reconcile import (
@@ -105,6 +111,7 @@ from cascadebench.runner.spec import (
 
 __all__ = [
     "BASE_MTIME_NS",
+    "DISK_STOP_PREFIX",
     "SNAPSHOT_IGNORE",
     "STOP_POLL_S",
     "UNRESOLVED_INFRA",
@@ -113,6 +120,8 @@ __all__ = [
     "ConditionSpec",
     "CostAssumption",
     "CostLine",
+    "DiskShortage",
+    "DiskSpace",
     "EstimateInputs",
     "ExperimentPlan",
     "ExperimentSpec",
@@ -121,6 +130,8 @@ __all__ = [
     "GatewaySetupError",
     "GatewayUnavailable",
     "HarborJobAbortedError",
+    "InstanceMarkError",
+    "MarkReport",
     "ModelInfoSpec",
     "NoProgressError",
     "PackageGatewayClient",
@@ -157,6 +168,7 @@ __all__ = [
     "load_spec",
     "lock_owner",
     "make_units",
+    "mark_run_instances",
     "normalise_mtimes",
     "plan",
     "plan_batches",

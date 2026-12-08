@@ -175,7 +175,9 @@ existed keep their hash.
 | `limits.halt_factor` | `"2"` | halting rule: stop paid batches when actual spend of finished paid trials > factor x their expected cost (7.2) |
 | `limits.halt_min_completed` | 3 | the halting rule applies once this many paid trials have a booked cost |
 | `limits.max_no_progress_batches` | 2 | stop after this many consecutive batches without a trial result (5.4) |
+| `limits.min_free_disk_gib` | 20 (a proposal) | no batch starts, and a running one is stopped, while the run directory's file system or the Windows drive at `/mnt/c` has less free space (5.6) |
 | `env_allow` | `[]` | env-file names that reach Harbor besides each paid condition's `api_key_name` (7.1) |
+| `preregistered` | `false` | the run's results are reported under a preregistration: it marks its instances used like a paid run (7.6); part of `spec_hash` when true |
 `install_signal_handlers=True` turns Ctrl-C/SIGTERM into a graceful stop (main thread only);
 `stop_event` does the same programmatically. `max_batches` bounds one invocation.
 
@@ -417,6 +419,11 @@ ended with exactly one accepted result and no Compose project was left (`tests/r
   usable: a local condition needs its model server to answer, a gateway condition a running,
   not-halted gateway for this ledger and experiment. If not, the run stops (`stop_reason` names
   the problem, event `route.unavailable`) before anything is reserved, claimed or launched.
+* **Disk space low** (5.6). Free space below `limits.min_free_disk_gib` before a batch (nothing is
+  reserved, claimed or launched) or while one runs (the watch sets the stop event: the batch gets one
+  SIGINT and is reconciled exactly as on `request_stop`) ends the invocation with `stop_reason`
+  starting `disk space low:`, `RunReport.disk_stop` naming the file systems, and the event
+  `run.disk_stop`; `cb run` exits 5. `resume()` continues once there is room.
 * **Infrastructure streak.** After `limits.max_infra_batches` (default 3) consecutive batches in
   which every trial that produced a result ended in an infrastructure failure, the run stops
   (event `run.infra_halt`): something systemic is down.
@@ -437,6 +444,50 @@ recorded in each batch manifest and can differ between invocations. A condition'
 `n_concurrent_agents` caps only the agent phase (the relevant knob for API rate limits,
 agents.md 10.4) and is clamped to the batch's `-n` (Harbor refuses a larger value). Two runners on
 different run directories share no concurrency budget: Harbor has no cross-process coordination.
+
+### 5.6 Free disk space (`cascadebench.runner.diskwatch`)
+
+The isolation overlay bounds processes, open files, file size (256 MiB) and swap, but not disk: many
+256 MiB files can fill the disk until the agent timeout (`docs/ISOLATION.md`, `docs/DECISIONS.md`
+R-1). Every real invocation (never a dry run, a plan or an estimate) therefore reads the free space
+of two file systems:
+
+* the one that holds the run directory (Harbor's job directories, logs, collected artifacts), and
+* the Windows drive mounted at `/mnt/c`, when it exists. Both WSL virtual disks, this distribution's
+  and Docker Desktop's (which holds the containers' writable layers, where a runaway agent writes),
+  grow on that drive, while `df` inside WSL keeps showing the virtual disk's own, much larger, free
+  space. On this workstation the run directory's file system reported 908 GiB free and `/mnt/c`
+  651 GiB on 2026-12-08.
+
+**Before every batch** (the first included), after the backoff and before the route checks, the
+budget gates and the batch manifest: if a file system has less than `limits.min_free_disk_gib` free,
+or its free space cannot be read (fail closed), the run stops; nothing is reserved, claimed or
+launched. **While a batch runs**, a watch thread reads both every 5 s (`DiskSpace.poll_s`); below the
+floor it sets the run's stop event, so the batch is stopped exactly as `request_stop` stops it: one
+SIGINT to Harbor, the in-flight trials end `CancelledError`, the batch is reconciled and closed, and
+every trial that finished keeps its result (free cancelled units are re-run as interruptions, paid
+ones within `retry.max_paid_reruns`, 5.2). Either way the invocation ends as a stop, not an exception:
+`stop_reason` starts `disk space low:` and names each file system with its free space, the floor and
+whether a batch was running; `RunReport.disk_stop` lists them; the event `run.disk_stop` records them;
+`cb run` / `cb resume` exit **5** (`docs/CLI.md`). After space is freed, `resume()` continues. The
+floor is a `[limits]` field: not part of `spec_hash`, changeable for an existing run directory like
+the other limits (event `spec.limits_changed`).
+
+**The default, 20 GiB, is a proposal** for the owner to confirm or replace before an unattended run.
+The reasoning: (1) the watch reacts only at its next reading, and Harbor's teardown after the SIGINT
+takes up to a few seconds per trial, so the floor must absorb what the running trials write in that
+window; a container writing at about 1 GiB/s (a fast NVMe disk) can add about 5 GiB per trial in one
+5 s interval, so 2 to 4 trials (the pilot's concurrency) can add 10 to 20 GiB in the worst case; (2)
+a task's image build and Docker's build cache need a few GiB of their own; (3) Windows itself
+misbehaves on a nearly full system drive (updates, the page file, the WSL disks' own growth).
+`cb doctor` fails below 5 GiB and warns below 50 GiB on the repository's file system; 20 GiB sits
+between them. The number has not been measured against a real runaway trial; the tests use a fake
+reader and never fill a disk.
+
+What it does not do: it does not bound the disk of a single trial or give space back (a WSL virtual
+disk does not shrink by itself when files are deleted; reclaiming it is a manual step); it watches
+`/mnt/c` only, so a Docker disk image moved to another Windows drive is not watched; a burst that
+writes more than the margin within one reading interval can still fill the disk.
 
 ## 6. Outputs
 
@@ -508,7 +559,8 @@ Events (`events.jsonl`): `run.start`, `spec.limits_changed`, `snapshot.ready`,
 `batch.refused`, `budget.refused`, `budget.reserved`, `budget.settled`, `budget.released`,
 `budget.duplicate_booked`, `budget.discard_booked`, `budget.halted`, `batch.end`,
 `batch.timeout`, `recover.harbor_still_running`, `recover.sweep`, `batch.recovered`,
-`batch.resolved`, `run.aborted`, `run.unbalanced`, `run.stop_requested`, `run.end`.
+`batch.resolved`, `run.aborted`, `run.unbalanced`, `run.stop_requested`, `run.disk_stop` (5.6),
+`instances.marked_used`, `instances.mark_failed` (7.6), `run.end`.
 
 ## 7. Routes and paid runs
 
@@ -879,6 +931,41 @@ gateway would read its trials' session ids as continuations of another trial's).
   real status document, configuration and estimate on temporary files, a fake gateway client for the
   control loop, and the refusal texts that the gateway's own code builds.
 
+### 7.6 Used instances (`cascadebench.runner.marking`)
+
+The generation framework makes an instance immutable once it is marked used (`used/<instance>.json`
+in its output root, and `used` in the root's manifest; `cb generate mark-used`): the writer then
+refuses to regenerate it with different bytes, even with `regenerate=True`, and recreates a deleted
+one only byte-identical. A result is only reportable if the task it belongs to can never silently
+change, and gate B07 (versioning and change control) fails for an instance a results file names that
+is not marked. So the runner marks:
+
+* **Which runs.** A run that is **paid** (any `direct` or `gateway` condition) or whose spec says
+  **`preregistered = true`**. A free run that is not preregistered (a local-model rehearsal, an oracle
+  check), `run(dry_run=True)`, `plan`, `estimate_inputs` and `cb budget estimate` mark nothing.
+* **What.** Every task of the run, not only the next batch's: each *generated* instance (its
+  `task.toml` has `[metadata.generator]`) is marked in its output root (`<root>/tasks/<instance>`)
+  with the note `used by experiment <name> (<paid|preregistered>); marked by the runner when the run
+  started` (no path: markers may be published). A hand-written task (no generator metadata: a smoke,
+  profiling or calibration task) has nothing to mark and is listed as such in the event.
+* **When.** Once per invocation, inside the launch of the invocation's first batch: after the batch
+  passed the budget gates (the gateway route's read-only authorization and ceiling check; the direct
+  route's authorization and reservation) and before any unit is claimed or any trial launched. The
+  event `instances.marked_used` (reason, the marked instances with their output root and marker, the
+  tasks that are not generated) precedes `batch.launch`. Marking is idempotent: a resumed run marks
+  again and nothing changes.
+* **Fail closed.** The run stops with `InstanceMarkError` (`cb run`: refused, exit 3) before anything
+  is claimed, launched or spent when a generated instance is outside an output root, its directory is
+  gone, its bytes differ from the snapshot the run executes (it changed after the run started), or the
+  writer refuses (it is marked with other bytes, or differs from its manifest). The batch is closed as
+  `refused`, a reservation the direct route's gate had just made is released, and the event
+  `instances.mark_failed` holds the reasons.
+
+On the direct route the authorization check and the reservation are one step, so a run that cannot
+mark has reserved and released (both on the ledger, no spend). The tests are
+`tests/runner/test_runner_marking.py` (with real generated instances of a test family; the writer's
+own refusals are `tests/generate/test_generate_writer.py`).
+
 ## 8. Tests
 
 ```bash
@@ -930,6 +1017,12 @@ ruff check src/cascadebench/harbor src/cascadebench/runner tests/harbor tests/ru
 * `tests/runner/test_runner_fix3.py`: paid retry limits, no-progress stop, duplicate booking,
   unbalanced blocks and `plan.json`, host-interpolation refusal, the env allow-list, blocked-batch
   resolution, the halting rule, the spec hash, `request_stop` and `lock_owner`.
+* `tests/runner/test_runner_diskwatch.py`: the free-space floor (5.6) with a fake reader: the spec
+  field, both file systems, an unreadable one, the check before a batch, the watch stopping a running
+  batch with no result lost and resume afterwards, the CLI's exit code 5. `tests/conftest.py` gives
+  every other test an ample fake free space (a test must not depend on how full the machine is;
+  `/tmp` here is a 20 GiB tmpfs), and a test that runs the runner in a subprocess passes its own
+  reader. `tests/runner/test_runner_marking.py`: used instances (7.6).
 
 ## 9. Known limitations
 
@@ -956,6 +1049,9 @@ ruff check src/cascadebench/harbor src/cascadebench/runner tests/harbor tests/ru
 * A batch is a synchronisation point: the next batch starts when the slowest trial of the current
   one ends, so small `batch_size` values waste concurrency.
 * A spec cannot be changed for an existing run directory (no "extend"); start a new run directory.
+* The free-space floor (5.6) is a proposal that no real runaway trial has tested; the watch reads
+  every 5 s, so a faster burst can still pass the floor, and it does not watch a Docker disk image
+  on a Windows drive other than `/mnt/c`.
 * The orphan sweep relies on Harbor 0.28.0's project naming and Compose labels; re-verify on any
   Harbor upgrade. If Docker is unreachable during recovery, the sweep is skipped and reported in
   the events.

@@ -498,7 +498,7 @@ def test_spec_hash_is_unchanged_for_specs_written_before_the_new_fields(
 ) -> None:
     spec = free_spec(tasks)
     old = spec.model_dump(mode="json")
-    del old["limits"], old["env_allow"], old["retry"]["max_paid_reruns"]
+    del old["limits"], old["env_allow"], old["retry"]["max_paid_reruns"], old["preregistered"]
     # fields that were added later are not part of an old document (and stay out of the hash)
     del old["routes"]
     for name in ("backoff", "backoff_initial_s", "backoff_factor", "backoff_max_s"):

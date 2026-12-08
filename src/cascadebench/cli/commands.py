@@ -24,6 +24,7 @@ from typer.core import TyperCommand
 from cascadebench.cli import budget as budget_cli
 from cascadebench.cli._common import (
     AGENT_WARNING,
+    EXIT_DISK_LOW,
     EXIT_FAILED,
     EXIT_INCOMPLETE,
     EXIT_OK,
@@ -564,6 +565,12 @@ def _report_run(report: Any) -> int:
         echo("complete: every unit has its accepted result")
         echo(f"next: cb analyze {report.run_dir} --pair A:B")
         return EXIT_OK
+    if report.disk_stop:
+        # Its own exit code: a person must free space before `cb resume` can do anything.
+        echo(
+            f"STOPPED, DISK SPACE LOW ({report.stop_reason}); continue with: cb resume {report.run_dir}"
+        )
+        return EXIT_DISK_LOW
     echo(
         f"INCOMPLETE ({report.stop_reason or 'not finished'}); continue with: cb resume {report.run_dir}"
     )
@@ -575,6 +582,7 @@ def _run_errors(func: Callable[[], Any]) -> Any:
     from cascadebench.harbor import EnvFileError
     from cascadebench.runner import (
         GatewaySetupError,
+        InstanceMarkError,
         RoutePreflightError,
         RunLockedError,
         RunnerError,
@@ -587,6 +595,8 @@ def _run_errors(func: Callable[[], Any]) -> Any:
         return func()
     except SpendNotAuthorized as exc:
         raise Refused(f"budget gate: {exc}") from exc
+    except InstanceMarkError as exc:
+        raise Refused(f"used-markers: {exc}") from exc
     except GatewaySetupError as exc:
         raise Refused(f"gateway setup: {exc}") from exc
     except RunLockedError as exc:
@@ -633,7 +643,8 @@ def run(
     yes_i_am_the_user: Annotated[bool, typer.Option("--yes-i-am-the-user", help=_YES_HELP)] = False,
 ) -> None:
     """Run an experiment (or continue it in the same run directory). Ctrl-C or `cb stop` stops
-    gracefully; `cb resume` continues. Exit 0 complete, 4 stopped early, 3 refused."""
+    gracefully; `cb resume` continues. Exit 0 complete, 4 stopped early, 5 stopped for low disk
+    space, 3 refused."""
     from cascadebench import runner
 
     settings = load_cli_settings()
@@ -914,6 +925,7 @@ def analyze(
     from cascadebench import runner
     from cascadebench.cli.metrics import aggregate_science
     from cascadebench.cli.pairreport import build_pair_report
+    from cascadebench.cli.pairs import is_clean_arm
     from cascadebench.cli.runs import (
         ANALYSIS_FORMAT,
         SEED_NAMESPACE,
@@ -1081,7 +1093,19 @@ def analyze(
         ),
     }
     # The pair-level report (docs/METRICS.md section 11): only for runs whose tasks carry matched
-    # pairs, or with --prereg; every other run keeps exactly the document it always had.
+    # pairs, or with --prereg; every other run keeps exactly the document it always had.  Its
+    # cost and time come from the rows that can be paired: the clean arm has a block of its own
+    # and must not change any figure of the pairs (docs/DECISIONS.md R-2).
+    pair_science = document["science"]
+    if any(is_clean_arm(r) for r in records):
+        pair_science = aggregate_science(
+            [r for r in records if not is_clean_arm(r)],
+            {
+                c.id: {"route": c.effective_route, "model_kind": c.model_kind}
+                for c in spec.conditions
+            },
+            confidence=confidence,
+        )
     preregistration, pair_report = build_pair_report(
         records,
         conditions={
@@ -1096,7 +1120,7 @@ def analyze(
         confidence=confidence,
         named_pairs=pairs,
         seed=used_seed,
-        science=document["science"],
+        science=pair_science,
     )
     if pair_report is not None:
         document["preregistration"] = preregistration

@@ -19,6 +19,11 @@ restraint), so this module never pools them:
   (mean of the product of the two rates), the Youden-type index ``J = mean(c) + mean(k) - 1`` with
   the t interval and the exact sign-flip test on the per-pair values ``c_i + k_i - 1`` (flagged
   degenerate when they are all equal), and the **2 x 2 profile** of pairs.
+* The **clean arm** (``task_metadata.arm = "clean"``, docs/ENGINE_DESIGN.md: the instance without
+  the fault and without a review) is a third task of the same ``matched_pair``.  It is *not* a
+  control: its row has ``correction_required = false`` and would otherwise be read as a second
+  control of its pair.  It never enters a pair (:func:`find_pairs` sets it apart) and gets its own
+  descriptive block (:func:`clean_arm_summary`: counts only, no interval and no test).
 
 Everything here is a pure function of rows (``results.jsonl``) and counts; no model, no clock, no
 file.  Results are JSON-safe (no NaN: undefined is ``None``).
@@ -41,6 +46,8 @@ from cascadebench.stats.comparisons import MAX_EXACT_SIGN_FLIPS
 
 __all__ = [
     "ARMS",
+    "CLEAN_ARM",
+    "CLEAN_READING",
     "PASS_RULE",
     "POLICIES",
     "Cell",
@@ -49,7 +56,9 @@ __all__ = [
     "arm_of",
     "build_cells",
     "cell_counts",
+    "clean_arm_summary",
     "find_pairs",
+    "is_clean_arm",
     "is_success",
     "is_valid_attempt",
     "natural_key",
@@ -61,6 +70,14 @@ __all__ = [
 ]
 
 ARMS: Final = ("correction", "control")
+#: ``task_metadata.arm`` of the third, unpaired arm (docs/DECISIONS.md D-06 and R-2).
+CLEAN_ARM: Final = "clean"
+#: How the clean-arm block must be read; printed with it and written into the JSON.
+CLEAN_READING: Final = (
+    "descriptive only: counts of the clean arm (the instance without the fault and without a"
+    " review), per condition; no interval, no test, never pooled with or compared to the"
+    " correction and control arms, and not part of any pair"
+)
 POLICIES: Final = (PRIMARY_POLICY, SENSITIVITY_POLICY)
 
 #: How the profile calls one arm of one pair (docs/METRICS.md section 11.3).
@@ -96,8 +113,20 @@ def natural_key(text: str) -> list[Any]:
 # --------------------------------------------------------------------------- reading rows
 
 
+def is_clean_arm(row: Mapping[str, Any]) -> bool:
+    """Whether the row is a trial of a clean-arm task (``task_metadata.arm == "clean"``)."""
+    meta = row.get("task_metadata")
+    return isinstance(meta, Mapping) and meta.get("arm") == CLEAN_ARM
+
+
 def arm_of(row: Mapping[str, Any]) -> str | None:
-    """``"correction"`` or ``"control"`` from ``correction_required`` (else the row's ``role``)."""
+    """``"correction"`` or ``"control"`` from ``correction_required`` (else the row's ``role``).
+
+    ``None`` for a clean-arm row: it records ``correction_required = false`` (and the runner's
+    ``role`` says ``control``), yet it is not the control of its pair (:func:`is_clean_arm`).
+    """
+    if is_clean_arm(row):
+        return None
     meta = row.get("task_metadata")
     required = meta.get("correction_required") if isinstance(meta, Mapping) else None
     if isinstance(required, bool):
@@ -152,7 +181,9 @@ class PairStructure:
     well formed when each arm that appears has exactly one task (a pair may have a single arm).
     ``problems`` lists tasks with conflicting metadata and pairs with several tasks in one arm;
     they are left out of the pair-level analysis and reported.  ``unpaired`` are tasks without a
-    usable ``matched_pair`` or arm.
+    usable ``matched_pair`` or arm.  ``clean`` are the clean-arm tasks (:func:`is_clean_arm`):
+    never a member of a pair, never unpaired or excluded, so a results file with the clean arm
+    gives exactly the structure of the same file without it.
     """
 
     tasks: dict[str, tuple[str, str]]
@@ -160,14 +191,28 @@ class PairStructure:
     problems: list[dict[str, Any]]
     unpaired: tuple[str, ...]
     excluded: tuple[str, ...]
+    clean: tuple[str, ...] = ()
 
 
 def find_pairs(records: Sequence[Mapping[str, Any]]) -> PairStructure:
-    """Group the tasks of ``records`` into matched pairs (the same for every condition)."""
+    """Group the tasks of ``records`` into matched pairs (the same for every condition).
+
+    Clean-arm rows are set apart first (``PairStructure.clean``): a third arm of the same
+    ``matched_pair`` would otherwise be read as a second control and spoil the pair.
+    """
     seen: dict[str, set[tuple[str | None, str | None]]] = defaultdict(set)
+    clean: set[str] = set()
     for row in records:
-        if row.get("task_id") is not None:
-            seen[str(row["task_id"])].add((pair_of(row), arm_of(row)))
+        if row.get("task_id") is None:
+            continue
+        if is_clean_arm(row):
+            clean.add(str(row["task_id"]))
+            continue
+        seen[str(row["task_id"])].add((pair_of(row), arm_of(row)))
+    for task in clean & set(seen):
+        # Clean in some rows and not in others: conflicting metadata, reported and left out.
+        seen[task].add((None, CLEAN_ARM))
+    clean -= set(seen)
     problems: list[dict[str, Any]] = []
     unpaired: list[str] = []
     excluded: list[str] = []
@@ -209,7 +254,63 @@ def find_pairs(records: Sequence[Mapping[str, Any]]) -> PairStructure:
         pairs[pair] = {arm: ts[0] for arm, ts in arms.items()}
         for arm, ts in arms.items():
             tasks[ts[0]] = (pair, arm)
-    return PairStructure(tasks, pairs, problems, tuple(unpaired), tuple(excluded))
+    return PairStructure(
+        tasks,
+        pairs,
+        problems,
+        tuple(unpaired),
+        tuple(excluded),
+        tuple(sorted(clean, key=natural_key)),
+    )
+
+
+def clean_arm_summary(
+    records: Sequence[Mapping[str, Any]],
+    conditions: Mapping[str, Mapping[str, Any]],
+    *,
+    clean_tasks: Sequence[str] | None = None,
+) -> dict[str, Any] | None:
+    """The descriptive block of the clean arm, per condition, or ``None`` when there is none.
+
+    Per condition (in the order of ``conditions``, then any other with a clean row): its route
+    and model kind, the clean instances it ran (tasks), the pairs they belong to, the attempts
+    (rows), the valid attempts, the strict passes (reward 1) and the valid failures, and the rows
+    that are not valid.  Counts only: no rate, no interval, no test (docs/DECISIONS.md R-2).
+    ``clean_tasks`` limits the rows to those tasks (:attr:`PairStructure.clean`, which leaves out a
+    task whose metadata conflict).
+    """
+    allowed = None if clean_tasks is None else set(clean_tasks)
+    rows = [
+        r
+        for r in records
+        if is_clean_arm(r) and (allowed is None or str(r.get("task_id")) in allowed)
+    ]
+    if not rows:
+        return None
+    names = [n for n in conditions if any(r.get("condition") == n for r in rows)]
+    names += sorted({str(r.get("condition")) for r in rows} - set(names))
+    by_condition: dict[str, Any] = {}
+    for name in names:
+        mine = [r for r in rows if str(r.get("condition")) == name]
+        valid = [r for r in mine if is_valid_attempt(r)]
+        passes = sum(1 for r in valid if is_success(r))
+        info = conditions.get(name, {})
+        by_condition[name] = {
+            "route": info.get("route"),
+            "model_kind": info.get("model_kind"),
+            "instances": len({str(r.get("task_id")) for r in mine}),
+            "pairs": len({p for p in (pair_of(r) for r in mine) if p is not None}),
+            "attempts": len(mine),
+            "valid_attempts": len(valid),
+            "passes": passes,
+            "valid_failures": len(valid) - passes,
+            "not_valid": len(mine) - len(valid),
+        }
+    return {
+        "reading": CLEAN_READING,
+        "tasks": sorted({str(r.get("task_id")) for r in rows}, key=natural_key),
+        "by_condition": by_condition,
+    }
 
 
 # --------------------------------------------------------------------------- cells

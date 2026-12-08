@@ -86,6 +86,17 @@ from cascadebench.harbor import (
 )
 from cascadebench.harbor.routes import RoutePolicy, task_network_isolated
 from cascadebench.hashing import canonical_json, hash_tree, sha256_bytes, sha256_file
+from cascadebench.runner.diskwatch import (
+    DISK_STOP_PREFIX as _DISK_STOP,
+)
+from cascadebench.runner.diskwatch import (
+    DiskShortage,
+    DiskSpace,
+    DiskWatch,
+    disk_stop_message,
+    find_shortages,
+    watch_disk,
+)
 from cascadebench.runner.gateway_client import (
     GatewayClient,
     GatewayReport,
@@ -103,6 +114,7 @@ from cascadebench.runner.layout import (
     write_json_atomic,
 )
 from cascadebench.runner.localmodel import capture_local_record, compare_records, relay_answers
+from cascadebench.runner.marking import InstanceMarkError, mark_reason, mark_run_instances
 from cascadebench.runner.planning import BatchPlan, Unit, make_units, plan_batches
 from cascadebench.runner.preflight import RouteChecks, RoutePreflightError
 from cascadebench.runner.reconcile import (
@@ -417,6 +429,9 @@ class RunReport:
     #: Blocks (one task at one attempt) with a result for some conditions and none, or a final
     #: failure, for others; see :func:`status`.
     unbalanced_blocks: tuple[Mapping[str, Any], ...] = ()
+    #: The file systems below the free-space floor when the run stopped for disk space (5.6);
+    #: empty otherwise.  ``stop_reason`` then starts with ``disk space low:``.
+    disk_stop: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1128,6 +1143,7 @@ def run(
     orphan_wait_s: float = 600.0,
     echo: Callable[[str], None] | None = None,
     route_checks: RouteChecks | None = None,
+    disk_space: DiskSpace | None = None,
 ) -> RunReport:
     """Run (or continue) an experiment until every unit has its outcome or a stop.
 
@@ -1159,6 +1175,12 @@ def run(
         echo: Progress lines (default: silent, except ``print`` for a dry run).
         route_checks: The outside world of the route preflight (model server, GPU, gateway);
             default: the real one (tests pass fakes).
+        disk_space: How free disk space is read (docs/RUNNER.md 5.6); default: the real file
+            systems of the run directory and of ``/mnt/c`` (tests pass a fake reader).
+
+    A paid or preregistered run marks every generated instance it runs as used before its first
+    batch launches (after that batch passed the budget gates, before anything is claimed or
+    launched; :mod:`cascadebench.runner.marking`).  A dry run marks nothing.
 
     Raises:
         SpendNotAuthorized: A paid batch was refused by the budget gate.
@@ -1175,11 +1197,14 @@ def run(
         RoutePreflightError: A ``local`` condition's model server does not answer, or its
             model is not the one the run started with, at the start of the invocation (nothing
             was launched).
+        InstanceMarkError: A paid or preregistered run could not mark its instances used
+            (nothing was claimed or launched; a reservation just made is released).
 
     The budget halting rule (``limits``), :func:`request_stop`, a budget stop (the gateway
-    refused), a route that stopped answering between batches and a streak of batches that
-    ended only in infrastructure failures end an invocation as a stop
-    (``RunReport.stopped`` with its ``stop_reason``), not an exception.
+    refused), a route that stopped answering between batches, a streak of batches that
+    ended only in infrastructure failures and free disk space below ``limits.min_free_disk_gib``
+    (``RunReport.disk_stop``) end an invocation as a stop (``RunReport.stopped`` with its
+    ``stop_reason``), not an exception.
     """
     cfg = _settings(settings)
     paths = _run_paths(spec, cfg, run_dir)
@@ -1219,10 +1244,12 @@ def run(
     stop = stop_event if stop_event is not None else threading.Event()
     session = new_session_id()
     since_ns = time.time_ns()
+    space = disk_space or DiskSpace()
     with (
         run_lock(paths.lock, owner={"session": session, "purpose": "run", "experiment": spec.name}),
         _signal_handlers(stop, install_signal_handlers),
         _stop_file_watch(paths, stop, since_ns) as watch,
+        watch_disk(space.targets(paths.root), spec.limits.min_free_disk_gib, space, stop) as disk,
     ):
         return _run_locked(
             spec,
@@ -1241,6 +1268,7 @@ def run(
             session=session,
             watch=watch,
             checks=route_checks or RouteChecks(),
+            disk=disk,
         )
 
 
@@ -1607,6 +1635,7 @@ def _run_locked(
     session: str,
     watch: _StopWatch,
     checks: RouteChecks,
+    disk: DiskWatch,
 ) -> RunReport:
     # Before anything is written: a local condition runs only if its model server answers, and
     # only with the model the run started with (RoutePreflightError otherwise).
@@ -1706,6 +1735,8 @@ def _run_locked(
                 watch=watch,
                 checks=checks,
                 local_records=local_records,
+                disk=disk,
+                snapshots=snapshots,
             )
     finally:
         # Whatever happened, the tidy outputs reflect the journal.
@@ -1742,6 +1773,11 @@ def _run_locked(
         results_path=paths.results,
         events_path=paths.events,
         unbalanced_blocks=tuple(blocks),
+        disk_stop=(
+            tuple(s.as_event() for s in disk.shortages)
+            if stop_reason is not None and stop_reason.startswith(_DISK_STOP)
+            else ()
+        ),
     )
 
 
@@ -1912,6 +1948,28 @@ def _emit_stop(events: EventLog, stops: Sequence[Mapping[str, Any]], message: st
         events.emit("run.human_stop", stops=list(human), message=message)
 
 
+def _disk_stop(
+    disk: DiskWatch,
+    events: EventLog,
+    say: Callable[[str], None],
+    shortages: Sequence[DiskShortage],
+    *,
+    during_batch: bool,
+) -> str:
+    """Record a disk stop (event ``run.disk_stop``) and return its stop reason (5.6)."""
+    disk.record(shortages)
+    message = disk_stop_message(shortages, during_batch=during_batch)
+    events.emit(
+        "run.disk_stop",
+        shortages=[s.as_event() for s in shortages],
+        floor_gib=disk.floor_gib,
+        during_batch=during_batch,
+        message=message,
+    )
+    say(message)
+    return message
+
+
 def _attribution_stop_message(failures: Sequence[Mapping[str, Any]]) -> str:
     trials = ", ".join(f"{f['unit']} ({f['reason']})" for f in failures[:5])
     more = f" (+{len(failures) - 5} more)" if len(failures) > 5 else ""
@@ -2002,12 +2060,37 @@ def _run_batches(
     watch: _StopWatch,
     checks: RouteChecks,
     local_records: Mapping[str, Mapping[str, Any]],
+    disk: DiskWatch,
+    snapshots: Sequence[TaskSnapshot],
 ) -> str | None:
     """Launch batches until nothing is runnable or a stop; return the stop reason."""
     launched = 0
     no_progress = 0
     infra_streak = 0
+    marked = False
+
+    def mark_once() -> None:
+        # Once per invocation, right before the first batch is claimed and launched (and after
+        # it passed the budget gates): every generated instance of a paid or preregistered run
+        # is marked used.  Idempotent, so a resumed run marks again harmlessly.
+        nonlocal marked
+        if marked or mark_reason(spec) is None:
+            return
+        report = mark_run_instances(spec, snapshots)
+        marked = True
+        events.emit("instances.marked_used", **report.as_event())
+        say(
+            f"marked {len(report.marked)} instance(s) used ({report.reason} run)"
+            + (
+                f"; {len(report.not_generated)} task(s) are not generated instances"
+                if report.not_generated
+                else ""
+            )
+        )
+
     while True:
+        if disk.tripped:
+            return _disk_stop(disk, events, say, disk.shortages, during_batch=False)
         if watch.check() or stop.is_set():
             return "stop requested"
         if max_batches is not None and launched >= max_batches:
@@ -2032,6 +2115,10 @@ def _run_batches(
             if _wait(stop, watch, seconds):
                 return "stop requested"
             continue
+        # Free space before every batch (5.6): below the floor nothing is reserved or launched.
+        shortages = find_shortages(disk.targets, spec.limits.min_free_disk_gib, disk.space)
+        if shortages:
+            return _disk_stop(disk, events, say, shortages, during_batch=False)
         batch = plan_batches(ready, batch_size=spec.batch_size)[0]
         gateway_report, problem = _check_routes(spec, batch, checks=checks, ledger=ledger)
         if problem is not None:
@@ -2101,6 +2188,7 @@ def _run_batches(
             checks=checks,
             gateway_report=gateway_report,
             local_records=local_records,
+            before_launch=mark_once,
         )
         launched += 1
         reports.append(report)
@@ -2120,6 +2208,10 @@ def _run_batches(
         no_progress = 0 if _made_progress(report.statuses) else no_progress + 1
         infra_streak = infra_streak + 1 if _only_infrastructure(report.statuses) else 0
         limit = spec.limits.max_no_progress_batches
+        if disk.tripped:
+            # The watch stopped the batch (one SIGINT, as on any stop); it is reconciled.
+            stopped_inside = outcome is not None and outcome.stopped
+            return _disk_stop(disk, events, say, disk.shortages, during_batch=stopped_inside)
         if outcome is not None and outcome.stopped:
             if not (outcome.timed_out and not stop.is_set()):
                 return "stop requested"
@@ -2458,6 +2550,7 @@ def _launch_batch(
     checks: RouteChecks,
     gateway_report: GatewayReport | None,
     local_records: Mapping[str, Mapping[str, Any]],
+    before_launch: Callable[[], None] | None = None,
 ) -> tuple[BatchReport, JobOutcome | None]:
     seq = (_batch_seqs(paths) or [0])[-1] + 1
     job_name = _job_name(spec, seq)
@@ -2493,6 +2586,22 @@ def _launch_batch(
         ledger=ledger,
         cost_model=cost_model,
     )
+    if before_launch is not None:
+        # Marking the instances used (R-7): after the gates, before any unit is claimed or any
+        # trial launched.  A failure stops the run with nothing spent: the reservation the gate
+        # just made (direct route) is handed back and the batch is closed as refused.
+        try:
+            before_launch()
+        except InstanceMarkError as exc:
+            if permit is not None and ledger is not None:
+                ledger.release(
+                    experiment=spec.name,
+                    units=list(keys.values()),
+                    reason="the run's instances could not be marked used; nothing was launched",
+                )
+            _close(paths, manifest, "refused", refusal=[str(exc)])
+            events.emit("instances.mark_failed", job=job_name, error=str(exc))
+            raise
     agents = _agents(spec, batch, caps)
     job = _job_spec(
         spec, batch, agents, job_name=job_name, jobs_dir=paths.jobs, n_concurrent=n, overlay=overlay

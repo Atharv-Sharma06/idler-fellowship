@@ -217,7 +217,7 @@ DRIVER = textwrap.dedent(
     from pathlib import Path
     sys.path.insert(0, {here!r})
     from runner_fakes import FakeHarbor, no_sweep
-    from cascadebench.runner import resume
+    from cascadebench.runner import DiskSpace, resume
 
     class CrashingHarbor(FakeHarbor):
         def __call__(self, spec, **kwargs):
@@ -227,7 +227,11 @@ DRIVER = textwrap.dedent(
     def decide(call, spec, task, agent):
         return "KILLED" if agent.name == "nop" else "VALID"
 
-    resume(Path(sys.argv[1]), launcher=CrashingHarbor(decide), sweeper=no_sweep)
+    # a subprocess does not get the suite's fake free space (tests/conftest.py)
+    ample = DiskSpace(free_bytes=lambda _path: 1024**5, windows_mount=None)
+    resume(
+        Path(sys.argv[1]), launcher=CrashingHarbor(decide), sweeper=no_sweep, disk_space=ample
+    )
     """
 )
 

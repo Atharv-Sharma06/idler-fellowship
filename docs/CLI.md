@@ -26,6 +26,7 @@ cb COMMAND --help
 | 2 | usage error (unknown option, missing argument, invalid value); for `cb validate` only: incomplete |
 | 3 | refused by a safety rail: paid run without ledger or authorization, template placeholders, budget write without terminal or confirmation, cleanup without confirmation |
 | 4 | `cb run` / `cb resume` stopped before every unit had its outcome (continue with `cb resume`) |
+| 5 | `cb run` / `cb resume` stopped because free disk space fell below `limits.min_free_disk_gib` (free space, then `cb resume`; `docs/RUNNER.md` 5.6) |
 | 64 | `cb validate` only: usage error (because 2 means incomplete there) |
 | 130 | interrupted outside a run (Ctrl-C) |
 
@@ -194,6 +195,18 @@ Runs (or continues, in the same run directory) every unit of the spec through
   context changed: start a new run directory).
 * A budget stop (the gateway refused a request) ends the run with exit 4 and a message that names the
   refusal codes; the units stay pending (`docs/ERROR_POLICY.md`).
+* **Free disk space.** Before every batch the run directory's file system and, when it exists, the
+  Windows drive at `/mnt/c` must have at least `[limits] min_free_disk_gib` free (default 20 GiB, a
+  proposal); a watch reads them every 5 s while a batch runs. Below the floor no batch starts, or the
+  running one is stopped exactly as by `cb stop` (its finished trials are kept, the cancelled ones run
+  again on resume): the run ends with **exit 5**, `STOPPED, DISK SPACE LOW (disk space low: ...)`, and
+  the event `run.disk_stop`. Free space, then `cb resume` (`docs/RUNNER.md` 5.6).
+* **Used instances.** A paid run, and a run whose spec says `preregistered = true`, marks every
+  generated instance it runs as used (`used/<instance>.json` in the instance's output root, the same
+  as `cb generate mark-used`) before its first batch is launched, after that batch passed the budget
+  gates; a free run that is not preregistered and `--dry-run` mark nothing. If an instance cannot be
+  marked (outside an output root, changed since the run's snapshot, refused by the writer) the run is
+  **refused (exit 3)** before anything is claimed, launched or spent (`docs/RUNNER.md` 7.6).
 * Paid specs (any agent but oracle and nop): refused (exit 3, nothing written) without
   `--ledger`, or when the gate preview on that ledger is not `would pass`; otherwise the plan and
   cost are shown and the experiment name must be typed at a terminal (`--yes-i-am-the-user`
@@ -204,9 +217,9 @@ Runs (or continues, in the same run directory) every unit of the spec through
   authorization only: the runner reserves nothing, the gateway reserves every request itself against
   its ceiling` (a spec with both says which part is which). What must be typed is the same on both.
 
-Exit 0 when every unit has its accepted result, 4 when stopped earlier, 3 when refused, 1 on an
-error (another runner holds the run directory, a different spec in it, a modified snapshot, an
-aborted Harbor job).
+Exit 0 when every unit has its accepted result, 4 when stopped earlier, 5 when stopped for low disk
+space, 3 when refused, 1 on an error (another runner holds the run directory, a different spec in
+it, a modified snapshot, an aborted Harbor job).
 
 ### `cb resume RUN_DIR [--concurrency N] [--ledger PATH] [--max-batches N]`
 
@@ -297,7 +310,11 @@ the run's spec hash, the SHA-256 of `results.jsonl`, the record count, the RNG a
   tenth of the successes for the integrity read), diagnostics by arm, the trivial-policy ladder
   (`oracle` must score 1 and 1, `nop` 0 and 1), cost and time, **both denominator policies** side by
   side, the claim checks (only with `--prereg`), the limitations and what is not claimed. The
-  arms are never pooled or differenced, and local and API conditions are never compared. A cell
+  arms are never pooled or differenced, and local and API conditions are never compared. A pair is the
+  correction task and its control: rows of the **clean arm** (`task_metadata.arm = "clean"`) never
+  enter a pair, every section above is exactly what the same results without them give, and they get
+  one last section of their own, `[14] clean arm` (JSON `clean_arm`): per condition the instances,
+  attempts, valid attempts and passes, **descriptive only** (no rate, interval or test). A cell
   (condition, pair, arm) with fewer than `min_valid_attempts` valid attempts is unresolved: the
   primary policy (`exclude`) leaves it out, the sensitivity policy (`count_as_zero`) counts it as a
   failed cell.

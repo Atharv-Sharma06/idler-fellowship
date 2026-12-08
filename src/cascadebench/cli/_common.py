@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AGENT_WARNING",
+    "EXIT_DISK_LOW",
     "EXIT_FAILED",
     "EXIT_INCOMPLETE",
     "EXIT_OK",
@@ -58,6 +59,8 @@ EXIT_FAILED: Final = 1
 EXIT_USAGE: Final = 2
 EXIT_REFUSED: Final = 3
 EXIT_INCOMPLETE: Final = 4
+#: ``cb run`` / ``cb resume`` stopped because free disk space fell below the floor (resumable).
+EXIT_DISK_LOW: Final = 5
 
 #: A template placeholder: ``<<FILL: what to put here>>`` (any ``<<...>>``, or a stray ``<<FILL``).
 PLACEHOLDER: Final = re.compile(r"<<[^<>]*>>|<<\s*FILL", re.IGNORECASE)

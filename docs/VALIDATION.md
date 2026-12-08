@@ -1053,10 +1053,11 @@ asserts, is found whatever the card says; the card must name one of them. The fr
 compares `FRAMEWORK_VERSION` with a literal. (5) *Changelog*: `docs/CHANGELOG.md`, entries `## <unit> <version>`
 (`benchmark`, `framework`, a family name; no duplicate, none without text), one for each version in the card and
 the code. (6) *Used markers*: every instance that a `results.jsonl` matched by the card's `results_glob` says was
-run, and that is in the set's manifests, must be marked used (`cb generate mark-used`; the runner does not do it,
-and no step of `docs/PILOT_RUNBOOK.md` does either, **verified** by `grep`: after a real run B07 fails until the
-instances are marked, which is the immutability rule of `docs/GENERATION.md` section 6 doing its job; a runbook
-step, or `cb run` calling `mark_used`, is the owner's and the runner's to add).
+run, and that is in the set's manifests, must be marked used (`cb generate mark-used`). Since 2026-12-08 the
+runner does it for every paid run and every run whose spec says `preregistered = true`, before anything is launched
+or spent (`docs/RUNNER.md` 7.6, `docs/DECISIONS.md` R-7); a free run that is not preregistered marks nothing, so
+B07 still fails if such a run's results are matched by the card's `results_glob`, which is the immutability rule of
+`docs/GENERATION.md` section 6 doing its job.
 A `draft` family is judged only when a task of it is in the set, and only warns; a `calibration` or `frozen` one
 fails on any disagreement. The framework version is **not in `task.toml`** (only in the manifest, per record and
 per root), so it is compared there. Failing cases (**verified**): a changelog without the entry of a family, of the

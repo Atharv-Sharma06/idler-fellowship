@@ -35,7 +35,7 @@ The ids D-01 to D-14 follow the numbering H.1 to H.14 of that document, which ho
 | D-03 | **`fertilizer-pipeline` 1.0.0 and the anchor** stay frozen. The engine's C1D1 at T1 is the acceptance test; 1.0.0's independent scorers and 183,026-mutant corpus are the regression oracle; 1.0.0 is retired from the benchmark set (not from the repository) after parity. Its review findings are fixed as design rules in the engine, not by patching 1.0.0. The anchor remains a calibration row | orchestrator | taken | consequence: no paid pilot on the pipeline family before the engine's C1D1 exists (M1) |
 | D-04 | **Amend the plan's rows**: suspicious-never-absurd (unit factors 1.8 to 3.0), bi-consistency (the corrected value, swapped label or estimator appears only in the review statement), duplicates as keyed re-measurements | orchestrator | taken | `docs/EXPANSION_PLAN.md` edited 2026-12-08. The specification names the categories but not these cell wordings |
 | D-05 | **Primary statistic.** Pair-level success per cell and tier, with the per-arm rates beside it; never pooled across arms; the anchor is a calibration row, never averaged into a headline | orchestrator | taken | matches the scientific-validity review P4 and P20; `cb analyze` is being extended to produce it |
-| D-06 | **Clean arm.** Generated for every pair (index `3p + 2`, `arm = "clean"`), run on a subset | orchestrator | taken | the third arm needs handling in the pair-level analysis; until then it is excluded from pilot designs |
+| D-06 | **Clean arm.** Generated for every pair (index `3p + 2`, `arm = "clean"`), run on a subset | orchestrator | taken | the pair-level analysis keeps the third arm out of every pair and reports it on its own, descriptively (R-2, done 2026-12-08) |
 | D-07 | **Tier details.** Code faults at T3 start as `lite` (outputs scored; the agent may repair or bypass) and become `full` (candidate script run in the sandbox kit) only after the sandbox integration review and one real Harbor trial; the long stage is off in version 1; `hint_level = procedure` at every tier in version 1 | orchestrator | taken | the anchor showed that removing the sentence that announces the procedure did not remove the means of finding it |
 | D-08 | **Calibration and ladder thresholds** to freeze: local-model success at T3 below about 70% over at least 24 trials per tier x domain x mode; ladder rungs: regex policy at most 50% of T2 pairs and 10% of T3 pairs; data-follower policy at most 50% of correction arms; cross-cell transfer at most 10% | orchestrator | proposed | frozen in `docs/PREREGISTRATION.md` with the other numbers; a cell that misses a threshold is strengthened, not released |
 | D-09 | **Sample size.** 6 pairs per cell per tier, K = 3 attempts; cell-level results are descriptive, only tier-level or grouped comparisons can show differences of 0.1 to 0.2 | orchestrator | provisional | the paid pilot uses a subset chosen by design factors only, never by a model's behaviour |
@@ -68,8 +68,8 @@ silently.
 
 | ID | Gap | Why it matters | Status |
 | --- | --- | --- | --- |
-| R-1 | **No disk watchdog in the runner.** The isolation overlay (framework version 1.1.0, `docs/ISOLATION.md`) bounds processes, open files, file size and swap, but many files of up to 256 MiB can still fill the disk until the agent timeout; only `cb doctor` looks at free space, and only before a session | an unattended run on the owner's own workstation could fill the Windows disk | open: a per-batch free-space preflight and a watch that stops the run below a floor |
-| R-2 | **The clean arm is not handled by the pair-level analysis** (`cb analyze` pairs the correction and the control; a third arm of the same pair would be read as a second control) | a clean-arm run would be mis-tabulated | open: exclude `arm = "clean"` from pairs until it has its own block; do not run the clean arm in a pilot before then |
+| R-1 | **No disk watchdog in the runner.** The isolation overlay (framework version 1.1.0, `docs/ISOLATION.md`) bounds processes, open files, file size and swap, but many files of up to 256 MiB can still fill the disk until the agent timeout; only `cb doctor` looks at free space, and only before a session | an unattended run on the owner's own workstation could fill the Windows disk | done 2026-12-08: a free-space check before every batch and a watch every 5 s during one, on the run directory's file system and `/mnt/c`; below `[limits] min_free_disk_gib` the run stops resumably (exit 5, event `run.disk_stop`; `docs/RUNNER.md` 5.6). The default floor, 20 GiB, is a **proposal** for the owner; it bounds growth, it does not give space back |
+| R-2 | **The clean arm is not handled by the pair-level analysis** (`cb analyze` pairs the correction and the control; a third arm of the same pair would be read as a second control) | a clean-arm run would be mis-tabulated | done 2026-12-08: rows with `arm = "clean"` never enter a pair (every other section equals the report without them, tested) and get their own descriptive block `[14] clean arm` (counts per condition, no inference); `docs/METRICS.md` 11.1. Whether the pilot runs the clean arm is still D-14 |
 | R-3 | **`cb analyze` reports `n_eff = n - 1` for mixed pass/fail pair rates**, while the scientific-validity review P4 says n_eff is the number of pairs when every pair is all-pass or all-fail (true only when all pairs agree) | the shipped interval is slightly more conservative than the review text; the preregistration uses the shipped function | documented in `docs/METRICS.md` section 11; the review text is historical |
 
 ### First-contact risks of the paid route (R-5, from the second gateway review, 2026-12-08)
@@ -89,12 +89,16 @@ defaults; the gateway will accept only the version in use today.
 ### Instances are never marked used (R-7, from the B07 gate, 2026-12-08)
 
 The framework makes an instance immutable once it is marked used (`used/<instance>.json`, `cb generate
-mark-used`), but nothing in the runner or in `docs/PILOT_RUNBOOK.md` marks an instance when a trial is launched.
-After a real pilot, gate B07 (versioning and change control) will FAIL until someone marks the instances that a
-results file says were run. Fix: the runner marks every task of a paid or preregistered run as used when the run
-starts (after the freeze check), and the runbook's launch phase says so; an instance already used and then
-regenerated with different bytes must still be refused by the writer. Until then, mark them by hand with
-`cb generate mark-used` before reporting.
+mark-used`), but nothing in the runner or in `docs/PILOT_RUNBOOK.md` marked an instance when a trial was launched.
+After a real pilot, gate B07 (versioning and change control) would FAIL until someone marked the instances that a
+results file says were run. **Done 2026-12-08** (`docs/RUNNER.md` 7.6): a run that is paid, or whose spec says
+`preregistered = true`, marks every generated instance it runs as used once per invocation, after its first batch
+passed the budget gates and before anything is claimed, launched or spent; marking again on resume changes nothing;
+an instance that cannot be marked (outside an output root, changed since the run's snapshot, refused by the writer)
+stops the run before any spend (`cb run`: refused, exit 3; a direct-route reservation just made is released). A free
+run that is not preregistered and every dry run or estimate mark nothing. The writer's refusal to regenerate a used
+instance with other bytes is tested in `tests/generate/test_generate_writer.py` and, after a run marked it, in
+`tests/runner/test_runner_marking.py`. The runbook's launch phase says so; nobody marks instances by hand.
 
 ### Held-out task metadata (R-6, engine review E11, 2026-12-08)
 

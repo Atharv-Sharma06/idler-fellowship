@@ -251,7 +251,15 @@ def _time_block(rows: Sequence[Mapping[str, Any]], field: str, confidence: float
 
 
 def _role(row: Mapping[str, Any]) -> str:
-    required = (row.get("task_metadata") or {}).get("correction_required")
+    """``correction``, ``control``, ``clean`` (the third arm, docs/DECISIONS.md R-2) or ``unknown``.
+
+    A clean-arm task records ``correction_required = false`` but is not a control: reading it as
+    one would mix it into the control diagnostics.
+    """
+    meta = row.get("task_metadata") or {}
+    if meta.get("arm") == "clean":
+        return "clean"
+    required = meta.get("correction_required")
     if isinstance(required, bool):
         return "correction" if required else "control"
     return "unknown"
@@ -266,7 +274,8 @@ def aggregate_science(
     """Aggregate the diagnostic metrics, cost and time of every condition.
 
     ``conditions`` maps a condition id to ``{"route": ..., "model_kind": ...}``.  The result has,
-    per condition: ``overall``, ``roles`` (correction and control), ``factors`` (correction tasks
+    per condition: ``overall``, ``roles`` (correction and control, and the clean arm on its own
+    when the run has one: it is never read as a control), ``factors`` (correction tasks
     by each recorded difficulty factor), ``cost`` and ``time``; and ``problems``, the rows whose
     ``science_metrics.json`` was missing or unusable (never silently dropped).
     """
@@ -332,7 +341,7 @@ def aggregate_science(
                 "verifier_s": _time_block(rows, "verifier_s", confidence),
             },
         }
-        for role in ("correction", "control"):
+        for role in ("correction", "control", "clean"):
             members = [r for r in rows if _role(r) == role]
             if members:
                 entry["roles"][role] = _group(members, keys, confidence)

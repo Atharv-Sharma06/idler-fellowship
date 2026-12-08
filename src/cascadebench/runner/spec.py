@@ -22,6 +22,7 @@ of that file.  Example::
     # halt_factor = "2"     # stop paid batches when spend > 2 x expected (finished trials)
     # halt_min_completed = 3
     # max_no_progress_batches = 2
+    # min_free_disk_gib = 20  # no batch starts, and a running one stops, below this free space
 
     [[conditions]]
     id = "oracle"
@@ -140,6 +141,7 @@ __all__ = [
     "DEFAULT_HALT_MIN_COMPLETED",
     "DEFAULT_MAX_INFRA_BATCHES",
     "DEFAULT_MAX_NO_PROGRESS_BATCHES",
+    "DEFAULT_MIN_FREE_DISK_GIB",
     "ConditionSpec",
     "CostAssumption",
     "ExperimentSpec",
@@ -635,6 +637,9 @@ DEFAULT_HALT_MIN_COMPLETED: Final = 3
 DEFAULT_MAX_NO_PROGRESS_BATCHES: Final = 2
 #: Default of :attr:`RunLimits.max_infra_batches`.
 DEFAULT_MAX_INFRA_BATCHES: Final = 3
+#: Default of :attr:`RunLimits.min_free_disk_gib`: a **proposal** (docs/RUNNER.md 5.6 gives the
+#: reasoning), to be confirmed by the owner before an unattended run.
+DEFAULT_MIN_FREE_DISK_GIB: Final = 20.0
 
 
 class RunLimits(_Model):
@@ -660,12 +665,19 @@ class RunLimits(_Model):
             batches in which every trial that produced a result ended in an infrastructure
             failure: something systemic is down, and going on would only fill the results with
             unresolved failures (default 3).
+        min_free_disk_gib: The free-space floor in GiB (docs/RUNNER.md 5.6): no batch starts
+            while the file system of the run directory, or the Windows drive at ``/mnt/c`` when
+            it exists, has less free; a watch reads free space while a batch runs and stops the
+            run (resumable) when it falls below.  Default 20, a proposal; at least 1.
     """
 
     halt_factor: StrictStr = DEFAULT_HALT_FACTOR
     halt_min_completed: StrictInt = Field(default=DEFAULT_HALT_MIN_COMPLETED, ge=1)
     max_no_progress_batches: StrictInt = Field(default=DEFAULT_MAX_NO_PROGRESS_BATCHES, ge=1)
     max_infra_batches: StrictInt = Field(default=DEFAULT_MAX_INFRA_BATCHES, ge=1)
+    min_free_disk_gib: float = Field(
+        default=DEFAULT_MIN_FREE_DISK_GIB, ge=1, le=100_000, allow_inf_nan=False
+    )
 
     @field_validator("halt_factor")
     @classmethod
@@ -701,13 +713,18 @@ class ExperimentSpec(_Model):
             that names it.
         routes: :class:`~cascadebench.harbor.routes.RoutePolicy`: the allow-lists of local aliases
             and ports, the gateway's port and the path of its configuration.
-        limits: :class:`RunLimits` (halting rule, no-progress limit); not part
-            of :func:`spec_hash`.
+        limits: :class:`RunLimits` (halting rule, no-progress limit, free-space floor); not
+            part of :func:`spec_hash`.
+        preregistered: The run's results are reported under a preregistration.  Such a run,
+            like every paid run, marks each generated instance it runs as used before its first
+            batch (``cascadebench.runner.marking``; docs/RUNNER.md 7.6); a free run that is
+            not preregistered marks nothing.  Part of the experiment's identity when true.
         description: Free text, recorded in the manifest.
     """
 
     name: StrictStr = Field(pattern=_IDENT, max_length=64)
     description: StrictStr = ""
+    preregistered: StrictBool = False
     tasks: tuple[PathValue, ...] = Field(min_length=1)
     conditions: tuple[ConditionSpec, ...] = Field(min_length=1)
     attempts: StrictInt = Field(default=1, ge=1)
@@ -892,7 +909,7 @@ def spec_hash(spec: ExperimentSpec) -> str:
 
     The experiment's identity: ``limits`` (operational, changeable) is left out, and so are the
     fields added after the first format while they hold their defaults (``env_allow``,
-    ``retry.max_paid_reruns`` and the backoff, ``routes``, and a condition's route when it is the
+    ``preregistered``, ``retry.max_paid_reruns`` and the backoff, ``routes``, and a condition's route when it is the
     one its agent implies, ``base_url``, ``sampling``, ``model_info``, ...), so a spec written
     before those fields existed keeps its hash.
     """
@@ -900,6 +917,8 @@ def spec_hash(spec: ExperimentSpec) -> str:
     data.pop("limits", None)
     if not data.get("env_allow"):
         data.pop("env_allow", None)
+    if not data.get("preregistered"):
+        data.pop("preregistered", None)
     if spec.routes == DEFAULT_ROUTE_POLICY:
         data.pop("routes", None)
     elif isinstance(data.get("routes"), dict):

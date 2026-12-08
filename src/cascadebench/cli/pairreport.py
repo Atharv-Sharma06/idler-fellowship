@@ -7,6 +7,9 @@ docs/reviews/scientific_validity_review.md P18: preregistration and deviations, 
 trial accounting, results per (condition, arm), the 2 x 2 pair profile, failure classes,
 diagnostics by arm, the trivial-policy ladder, cost and time, both denominator policies, the claim
 checks, the limitations and what is not claimed.  :mod:`cascadebench.cli.pairrender` prints it.
+A last section, ``clean_arm``, holds the descriptive counts of the clean arm (``None`` when the run
+has none): clean-arm rows are removed before anything is paired, so every other section of a
+results file with all three arms is exactly the section of the same file without the clean rows.
 
 The report exists only for runs whose tasks carry matched pairs (or when a preregistration is
 given); for every other run ``cb analyze`` prints and writes exactly what it always did.  Nothing
@@ -29,7 +32,9 @@ from cascadebench.cli.pairs import (
     analyse_condition,
     arm_of,
     build_cells,
+    clean_arm_summary,
     find_pairs,
+    is_clean_arm,
     num,
     pair_of,
     trial_accounting,
@@ -60,6 +65,7 @@ SECTIONS: Final = (
     "claims",
     "limitations",
     "not_claimed",
+    "clean_arm",
 )
 #: A cell is analysable with at least this many valid attempts unless a preregistration or
 #: ``--min-valid-attempts`` says otherwise (P5).
@@ -344,13 +350,20 @@ def build_pair_report(
     report is ``None`` when no row carries a matched pair and there is no preregistration: such a
     run has no pair-level analysis and ``cb analyze`` adds nothing for it.  With a preregistration
     but no pair, the report holds the configuration and says the claims are not evaluable.
+
+    Clean-arm rows (:func:`~cascadebench.cli.pairs.is_clean_arm`) never enter a pair: they are
+    taken out here, before anything is paired, counted or classified, and summarised in the last
+    section, ``clean_arm``.  ``science`` should then be aggregated over the other rows (``cb
+    analyze`` does), or the cost and time section would include the clean arm's trials.
     """
     has_pairs = any(pair_of(r) is not None for r in records)
     block: dict[str, Any] = dict(describe(prereg))
     if not has_pairs and prereg is None:
         block["deviations"] = []
         return block, None
-    structure = find_pairs(records)
+    all_records = records
+    records = [r for r in all_records if not is_clean_arm(r)]
+    structure = find_pairs(all_records)
     names = list(conditions)
     names += sorted({str(r.get("condition")) for r in records} - set(names))
     info = {n: dict(conditions.get(n, {})) for n in names}
@@ -513,5 +526,6 @@ def build_pair_report(
         "claims": claims,
         "limitations": _limitations(structure, info, results),
         "not_claimed": list(_NOT_CLAIMED),
+        "clean_arm": clean_arm_summary(all_records, conditions, clean_tasks=structure.clean),
     }
     return block, report

@@ -567,4 +567,40 @@ def render_pair_report(preregistration: Mapping[str, Any], report: Mapping[str, 
         ["[12] limitations", "  " + report["limitations"]],
         ["[13] what is not claimed", *(f"  - {item}" for item in report["not_claimed"])],
     ]
+    if report.get("clean_arm"):
+        blocks.append(_clean_arm(report["clean_arm"]))
     return "\n".join(line for block in blocks for line in block)
+
+
+def _clean_arm(block: Mapping[str, Any]) -> list[str]:
+    """Section 14, only when the run has clean-arm rows: counts per condition, nothing inferred."""
+    lines = [
+        "[14] clean arm (DESCRIPTIVE ONLY: not part of any pair, never pooled with or compared to"
+        " the correction and control arms; no interval, no test)"
+    ]
+    rows = [
+        [
+            name,
+            _kind(entry),
+            str(entry["instances"]),
+            str(entry["attempts"]),
+            str(entry["valid_attempts"]),
+            str(entry["passes"]),
+            str(entry["valid_failures"]),
+            str(entry["not_valid"]),
+        ]
+        for name, entry in block["by_condition"].items()
+    ]
+    header = [
+        "condition",
+        "route",
+        "instances",
+        "attempts",
+        "valid",
+        "passes",
+        "fails",
+        "not valid",
+    ]
+    lines.extend(_table(header, rows))
+    lines.append(f"  {block['reading']}")
+    return lines

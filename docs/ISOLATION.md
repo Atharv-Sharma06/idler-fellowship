@@ -40,11 +40,16 @@ at most 1024 processes (a fork loop stops at 1,023 children), 65,536 open files,
 1024 for a task that uses the overlay). A legitimate oracle run is unaffected. **What it does not
 bound: disk.** Many files of up to 256 MiB can still fill the disk until the agent timeout,
 because this engine does not enforce `storage_opt` and the container's root file system must stay
-writable. Nothing in the runner bounds this yet: `cb doctor` checks free space before a
-session (`--min-free-repo-gib`, `--min-free-tmp-gib`), and that is all. A per-batch free-space
-preflight and a watchdog that stops the run when free space falls below a floor are an open item
-(`docs/DECISIONS.md` R-1); until then an unattended run on this workstation should be started
-with ample free space and watched.
+writable. The runner bounds the damage instead (`docs/RUNNER.md` 5.6, `docs/DECISIONS.md` R-1):
+before every batch it reads the free space of the run directory's file system and of the Windows
+drive at `/mnt/c` (the WSL virtual disks, Docker Desktop's included, grow there) and starts nothing
+below `[limits] min_free_disk_gib` (default 20 GiB, a proposal); while a batch runs a watch reads
+both every 5 s and, below the floor, stops the run the way `cb stop` does (in-flight trials
+cancelled, finished results kept, `cb resume` later; `cb run` exits 5). This is a floor, not a
+quota: a single trial can still write until the next reading, the space already written is not
+given back (a virtual disk does not shrink by itself), and a Docker disk image on another Windows
+drive is not watched. `cb doctor` still checks free space before a session
+(`--min-free-repo-gib`, `--min-free-tmp-gib`).
 
 Harbor applies this overlay to both phases when the separate verifier reuses
 the task environment. A verifier with its own Dockerfile needs its own network
