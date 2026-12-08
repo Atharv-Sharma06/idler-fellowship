@@ -125,7 +125,9 @@ spec version below 2.4; an already-disconnected client would cancel `stream_resp
 generator started, and the generator's `finally` (which spawns the settlement and frees the slot)
 would never run. With the installed uvicorn the settlement happened in every attempt (FIN and RST).
 `test_g4_a_stream_whose_client_left_before_the_first_byte_is_still_settled` stays as a guard; a
-different ASGI server would have to be re-tested.
+different ASGI server would have to be re-tested. (It was: the cancellation review of 2026-12-08,
+below, reached the same hazard by a route this one did not take, a *cancelled handler*, and there
+it was real: C2.)
 
 ### G5 (major, fixed): the provider rejecting the gateway's key did not stop anything
 
@@ -457,3 +459,123 @@ status document's `ready` is necessary, not sufficient.
 * `ruff check` and `ruff format --check`: clean on every file of the review (62 files).
 * Review tests on the original source: 23 failed, 89 passed (see Method).
 * Mutation review: see above.
+
+## Cancellation review (2026-12-08)
+
+**Trigger.** `tests/gateway/test_concurrency.py::test_the_semaphore_does_not_lose_requests_under_cancellation`
+(twelve clients that give up after 0.15 s, a provider that answers after 0.5 s, `max_concurrent = 2`,
+a real server on a loopback port) failed on a busy machine: **5 of 240** runs in a series of 8
+parallel processes x 30 rounds, every time with `assert Decimal('0.0592416') == 0` on
+`h.reserved()`, after 3.2 seconds, never after the 20 seconds that its polling loop may wait. The
+number is two reservations: 2 x 0.0296208 USD, one per slot.
+
+**Question.** Three explanations were possible: (a) a cancellation point in the handler between the
+reservation and the `try/finally` that settles it (a vanished client cancels the handler while it
+waits for the semaphore, for the provider, or between the answer and the booking); (b) a request
+that is really still in flight or stuck; (c) a reader of the ledger at a bad moment.
+
+**Method.** A scratch copy of the test (not part of the repository) with recorders: every ledger
+transaction (begin, end, the entries it wrote), every call of the test's polling loop, whether any
+handler (`_messages`) or any admitted-request task (`_run_admitted`) was ever cancelled, and when each
+request reached the fake provider. Its first run failed and printed (seconds since the start;
+`reserved` is replayed from the ledger entries):
+
+```
+0.5636  ledger    Spend+Release seq 5..6   -> reserved 0.0296208   request 1 settled
+0.5650  ledger    Spend+Release seq 7..8   begins
+0.5665  ledger    ... ends                 -> reserved 0           request 2 settled: ZERO
+0.5668  provider  count_tokens             request 3: a handler whose client left at 0.21 s
+0.5680  ledger    Reservation seq 9        begins
+0.5694  poll      h.reserved() -> 0        the test's loop sees the zero and stops waiting
+0.5694+ assert    h.reserved() -> 0.0592416   requests 3 and 4 have reserved: the two slots
+0.5704  ledger    Reservation seq 9 ends;  seq 10 ends at 0.5720
+...     four more pairs; the last settlement ends at 3.1254
+zero-reserved windows between a settlement and the next reservation: 1.5, 0.1, 0.1, 0.8, 1.4 ms
+provider saw 12 /v1/messages and 12 count_tokens; request log: 12 x ok / 200
+no HANDLER-CANCELLED, no ADMITTED-CANCELLED, no RELEASE-UNSENT line anywhere
+```
+
+**Result: (c), in the test; there was no leak.** uvicorn 0.55.0 with `h11` does not cancel the handler
+of a client that has gone (it only sets a flag), so the ten queued requests of the vanished clients
+still ran, two at a time, each reserved, forwarded and booked like any other: twelve provider calls,
+twelve `ok` log lines, `reserved` back at zero and every slot free at the end, 3.1 s after the
+start. Between one pair and the next the ledger is legitimately at zero for a millisecond (an answer
+has been settled, the request that was waiting behind it has not reserved yet), and the test left its
+loop on the first zero (`while h.reserved() != 0`) and read two reservations on its very next line.
+Not (a): nothing was cancelled. Not (b): nothing was stuck (a stuck request would have kept the
+loop for its full 20 seconds). Not a read in the middle of a settlement either: a settlement is one
+append of the spend and the release under the ledger's lock, and a reader sees both or neither.
+The probability of landing in a window of about a millisecond with a 50 ms poll is the 2 percent
+that was measured. **Fix:** the test waits until the gateway has been quiet for a second (the
+ledger's head, the provider's counts, the gateway's counters and its requests in flight unchanged),
+counts any client-side exception, and keeps its invariants (nothing reserved, the slots back: now
+two requests overlap at the provider, every forwarded request booked once). **0 failures in 240
+runs** of the same series after the fix, 5 in 240 before.
+
+**What the deterministic tests found** (`tests/gateway/test_cancellation.py`, 29 tests, run on a
+copy of the sources as they were before this review: 10 failed, 19 passed). These were not the cause
+of the flake: they are other ways in which a cancellation, or a halt, could lose money, leave a slot
+or let a queue through, which the real server does not take with a plain disconnect (it does not
+cancel handlers) but another ASGI server, uvicorn at the end of its graceful-shutdown timeout, or a
+halted gateway does.
+
+| Id | Severity | Where (before) | Finding | Test that failed before | Status |
+|---|---|---|---|---|---|
+| C1 | test | `test_concurrency.py` | The wait treated one reading of zero as an empty queue (above) | the series: 5 of 240 | fixed in the test |
+| C2 | major (unused path) | `app.py` `_run_stream` | A streaming response that the server never iterates was never booked: the handler cancelled while the provider was still answering (the task returned its `StreamingResponse` to nobody), or the server cancelled while it sent the response head (the body generator never started and has no `finally`). The reservation stayed open until the next start (then booked as spent), the concurrency slot was lost for good (`max_concurrent` such events and the gateway serves nothing), the provider connection stayed open. Terminus-2 does not stream | `test_a_stream_whose_handler_is_cancelled_before_the_provider_answers_is_still_booked`, `test_a_stream_whose_server_is_cancelled_while_it_sends_the_first_bytes_is_still_booked` | fixed: `_StreamResponse.finished`, `_drop_unread_stream` |
+| C3 | minor | `app.py` `_run_admitted` | A request whose task was cancelled while its answer was being booked was booked a second time as "uncertain" (a no-op on the ledger: the first booking wins), so the request log said `uncertain` / `assumed_worst_case` / 0.0296208 where the ledger held the exact 0.0014, and `max_uncertain_spend_usd` was fed the reservation. Reached by `shutdown` after the grace period, which cancelled every pending task, settlements included. `cb reconcile` would have reported the difference | `test_a_stop_does_not_interrupt_a_settlement`, `test_a_request_whose_settlement_is_pending_is_booked_at_its_usage_once[task-*, both-*]` | fixed: one settlement per request in a task nothing cancels; `shutdown` cancels only what waits for the provider |
+| C4 | minor (defensive) | `app.py` `_messages` | An exception between the reservation and the start of its task left the reservation open and gave the slot back | `test_nothing_between_the_reservation_and_the_task_that_owns_it_can_lose_it` | fixed: the hand-over is inside the protected region; the reservation is released |
+| C5 | minor | `cli.py` `_config`, `_estimate` | An empty option (`--experiment ""`) was read as "not given" (truthiness), so the configuration's own value was used silently; the same for `--ledger`, `--token-file`, `--pricing`, `--results-dir`, `--gateway-log`, `--session-cap` | `test_an_empty_option_is_a_usage_error_not_silently_ignored[...]` and 3 more | fixed: usage error, exit 2, one line; the code tests `is not None` |
+| C6 | major (safety) | `app.py` `_messages` | A request waiting for a concurrency slot was checked against `halted` and `closing` only when it arrived. After a halt (an anomaly, the breaker, an account error, a ledger failure) the requests queued behind `max_concurrent` were still reserved and forwarded one after another when they got their slots, so the overshoot after a first anomaly (14.16) was the length of the queue, not `max_concurrent` requests. The ceiling still held: every reservation is checked | `test_a_request_that_waited_for_a_slot_is_refused_when_the_gateway_halted_or_stopped_meanwhile[halts, stops]` | fixed: the check is repeated when the slot is taken (`_check_running`) |
+
+Pinned and found already sound (they passed on the unchanged source): a request that leaves while it
+waits for a slot, while its tokens are counted, or while its reservation is being written (running
+or queued behind a busy ledger thread: released, nothing sent); a handler cancelled while the
+provider has the request (the task finishes: booked at the answer's usage, once); a task cancelled
+there (the whole reservation, once); a provider refusal after the client left (released); a
+stream whose client leaves in the middle (the whole reservation); an unexpected exception inside the
+gateway (the whole reservation, the gateway halts).
+
+**Mutation review of this work** (`tests/gateway/tools/mutation_review.py`, the whole tool, four
+workers, 1,295 s): 79 breakages, **77 killed**, 2 survivors, the same two equivalent mutants as at
+the first review (a plain ceiling that `check_reservation` validates again; fast mode that the
+allow-list refuses by another message), none skipped: nothing that was killed before is lost.
+Eleven breakages are new, and each is killed by a test of `tests/gateway/test_cancellation.py`:
+
+| Breakage | Result | First failing test |
+|---|---|---|
+| a client that leaves cancels its request (the handler awaits the task unshielded) | killed | `test_a_request_in_flight_at_the_provider_is_booked_at_its_usage_when_only_the_client_leaves` |
+| a reservation written for a client that left is not given back | killed | `test_a_client_that_leaves_while_its_reservation_is_written_gets_it_back[running]` |
+| a slot is not given back when the handler is cancelled | killed | `test_a_request_that_leaves_while_its_tokens_are_counted_gives_the_slot_back` (also `...halted_or_stopped_meanwhile[halts]`) |
+| a failure between the reservation and its task keeps the reservation | killed | `test_nothing_between_the_reservation_and_the_task_that_owns_it_can_lose_it` |
+| a settlement is cancelled with the task that waits for it (not shielded) | killed | `test_a_request_whose_settlement_is_pending_is_booked_at_its_usage_once[task-running]` |
+| a request cancelled during its settlement is booked a second time | killed | `test_a_request_whose_settlement_is_pending_is_booked_at_its_usage_once[task-running]` |
+| a stop cancels a settlement under way | killed | `test_a_stop_does_not_interrupt_a_settlement` |
+| a stream response the handler never took is not booked | killed | `test_a_stream_whose_handler_is_cancelled_before_the_provider_answers_is_still_booked` |
+| a stream response the server dropped unread is not booked | killed | `test_a_stream_whose_handler_is_cancelled_before_the_provider_answers_is_still_booked` |
+| a stream response never tells the gateway that the server is done with it | killed | `test_a_stream_whose_server_is_cancelled_while_it_sends_the_first_bytes_is_still_booked` |
+| a request that waited for a slot is not checked against a halt | killed | `test_a_request_that_waited_for_a_slot_is_refused_when_the_gateway_halted_or_stopped_meanwhile[halts]` |
+
+`tests/gateway/test_mutation_anchors.py` (80 cases) fails at once when a breakage no longer finds
+exactly one place in the source (the tool would only say `SKIPPED` at the end of its twenty minutes).
+
+**Test results of the cancellation review** (2026-12-08):
+
+* The series that failed: `pytest tests/gateway/test_concurrency.py::test_the_semaphore_does_not_lose_requests_under_cancellation`
+  in 8 parallel processes x 30 rounds. Original test: **5 failed of 240** (all `0.0592416`, all after
+  3.2 to 3.3 s). Reworked test, after the fix of the test and before the halt fix: 240 of 240
+  passed; on the final code: **240 of 240 passed** (4.8 to 5.1 s each).
+* `tests/gateway/test_cancellation.py`: 8 parallel processes x 5 rounds on the final code: 40 of 40
+  passed (29 tests each); on a copy of the sources as they were before this review: **10 failed, 19 passed**.
+* `pytest tests/gateway tests/budget tests/review/test_review_gateway_*.py -q -n 6 -p no:cacheprovider -m "not docker"`:
+  **1,269 passed** in 41 s (1,146 before: 29 cancellation tests, 14 command-line tests and 80
+  mutation-anchor cases were added).
+* `pytest tests/gateway -m docker -q -p no:cacheprovider`: **2 passed** in 39.6 s (a real Harbor
+  Terminus-2 trial through the gateway against the fake provider, and a trial refused by it); the
+  containers that `docker ps` showed afterwards belong to other agents (the local-model relay and
+  their verifiers), none to this run.
+* `ruff check` and `ruff format --check`: clean on `src/cascadebench/gateway`, `tests/gateway` and
+  `tests/review/test_review_gateway_*.py` (53 files).
+* Not verified: behaviour with an ASGI server other than uvicorn 0.55.0 with `h11` that really
+  cancels handlers on a disconnect (simulated here by cancelling the handler task in process;
+  hypercorn, daphne or granian were not run), and any of the above against the real provider.

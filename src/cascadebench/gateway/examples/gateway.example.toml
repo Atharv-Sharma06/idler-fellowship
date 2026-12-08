@@ -1,0 +1,108 @@
+# Annotated example of a gateway configuration (docs/GATEWAY.md, section 7).
+#
+# Copy it, for example to configs/gateway/pilot-1.toml, and set every path.  Relative paths are
+# resolved against the directory of THIS file.  Nothing in this file is secret: the provider key
+# is only NAMED here (api_key_file), and the file that holds it is checked to be mode 0600.
+#
+# Every money value is a quoted decimal string and has no default on purpose.
+
+[gateway]
+# The ledger experiment this gateway spends from.  The budget owner must have recorded an
+# authorization for exactly this name (budget.record_authorization); the gateway cannot do it.
+experiment = "pilot-1"
+
+# The ledger (docs/RUNNER.md, the budget package).  Keep it on the Linux filesystem (ext4).
+ledger = "../../.scratch/budget/ledger.jsonl"
+
+# The gateway's own absolute ceiling over the WHOLE ledger (spend of every experiment plus open
+# reservations), independent of any authorization.  The research ceiling is 17 USD in total.
+ceiling_usd = "17"
+
+# No single request may reserve more than this.  Roughly: (prompt bound x dearest input rate +
+# max_tokens x output rate) x worst_case_multiplier.  Opus 5.5 at 30,000 prompt tokens and
+# max_tokens 4,096 reserves about 0.39 USD (0.385); Fable 5.2 about 0.77 USD.
+per_request_cap_usd = "2.00"
+
+# The most ONE TRIAL (one client session: Harbor puts a trial's id in X-Session-ID when the agent
+# has session_id_headers=["X-Session-ID"]) may have spent plus have reserved.  A request that
+# would pass it is refused with the final refusal `session_cap_exceeded`, which tells the runner
+# "this trial hit its own cap" (score it as a failed trial) as opposed to `ceiling_exhausted`
+# ("the run is out of money": stop everything).  Requests without a session id share one session
+# with this same cap.  Choose it above (expected trial cost + the largest reservation of one
+# request): `estimate` flags a plan whose trials would hit it.  Optional, but without it one
+# runaway trial can use the whole ceiling.
+per_session_cap_usd = "4.00"
+
+# Allow-list.  Each model must be in configs/pricing.toml; anything else is refused.
+models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+
+# Where the real provider key is read, ONLY inside the gateway process.  Exactly one of:
+api_key_file = "~/.config/cascadebench/pilot-anthropic.key"   # mode 0600, never in the repository
+# api_key_env  = "CASCADEBENCH_GATEWAY_ANTHROPIC_KEY"         # the NAME of a variable of the gateway
+
+# Upstream.  https only (plain http is accepted for loopback test servers).
+upstream_base_url = "https://api.anthropic.com"
+
+# Loopback only.  port = 0 picks a free port; the gateway prints the URL it chose.
+host = "127.0.0.1"
+port = 0
+
+# Terminus-2's LiteLLM asks for max_tokens = 128,000 when nothing else is set (Opus 5.5).  The
+# agent must set max_tokens through llm_call_kwargs; anything above this limit is refused.
+max_output_tokens = 8192
+
+# Prices.  The default is configs/pricing.toml.  A table older than this many days refuses every
+# request (re-verify the prices), unless allow_stale_prices is set (do not, for a paid run).
+# pricing_path = "../pricing.toml"
+max_price_age_days = 30
+allow_stale_prices = false
+
+# Concurrency and rate.  Reservations in flight are at most max_concurrent x per_request_cap_usd.
+max_concurrent = 4
+max_requests_per_minute = 120
+# max_requests_total = 3000
+
+# Input-token bound: ask the provider's free token-counting endpoint, inflate by the margin, and
+# never exceed the byte bound.  "off" always uses the byte bound (very conservative).
+count_tokens = "auto"
+count_margin_factor = "1.10"
+count_margin_tokens = 512
+fallback_overhead_tokens = 8192
+
+# Reservations are multiplied by this (it covers inference_geo = "us", which costs 1.1x).
+worst_case_multiplier = "1.10"
+
+# What a provider's error answer costs.  These statuses, WHEN the body is a well-formed provider
+# error, are booked as zero (the provider documents that failed requests are not billed); any
+# other status, and every transport failure, books the full reservation.  Use [] to book all.
+unbilled_error_statuses = [400, 401, 403, 404, 413, 422, 429, 500, 529]
+
+# What may be booked as spent for requests whose billing could not be established (a reset, a
+# timeout, a 502/503/504, malformed usage; each books its WHOLE worst case) before the gateway
+# halts.  The breaker below counts only consecutive failures: a provider that fails every other
+# request never trips it.  Optional; without it one outage can book most of the ceiling.
+max_uncertain_spend_usd = "2.00"
+
+# After this many provider failures in a row the gateway halts (a person must look).
+max_consecutive_upstream_failures = 3
+# Halt when a response shows the assumptions were wrong (a prompt above the bound used, a cost
+# above the reservation, usage the price table does not model, a different model answering).
+halt_on_anomaly = true
+
+# Content block types a request may carry.  Text and tool blocks only by default: an image or a
+# document that the provider fetches (URL, stored file) or renders per page (a PDF) has tokens
+# that the bytes of the request do not bound.  Adding "image" accepts inline base64 images only.
+# allowed_content_types = ["text", "tool_use", "tool_result", "thinking", "redacted_thinking"]
+
+# Halt when the provider rejects the gateway's own credentials (HTTP 401 or 403) or says that the
+# account's spend limit is reached or its credit is empty: every later request would fail the same
+# way and every trial would end as an error that looks like the agent's.  false = pass such
+# answers on without halting (not recommended for a paid run).
+halt_on_account_error = true
+
+# Log request/response content hashes (never content).  Off by default.
+log_content_hashes = false
+
+# Where the instance lock, the per-run token, the request log and the status file go.
+# Default: <ledger directory>/gateway/<experiment>/
+# state_dir = "../../.scratch/gateway/pilot-1"
