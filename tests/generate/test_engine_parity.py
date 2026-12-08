@@ -3,10 +3,19 @@
 ``test_pipeline_oracle_indep.py`` is a scorer written from the instruction, ``FORMATS.md`` and
 METRICS.md section 10 alone, and ``test_pipeline_oracle_mutants.py`` is the corpus of 183,026 mutants
 that was run against it.  Both read only a baseline workspace and an instruction, so they apply to
-the T1 instances of the engine wherever the formats match.  Here every mutant of the corpus is
-scored by the engine's scorer and by the independent one; the rewards and every diagnostic metric
-must agree.  Where they differ, the difference is listed in ``DOCUMENTED`` with its reason and
-counted; nothing else may differ.
+the T1 *correction* instances of the engine wherever the formats match.  Here every mutant of the
+corpus is scored by the engine's scorer and by the independent one; the rewards and every
+diagnostic metric must agree.  Where they differ, the difference is listed in ``DOCUMENTED`` with
+its reason and counted; nothing else may differ.
+
+Version 1.1.0 changed two things on purpose, and the 1.0.0 scorer knows neither (docs/ENGINE.md):
+
+* the two arms that change nothing (control, clean) now require every existing file to keep its
+  bytes (D-17, E01), where 1.0.0 compared them by value.  For those arms the oracle is the rule
+  itself: a mutant of the corpus is accepted if and only if it leaves every baseline file as it
+  was (new files and ``cache/`` are ignored);
+* T2 has mechanisms (hidden dependents, a cache) that a scorer written from 1.0.0 cannot read, so
+  the independent parse is run on T1 instances only.
 
 The independent scorer also derives the invalid readings from the instruction and the baseline
 alone: those must equal the engine's targets on every instance of every arm (invariant I-3).
@@ -62,8 +71,31 @@ METRIC_KEYS = (
 #: 308 digits) is an extra line for the kit (which the engine shares with 1.0.0: no slot is read, so
 #: its direction word does not count as a right conclusion) and a line with a wrong value for the
 #: independent scorer (exact decimals: the direction word still counts); both reject the document.
+#: A figure that lost or swapped the label of a treatment is refused by 1.1.0 as a whole (the texts
+#: of the figure are compared as written, E14: the figure has no readable facts), where the 1.0.0
+#: scorer still credits the facts that the figure kept; both reject the figure.
 #: docs/ENGINE.md section 8.5.
-DOCUMENTED: tuple[str, ...] = ("huge-number",)
+DOCUMENTED: tuple[str, ...] = ("huge-number", "label-lost", "label-swapped")
+#: The errors of the engine's scorer that are rules of 1.1.0 which the 1.0.0 independent scorer does
+#: not have (docs/ENGINE.md section 12.9): a mutant that triggers one is rejected by the engine
+#: (reward 0) and may be accepted by the independent scorer, or credited more in a partial-credit
+#: metric.  E09: exactly one space follows ``]`` of a claim line and a carriage return needs a line
+#: feed; E14: the title and the labels of the figure are compared as written; E02 and E08: a fill or
+#: a stroke is a colour of the published palette and a size is greater than zero.  An error is one
+#: of these rules when it contains one of the parts below.
+RULE_CHANGES: tuple[str, ...] = (
+    "exactly one space follows the claim id",
+    "a carriage return must be followed by a line feed",
+    "a title or a label is not written as published",
+    "is not a visible colour of the palette",
+    "must be greater than 0",
+)
+
+
+def is_rule_change(error: str) -> bool:
+    return any(part in error for part in RULE_CHANGES)
+
+
 DOCUMENTED_METRICS = {
     "scientific_conclusion_correctness",
     "unnecessary_modification_rate",
@@ -131,6 +163,23 @@ def score_both(directory: Path, inst: mutants.Inst, ref: dict) -> dict:
     return row
 
 
+def unchanged(directory: Path, baseline: dict[str, bytes]) -> bool:
+    """Whether every file of the baseline workspace is there with its bytes (D-17), through no link.
+
+    A file that is a link, or sits below a directory that became a link, is refused by the check
+    whatever it points to, as in 1.0.0.  A file that was *added*, a link included, and ``cache/``
+    are not read.
+    """
+    for path, data in baseline.items():
+        target = directory / path
+        chain = [target, *(directory / parent for parent in Path(path).parents if parent.parts)]
+        if any(entry.is_symlink() for entry in chain):
+            return False
+        if not target.is_file() or target.read_bytes() != data:
+            return False
+    return True
+
+
 def run_instance(
     index: int, master: MasterSeed, *, sample: float, composites: int, byte_count: int, seed: int
 ) -> dict:
@@ -148,8 +197,12 @@ def run_instance(
         picker = random.Random(seed + 11)
         generated += [mutants.byte_mutant(inst, picker) for _ in range(byte_count)]
         generated.append(mutants.Mutant("oracle", "none", "accept", mutants.Cand(inst)))
+        no_change = index % 3 != 0  # the control and the clean instance (D-17)
+        baseline = support.workspace_bytes(support.render(index, master))
         report: dict = {
             "instance": inst.name,
+            "arm": support.ARMS[index % 3],
+            "byte_rule_violations": [],
             "structured": 0,
             "bytes": 0,
             "crashes": [],
@@ -175,6 +228,7 @@ def run_instance(
                 continue
             try:
                 row = score_both(directory, inst, ref)
+                same = unchanged(directory, baseline) if no_change else None  # before the restore
             finally:
                 mutants.restore(directory, inst, touched)
             report["bytes" if mutant.cls == "bytes" else "structured"] += 1
@@ -185,10 +239,17 @@ def run_instance(
                 continue
             engine, independent = row["engine"], row["independent"]
             report["rewards"][str(engine["reward"])] += 1
+            if no_change:  # D-17: the byte rule is the oracle, not the 1.0.0 scorer
+                if engine["reward"] != int(bool(same)):
+                    report["byte_rule_violations"].append(mutant.label[:90])
+                continue
             diff = differences(engine, independent)
             if diff:
                 key = "reward_disagreements" if "reward" in diff else "metric_disagreements"
-                report[key].append([mutant.label[:90], diff])
+                errors = sorted(
+                    {c["error"] for c in engine["components"].values() if c.get("error")}
+                )
+                report[key].append([mutant.label[:90], diff, errors])
             if mutant.cls not in ("composite", "bytes"):
                 if mutant.expect == "reject" and engine["reward"] == 1:
                     report["false_accepts"].append(mutant.label)
@@ -203,9 +264,15 @@ def run_instance(
 
 def _selected() -> list[tuple[int, MasterSeed]]:
     if PAIRS:
-        return [(i, m) for m in MASTERS for i in range(3 * PAIRS)]
+        return [(3 * p + r, m) for m in MASTERS for p in support.T1_PAIRS[:PAIRS] for r in range(3)]
     # a correction of the richest design (depth 5, join, two branches), a rule-form one and a control
-    return [(15, support.PUBLIC), (12, support.PUBLIC), (16, support.PUBLIC), (17, support.PUBLIC)]
+    rich, rule = support.RICH, 3 * support.t1(2)  # T1 only: the independent scorer knows no T2
+    return [
+        (rich, support.PUBLIC),
+        (rule, support.PUBLIC),
+        (rich + 1, support.PUBLIC),
+        (rich + 2, support.PUBLIC),
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -225,7 +292,7 @@ def reports() -> list[dict]:
 
 def test_the_independent_parse_recovers_the_targets_of_every_instance() -> None:
     """Invariant I-3: the targets follow from the instruction and the baseline alone."""
-    for pair in range(18):
+    for pair in support.T1_PAIRS:
         for instance in support.trio(pair):
             task = indep.Task(
                 support.workspace_bytes(instance), support.text(instance, "instruction.md")
@@ -249,16 +316,37 @@ def test_the_engine_scorer_gives_every_settled_edit_the_verdict_it_was_built_to_
     assert [(r["instance"], x) for r in reports for x in r["false_rejects"]] == []
 
 
+def test_in_the_arms_that_change_nothing_only_a_byte_identical_workspace_passes(
+    reports: list[dict],
+) -> None:
+    """D-17 (E01): a control or a clean instance passes if and only if no baseline file changed."""
+    arms = {r["arm"] for r in reports}
+    assert {"control", "clean"} <= arms
+    assert [(r["instance"], x) for r in reports for x in r["byte_rule_violations"]] == []
+
+
+def explained(item: list, *, reward: bool) -> bool:
+    """Whether a documented reason explains a disagreement ``[label, differing keys, engine errors]``.
+
+    A reward disagreement is explained only by rules of 1.1.0 that the 1.0.0 scorer lacks
+    (``RULE_CHANGES``, every error of the engine's components being one of them): the engine
+    rejects, the independent scorer accepts.  A partial-credit difference (the rewards agree) is
+    explained when at least one component of the engine was refused for such a rule, because the
+    independent scorer still credits the facts of that component, or by a label of ``DOCUMENTED``.
+    """
+    label, keys = item[0], item[1]
+    errors = item[2] if len(item) > 2 else []
+    if reward:
+        return bool(errors) and all(is_rule_change(e) for e in errors)
+    if any(is_rule_change(e) for e in errors):
+        return True
+    return any(tag in label for tag in DOCUMENTED) and set(keys) <= DOCUMENTED_METRICS
+
+
 def test_the_scorers_agree_on_every_reward_and_every_metric(reports: list[dict]) -> None:
     def odd(r: dict, key: str) -> list:
-        """The disagreements that no documented reason explains (a reward is never explained)."""
-        if key == "reward_disagreements":
-            return list(r[key])
-        return [
-            x
-            for x in r[key]
-            if not (any(tag in x[0] for tag in DOCUMENTED) and set(x[1]) <= DOCUMENTED_METRICS)
-        ]
+        """The disagreements that no documented reason explains."""
+        return [x for x in r[key] if not explained(x, reward=key == "reward_disagreements")]
 
     assert [(r["instance"], x) for r in reports for x in odd(r, "reward_disagreements")] == []
     assert [(r["instance"], x) for r in reports for x in odd(r, "metric_disagreements")] == []

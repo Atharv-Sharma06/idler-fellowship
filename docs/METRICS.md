@@ -16,7 +16,8 @@ Contents: [1 who computes what](#1-who-computes-what) -
 [8 aggregation](#8-aggregating-across-trials-and-tasks) -
 [9 what does not exist yet](#9-what-is-not-computed-anywhere-yet) -
 [10 second family](#10-second-family-fertilizer-pipeline-version-100) -
-[11 pair-level analysis, failure classes, claim checks](#11-pair-level-analysis-failure-classes-and-claim-checks)
+[11 pair-level analysis, failure classes, claim checks](#11-pair-level-analysis-failure-classes-and-claim-checks) -
+[12 engine cells](#12-engine-cells-cascade-c1d1-110)
 
 ## 1. Who computes what
 
@@ -1531,3 +1532,49 @@ preregistration: configs/prereg/pilot-v1.toml sha256 9a48e1602c8136aad7530282fdc
 ```
 
 (Lines omitted from the excerpt are not different in kind.)
+
+## 12. Engine cells (`cascade-c1d1` 1.1.0)
+
+The cells of the generation engine (`docs/ENGINE.md`) score with one generic scorer, `tests/score.py`, copied into
+every task. The seven scorer metrics, the diagnostics and the strict success rule are those of section 10 (the
+pipeline family), computed from the facts of the cell's own truth World; what differs is written here. The rules of
+one cell are R1 to R12 of its `FORMATS.md`; their numbers are declared in `tests/tolerances.json` (a hidden file of
+the task, `docs/DECISIONS.md` R-4).
+
+### 12.1 The no-change rule (D-17)
+
+The two arms that change nothing (the control and the clean instance) are scored by byte identity, not by a value
+comparison. The rule is one sentence, printed word for word in the instruction and in R1, R9 and R11:
+
+> If the review selects no reading of this experiment, no file changes: every file that exists keeps its exact bytes,
+> whatever a value comparison would accept.
+
+In those arms a file that is **added** is ignored and so is everything below `cache/`; every file that exists is
+compared by its SHA-256, and `correct` and `unnecessary` follow from it. The value facts are still computed and appear
+as diagnostics (a changed comment of the configuration shows in the preservation figures, so the two diagnoses
+agree). In the correction arm a file that the correction affects is compared by value (numbers within 0.0005, figure
+geometry within 0.05, claim lines by grammar, the configuration by value) and every other file is byte-identical.
+A harmless rerun of the cell's scripts leaves a no-change workspace as it was, so a rerun is never penalised
+(`tests/generate/test_engine_nochange.py`).
+
+### 12.2 Keys of `science_metrics.json` that are specific to the engine
+
+`inputs_intact` (no input cell outside the valid set changed and no row was added or removed) and its alias
+`raw_data_integrity`; `unnecessary_modified_artifacts` (the number of unaffected artifacts that changed);
+`false_targets` and `missed_targets` beside `false_exclusions` and `missed_exclusions`; `branch_b_byte_identity`
+(`None` with one branch). A metric that is undefined by construction is `null`, never 0 (section 7).
+
+### 12.3 Factors copied into a result row
+
+`task.toml [metadata]` holds only counts, flags and words of closed vocabularies; the runner copies the whitelist
+`runner.science.FACTORS` into each row of `results.jsonl` as `task_metadata`, among them `tier`, `arm`,
+`hint_level`, `artifact_count` and, at tier T2, `register_rows`, `rows_class`, `hidden_dependents`,
+`hidden_carriers` and `cache_key`. The pair-level analysis (section 11) reads `arm` and `matched_pair` from them; rows of
+the clean arm are never paired (11.1).
+
+### 12.4 What a score of an engine cell does not say
+
+A local-model calibration of 48 trials at K = 1 (`docs/ENGINE.md` section 14) is a plumbing and difficulty check of one
+free model, not a result: it says nothing about any API model, and the T2 correction pass rate it shows (11 of 24)
+is explained by one hidden carrier, the results block of the README (updated in none of the 13 trials where it was a
+carrier), not by a general difficulty.

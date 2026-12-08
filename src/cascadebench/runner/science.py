@@ -64,6 +64,12 @@ FACTORS: Final = (
     "difficulty",
     "category",
     "matched_pair",
+    # tier T2 of an engine cell (docs/ENGINE.md): vocabularies and counts, never an id or a value
+    "register_rows",
+    "rows_class",
+    "hidden_dependents",
+    "hidden_carriers",
+    "cache_key",
 )
 _SCAN_LIMIT: Final = 256 * 1024
 

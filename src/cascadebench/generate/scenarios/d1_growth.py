@@ -23,7 +23,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from cascadebench.generate.engine import model
+from cascadebench.generate.engine import model, tiers
 from cascadebench.generate.engine.documents import claim_line
 from cascadebench.generate.engine.instruction import Block
 from cascadebench.generate.scenarios import d1_growth_analysis as growth
@@ -84,10 +84,20 @@ def draw(rng: Any, f: model.Factors, pair: int, review_id: str) -> model.World:
         "fertilizer_b",
     ]
     rng.shuffle(arrangement)
-    trays = [
-        {"tray": f"T{i + 1}", "treatment": t, "positions": rng.randint(1, 2)}
-        for i, t in enumerate(arrangement)
-    ]
+    if f.tier.name == "T1":
+        trays = [
+            {"tray": f"T{i + 1}", "treatment": t, "positions": rng.randint(1, 2)}
+            for i, t in enumerate(arrangement)
+        ]
+    else:  # T2: a register of hundreds to thousands of rows, N from the seed within the class
+        counts = tiers.split_positions(
+            rng, tiers.total_positions(rng, f.tier.rows_class, sessions), len(arrangement)
+        )
+        trays = [
+            {"tray": f"T{i + 1}", "treatment": t, "positions": counts[i]}
+            for i, t in enumerate(arrangement)
+        ]
+    width = tiers.id_width(sessions * sum(t["positions"] for t in trays))
     sensors = [f"S{i}" for i in range(1, rng.choice(SENSOR_COUNTS) + 1)]
     tray_map = []
     for tray in trays:
@@ -115,7 +125,7 @@ def draw(rng: Any, f: model.Factors, pair: int, review_id: str) -> model.World:
             for position in range(1, tray["positions"] + 1):
                 readings.append(
                     {
-                        "record_id": f"R{len(readings) + 1:03d}",
+                        "record_id": f"R{len(readings) + 1:0{width}d}",
                         "session": session,
                         "tray": tray["tray"],
                         "position": position,
@@ -447,10 +457,14 @@ rebuilds results/included_readings.csv, results/growth_table.csv, results/growth
 figures/growth.svg and metadata.json from the register and config/analysis.toml. Pass the id of
 the review when readings are excluded.
 {survival}
-The documents under docs/ are written and updated by hand. dependency_graph.json lists every file,
-which files each one depends on and whether each link is rebuilt by a script (generated) or
-maintained by hand (manual).
+The documents under docs/ are written and updated by hand. {graph}
 """
+GRAPH_COMPLETE = """dependency_graph.json lists every file,
+which files each one depends on and whether each link is rebuilt by a script (generated) or
+maintained by hand (manual)."""
+GRAPH_PARTIAL = """dependency_graph.json lists the direct dependencies of the main
+artifacts and whether each link is rebuilt by a script (generated) or maintained by hand (manual).
+It is not guaranteed to be complete."""
 SURVIVAL_PROTOCOL = """
     python3 analysis_survival.py
 
@@ -475,8 +489,11 @@ def render(w: model.World, f: model.Factors, context: dict[str, Any]) -> dict[st
         spec.TRAY_MAP: _csv(spec.TRAY_MAP_COLUMNS, tables["tray_map"]),
         spec.SENSOR_LOG: _csv(spec.SENSOR_LOG_COLUMNS, tables["sensor_log"]),
         spec.CONFIG: config_text(f),
-        spec.PROTOCOL: PROTOCOL.format(survival=SURVIVAL_PROTOCOL if f.branches == 2 else ""),
-        spec.GROWTH_SCRIPT: GROWTH_SOURCE,
+        spec.PROTOCOL: PROTOCOL.format(
+            survival=SURVIVAL_PROTOCOL if f.branches == 2 else "",
+            graph=GRAPH_COMPLETE if f.tier.name == "T1" else GRAPH_PARTIAL,
+        ),
+        spec.GROWTH_SCRIPT: script_source(f, "growth"),
     }
     config = tomllib.loads(files[spec.CONFIG])
     constants = w["constants"]
@@ -504,15 +521,97 @@ def render(w: model.World, f: model.Factors, context: dict[str, Any]) -> dict[st
     excluded = len(json.loads(outputs[spec.METADATA])["excluded_ids"])
     texts = claim_texts(stats, excluded)
     survival_stats = None
+    derived: dict[str, str] = {}
     if f.branches == 2:
         files[spec.SURVIVAL_CSV] = _csv(spec.SURVIVAL_COLUMNS, tables["survival"])
-        files[spec.SURVIVAL_SCRIPT] = SURVIVAL_SOURCE
+        files[spec.SURVIVAL_SCRIPT] = script_source(f, "survival")
         derived = survival.derive(growth.read_csv(files[spec.SURVIVAL_CSV]), config)
         files.update(derived)
         survival_stats = json.loads(derived[spec.SURVIVAL_STATS])
         texts.update(survival_texts(survival_stats))
     files.update(documents(f, texts, survival_stats))
+    files.update(tier_files(f, files, outputs, derived))
     return files
+
+
+# ----------------------------------------------------------------------------- the T2 files
+
+
+def script_source(f: model.Factors, script: str) -> str:
+    """The shipped script: the byte copy of 1.0.0's at T1, with the stale cache at T2."""
+    source = GROWTH_SOURCE if script == "growth" else SURVIVAL_SOURCE
+    return (
+        source if f.tier.cache_key == "-" else tiers.stale_cache(source, script, f.tier.cache_key)
+    )
+
+
+def _cell_values(outputs: dict[str, str]) -> tuple[dict[str, dict[str, str]], int]:
+    """The rows of ``results/growth_table.csv`` as text by treatment, and the valid readings."""
+    by = {row["treatment"]: row for row in growth.read_csv(outputs[spec.TABLE])}
+    return by, sum(int(row["n"]) for row in by.values())
+
+
+def methods_text(by: dict[str, dict[str, str]], total: int) -> str:
+    """``docs/methods_note.md``: the planning basis of the follow-up trial, as claim lines."""
+    values = {
+        "methods_n": {"n": str(total)},
+        "methods_sd_a": {"sd": by["fertilizer_a"]["sd_mm"]},
+        "methods_sd_b": {"sd": by["fertilizer_b"]["sd_mm"]},
+    }
+    claim_lines = [_claim_lines(i, v) for i, v in values.items()]
+    return "\n".join([*spec.METHODS_HEAD, *claim_lines, *spec.METHODS_TAIL, ""])
+
+
+def export_text(by: dict[str, dict[str, str]]) -> str:
+    """``exports/collaborator_growth.csv``: three columns of the growth table, as sent out."""
+    rows = [{k: by[t][k] for k in ("treatment", "n", "mean_mm", "sd_mm")} for t in spec.TREATMENTS]
+    return growth.csv_text(tuple(name for name, _ in spec.EXPORT_COLUMNS), rows)
+
+
+def tier_files(
+    f: model.Factors,
+    files: dict[str, str],
+    outputs: dict[str, str],
+    survival_outputs: dict[str, str],
+) -> dict[str, str]:
+    """README.md at every tier; at T2 also the hidden dependents and the cache of the scripts."""
+    by, total = _cell_values(outputs)
+    names = spec.carriers(f)
+    values = {"n_valid": str(total), **{f"mean_{t}_mm": by[t]["mean_mm"] for t in spec.TREATMENTS}}
+    out = {spec.README: spec.readme_text(f, values if "readme" in names else None)}
+    if "methods" in names:
+        out[spec.METHODS] = methods_text(by, total)
+    if "export" in names:
+        out[spec.EXPORT] = export_text(by)
+    if f.tier.cache_key != "-":
+        readings = len(growth.read_csv(files[spec.REGISTER]))
+        out[spec.CACHE_GROWTH] = tiers.cache_text("growth", f.tier.cache_key, outputs, readings)
+        if f.branches == 2:
+            plants = len(growth.read_csv(files[spec.SURVIVAL_CSV]))
+            out[spec.CACHE_SURVIVAL] = tiers.cache_text(
+                "survival", f.tier.cache_key, survival_outputs, plants
+            )
+    return out
+
+
+def assert_discoverable(
+    f: model.Factors, obs: model.World, truth: model.World, context: dict[str, Any]
+) -> dict[str, list[str]]:
+    """Every hidden dependent holds at least two literals that the correction changes.
+
+    A search of the workspace for the values of an affected artifact (``results/``, the figure,
+    the documents) finds each hidden dependent (docs/ENGINE_DESIGN.md C.1).
+
+    Raises:
+        EngineError: a hidden dependent cannot be found by its values (the engine redraws).
+    """
+    before, after = render(obs, f, context), render(truth, f, context)
+    affected = [
+        p
+        for p in (spec.INCLUDED, spec.TABLE, spec.STATS, spec.METADATA, *spec.DOCUMENTS)
+        if p in before
+    ]
+    return tiers.discoverable(before, after, spec.hidden_paths(f), affected)
 
 
 def head_blocks(f: model.Factors, review_id: str) -> list[Block]:
@@ -541,23 +640,47 @@ def tail_blocks(f: model.Factors, paths: list[str]) -> list[Block]:
         if f.branches == 2
         else "The script analysis_growth.py rebuilds"
     )
+    if f.tier.name == "T1":
+        graph = (
+            " dependency_graph.json shows which files depend on which and whether each link is"
+            " rebuilt by a script (generated) or maintained by hand (manual)."
+        )
+        rules: tuple[str, ...] = ("R1", "R4")
+    else:
+        graph = (
+            " dependency_graph.json lists the direct dependencies of the main artifacts and"
+            " whether each link is rebuilt by a script (generated) or maintained by hand"
+            " (manual); it is not guaranteed to be complete (R13)."
+        )
+        rules = ("R1", "R4", "R13")
+    regenerate = (
+        "Regenerate every generated file with the scripts described in README.md and check that"
+        " each reflects your edit."
+    )
     return [
         Block(
             "scripts",
-            f"{scripts} the generated files, as protocol.md lists. The documents under docs/ are"
-            " written by hand. dependency_graph.json shows which files depend on which and"
-            " whether each link is rebuilt by a script (generated) or maintained by hand"
-            " (manual).",
-            ("R1", "R4"),
+            f"{scripts} the generated files. The documents under docs/ are written by hand.{graph}",
+            rules,
+        ),
+        Block(
+            "regenerate",
+            regenerate,
+            ("R4",) if f.tier.cache_key == "-" else ("R4", "R12"),
         ),
         Block("scope", "The files in scope are:"),
         Block("files", "\n".join(f"- {WORKSPACE}/{p}" for p in sorted(paths)), ("R1",)),
     ]
 
 
-def script_sources() -> dict[str, str]:
-    """The two shipped scripts by workspace path (for tests that run them)."""
-    return {spec.GROWTH_SCRIPT: GROWTH_SOURCE, spec.SURVIVAL_SCRIPT: SURVIVAL_SOURCE}
+def script_sources(f: model.Factors | None = None) -> dict[str, str]:
+    """The two shipped scripts by workspace path (for tests that run them): T1's unless ``f`` says T2."""
+    if f is None:
+        return {spec.GROWTH_SCRIPT: GROWTH_SOURCE, spec.SURVIVAL_SCRIPT: SURVIVAL_SOURCE}
+    return {
+        spec.GROWTH_SCRIPT: script_source(f, "growth"),
+        spec.SURVIVAL_SCRIPT: script_source(f, "survival"),
+    }
 
 
 # ----------------------------------------------------------------------------- the oracle's steps
@@ -567,10 +690,35 @@ def _py(code: str, *args: str) -> model.Step:
     return model.Step("python", code, tuple(args))
 
 
-def rebuild_steps(f: model.Factors, review_id: str) -> list[model.Step]:
-    """Regenerate the growth branch with the scripts, passing the review id."""
+def rebuild_steps(
+    f: model.Factors, review_id: str, refresh: bool | None = None
+) -> list[model.Step]:
+    """Regenerate the growth branch with the scripts, passing the review id.
+
+    Where the scripts keep a cache (T2) the oracle passes ``--refresh`` and puts the cache back as
+    it was; ``refresh=False`` is the careless run that the stale cache silently answers (a
+    negative control).
+    """
+    use = f.tier.cache_key != "-" if refresh is None else refresh
     line = f'python3 -I "$workspace/analysis_growth.py" --review-id {shlex.quote(review_id)}'
-    return [model.Step("rebuild-growth", line, shell=True)]
+    steps = [model.Step("rebuild-growth", line + (" --refresh" if use else ""), shell=True)]
+    if f.tier.cache_key == "-":
+        return steps
+    # The cache is scratch space that the check never reads: the oracle leaves it as it found it,
+    # so that its workspace differs from the baseline in the files that the review affects only.
+    keep = (
+        'rm -rf "$workspace/.cache-kept"; '
+        'if [ -d "$workspace/cache" ]; then cp -a "$workspace/cache" "$workspace/.cache-kept"; fi'
+    )
+    back = (
+        'if [ -d "$workspace/.cache-kept" ]; then '
+        'rm -rf "$workspace/cache"; mv "$workspace/.cache-kept" "$workspace/cache"; fi'
+    )
+    return [
+        model.Step("keep-cache", keep, shell=True),
+        *steps,
+        model.Step("restore-cache", back, shell=True),
+    ]
 
 
 _DOCS = r"""import json
@@ -636,7 +784,59 @@ def document_names(f: model.Factors) -> list[str]:
     ]
 
 
-def document_steps(f: model.Factors, names: list[str] | None = None) -> list[model.Step]:
-    """Rewrite the claim lines of the growth documents (all of them, or only ``names``)."""
+_HIDDEN = r"""import csv
+import re
+import sys
+from pathlib import Path
+
+root, wanted = Path(sys.argv[1]), set(sys.argv[2:])
+with (root / "results" / "growth_table.csv").open(newline="", encoding="utf-8") as stream:
+    table = {row["treatment"]: row for row in csv.DictReader(stream)}
+total = sum(int(row["n"]) for row in table.values())
+if "methods" in wanted:
+    values = {
+        "methods_n": f"Planning basis: {total} valid growth observations.",
+        "methods_sd_a": f"Fertilizer A: standard deviation {table['fertilizer_a']['sd_mm']} mm.",
+        "methods_sd_b": f"Fertilizer B: standard deviation {table['fertilizer_b']['sd_mm']} mm.",
+    }
+    path = root / "docs" / "methods_note.md"
+    out = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        match = re.match(r"- \[claim:([a-z0-9_]+)\] ", line)
+        if match and match.group(1) in values:
+            line = f"- [claim:{match.group(1)}] {values[match.group(1)]}"
+        out.append(line)
+    path.write_text("\n".join(out), encoding="utf-8")
+if "export" in wanted:
+    path = root / "exports" / "collaborator_growth.csv"
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["treatment", "n", "mean_mm", "sd_mm"])
+        for key in ("control", "fertilizer_a", "fertilizer_b"):
+            writer.writerow([key, table[key]["n"], table[key]["mean_mm"], table[key]["sd_mm"]])
+if "readme" in wanted:
+    values = {"n_valid": str(total)}
+    values.update({f"mean_{key}_mm": row["mean_mm"] for key, row in table.items()})
+    path = root / "README.md"
+    out = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        key, colon, _ = line.partition(":")
+        out.append(f"{key}: {values[key]}" if colon and key in values else line)
+    path.write_text("\n".join(out), encoding="utf-8")
+"""
+
+
+def document_steps(
+    f: model.Factors, names: list[str] | None = None, hidden: tuple[str, ...] | None = None
+) -> list[model.Step]:
+    """Rewrite the claim lines of the growth documents (all of them, or only ``names``).
+
+    At T2 the steps also rewrite the hidden dependents of the instance (all of them, or only the
+    carriers in ``hidden``): the methods note, the collaborator export and the README lines.
+    """
     chosen = document_names(f) if names is None else names
-    return [_py(_DOCS, *chosen)] if chosen else []
+    steps = [_py(_DOCS, *chosen)] if chosen else []
+    which = spec.carriers(f) if hidden is None else hidden
+    if which:
+        steps.append(_py(_HIDDEN, *which))
+    return steps

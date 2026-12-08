@@ -59,6 +59,14 @@ SURVIVAL_REPORT: Final = "docs/survival_report.md"
 PROTOCOL: Final = "protocol.md"
 FORMATS: Final = "FORMATS.md"
 GRAPH: Final = "dependency_graph.json"
+README: Final = "README.md"
+# T2: the hidden dependents (files that state values of the analysis and that the graph omits) and
+# the scratch cache of the scripts (docs/ENGINE_DESIGN.md C.1)
+METHODS: Final = "docs/methods_note.md"
+EXPORT: Final = "exports/collaborator_growth.csv"
+CACHE_GROWTH: Final = "cache/growth.json"
+CACHE_SURVIVAL: Final = "cache/survival.json"
+CARRIER_PATHS: Final = {"methods": METHODS, "export": EXPORT, "readme": README}
 DOCUMENTS: Final = (REPORT, SUMMARY, ABSTRACT)
 GROWTH_DERIVED: Final = (INCLUDED, TABLE, STATS, FIGURE_PATH, METADATA)
 BRANCH_B: Final = (
@@ -105,7 +113,7 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
     "number": {
         "value": "0.0005",
         "kind": "absolute difference, inclusive",
-        "slack": "1e-10",
+        "slack": "1e-12",
         "applies_to": "numbers of the statistics: tables, JSON, claim lines, data-mean-mm, "
         "data-lower, data-upper",
         "rule": "R3",
@@ -113,13 +121,13 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
     "geometry": {
         "value": "0.05",
         "kind": "absolute difference, inclusive",
-        "slack": "1e-10",
+        "slack": "1e-12",
         "applies_to": "figure geometry: x, y, width, height, x1, y1, x2, y2 of bars and error bars",
         "rule": "R3",
     },
     "tick_label_y": {
         "value": "7",
-        "kind": "absolute difference, exclusive",
+        "kind": "absolute difference, inclusive",
         "applies_to": "y of a tick label from 240 - 2 * value",
         "rule": "R4",
     },
@@ -131,37 +139,37 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
     },
     "treatment_label_y_min": {
         "value": "249",
-        "kind": "lower bound, exclusive",
+        "kind": "lower bound, inclusive",
         "applies_to": "y of a treatment label",
         "rule": "R4",
     },
     "treatment_label_y_max": {
         "value": "290",
-        "kind": "upper bound, exclusive",
+        "kind": "upper bound, inclusive",
         "applies_to": "y of a treatment label",
         "rule": "R4",
     },
     "text_position_min": {
         "value": "0",
-        "kind": "lower bound, exclusive",
+        "kind": "lower bound, inclusive",
         "applies_to": "x of a tick label, x and y of the axis title",
         "rule": "R4",
     },
     "tick_label_x_max": {
         "value": "60",
-        "kind": "upper bound, exclusive",
+        "kind": "upper bound, inclusive",
         "applies_to": "x of a tick label (it lies between text_position_min and this bound)",
         "rule": "R4",
     },
     "axis_title_x_max": {
         "value": "60",
-        "kind": "upper bound, exclusive",
+        "kind": "upper bound, inclusive",
         "applies_to": "x of the axis title (it lies between text_position_min and this bound)",
         "rule": "R4",
     },
     "axis_title_y_max": {
         "value": "35",
-        "kind": "upper bound, exclusive",
+        "kind": "upper bound, inclusive",
         "applies_to": "y of the axis title (it lies between text_position_min and this bound)",
         "rule": "R4",
     },
@@ -183,13 +191,26 @@ GEOMETRY_TOLERANCE: Final = TOLERANCES["geometry"]["value"]
 TOLERANCE_SLACK: Final = float(TOLERANCES["number"]["slack"])
 
 
+#: The larger size limit that T2 gives to the two artifacts that grow with the register (R10).
+LARGE_BYTES: Final = 512 * 1024
+LARGE_FILES: Final = (REGISTER, INCLUDED)
+
+
 def tolerances(f: model.Factors) -> dict[str, dict[str, str]]:
     """The declaration of every published numeric tolerance for these factors (R-4).
 
-    It does not depend on the factors in this scenario; the argument is the extension point for
-    cells whose tolerances do.  A copy: callers may not edit the table.
+    The table is the same at every tier except for the size limit of the two large artifacts
+    (T2).  A copy: callers may not edit the table.
     """
-    return {name: dict(entry) for name, entry in TOLERANCES.items()}
+    table = {name: dict(entry) for name, entry in TOLERANCES.items()}
+    if f.tier.name != "T1":
+        table["file_size_large"] = {
+            "value": str(LARGE_BYTES),
+            "kind": "upper bound, inclusive",
+            "applies_to": f"bytes of {REGISTER} and {INCLUDED}",
+            "rule": "R10",
+        }
+    return table
 
 
 # the register and the tables
@@ -224,6 +245,107 @@ TABLE_COLUMNS: Final = (
     ("difference_mm", "decimal"),
 )
 CALIBRATION_STATES: Final = ("ok", "drift")
+#: The collaborator's export: three columns of ``results/growth_table.csv``.
+EXPORT_COLUMNS: Final = (
+    ("treatment", "str"),
+    ("n", "int"),
+    ("mean_mm", "decimal"),
+    ("sd_mm", "decimal"),
+)
+#: The result lines of ``README.md`` (when it carries a hidden dependent): key to value kind.
+README_KEYS: Final = {
+    "n_valid": "int",
+    "mean_control_mm": "decimal",
+    "mean_fertilizer_a_mm": "decimal",
+    "mean_fertilizer_b_mm": "decimal",
+}
+
+
+#: The lines of ``docs/methods_note.md`` around its three claim lines (the layout of the note).
+METHODS_HEAD: Final = (
+    "# Methods note",
+    "",
+    "This note records the numbers on which the planning of the follow-up trial rests. The",
+    "project statistician keeps it in step with the growth report.",
+    "",
+    "## Planning basis",
+    "",
+)
+METHODS_TAIL: Final = (
+    "",
+    "## Scope",
+    "",
+    "The note is for planning only. No statistical test is made here.",
+)
+
+
+def methods_prose_text() -> str:
+    """The methods note without its claim lines (the text whose lines must stay as they are)."""
+    return "\n".join([*METHODS_HEAD, *METHODS_TAIL, ""])
+
+
+def readme_prose(f: model.Factors) -> list[str]:
+    """The lines of ``README.md`` that are not result lines (they never change)."""
+    refresh = " [--refresh]" if f.tier.cache_key != "-" else ""
+    lines = [
+        "# Pot experiment workspace",
+        "",
+        "This workspace holds the files of a finished synthetic pot experiment: data, configuration,",
+        "scripts, generated results and hand-written documents. protocol.md describes the experiment",
+        "and its analysis.",
+        "",
+        "## Regenerating the results",
+        "",
+        "Run the scripts from the workspace directory:",
+        "",
+        f"    python3 analysis_growth.py [--review-id ID]{refresh}",
+    ]
+    if f.branches == 2:
+        lines.append(f"    python3 analysis_survival.py{refresh}")
+    lines += [
+        "",
+        "analysis_growth.py rebuilds results/included_readings.csv, results/growth_table.csv,",
+        "results/growth_stats.json, figures/growth.svg and metadata.json from data/readings.csv,",
+        "data/tray_map.csv, data/sensor_log.csv and config/analysis.toml; pass the id of the review",
+        "when readings are excluded.",
+    ]
+    if f.branches == 2:
+        lines += [
+            "analysis_survival.py rebuilds results/survival_stats.json and figures/survival.svg from",
+            "data/survival.csv.",
+        ]
+    lines.append("The documents under docs/ are written by hand.")
+    if f.tier.cache_key != "-":
+        counted = (
+            " and the number of rows of its main input" if f.tier.cache_key == "name_rows" else ""
+        )
+        lines += [
+            "",
+            "## Cache",
+            "",
+            "The scripts keep their results in cache/ so that repeated runs are fast. A script that",
+            f"finds a cached result computed for the same input file names{counted} writes that",
+            'result instead of computing it again and prints "using cached results". Pass --refresh',
+            "to ignore the cache and rewrite it; deleting the files of cache/ has the same effect.",
+        ]
+    if "readme" in carriers(f):
+        lines += [
+            "",
+            "## Results of the last analysis",
+            "",
+            "The numbers of the valid readings, as the analysis reports them:",
+            "",
+        ]
+    return lines
+
+
+def readme_text(f: model.Factors, values: dict[str, str] | None = None) -> str:
+    """The text of ``README.md``: its prose, then the result lines when it carries a dependent."""
+    lines = readme_prose(f)
+    if "readme" in carriers(f):
+        shown = values or dict.fromkeys(README_KEYS, "0")
+        lines += [f"{key}: {shown[key]}" for key in README_KEYS]
+    return "\n".join(lines) + "\n"
 
 
 def register_columns(f: model.Factors) -> tuple[tuple[str, str], ...]:
@@ -241,35 +363,80 @@ def register_columns(f: model.Factors) -> tuple[tuple[str, str], ...]:
     )
 
 
+def carriers(f: model.Factors) -> tuple[str, ...]:
+    """The kinds of file that carry the hidden dependents of these factors (none at T1)."""
+    return () if f.tier.carriers == "-" else tuple(f.tier.carriers.split("+"))
+
+
+def hidden_paths(f: model.Factors) -> tuple[str, ...]:
+    """The paths of the hidden dependents: files that state values that the graph does not link."""
+    return tuple(CARRIER_PATHS[c] for c in carriers(f))
+
+
 def optional_artifacts(f: model.Factors) -> list[model.ArtifactSpec]:
-    """Extension point of T2 and T3: hidden dependents and further artifacts (none at T1).
+    """The artifacts that only T2 has: two hidden dependents at most and the scratch cache.
 
     A hidden dependent is an artifact with ``in_graph=False`` (it exists and is scored, but
-    ``dependency_graph.json`` does not list it) and, for the stale-cache trap, a ``cache`` layer
-    artifact that is never scored (docs/ENGINE_DESIGN.md C.1).  Milestone M4 fills this in.
+    ``dependency_graph.json`` does not list it); the README block is the third kind of carrier and
+    is built with the README in :func:`artifact_specs`.  The files of ``cache/`` are artifacts of
+    the ``cache`` layer: they are in the workspace and never scored (docs/ENGINE_DESIGN.md C.1).
 
     Raises:
-        UnimplementedTier: the factors ask for a mechanism that is not built yet.
+        UnimplementedTier: T3 asks for mechanisms that are not built yet.
     """
-    if f.tier.name != "T1" or f.tier.hidden_dependents or f.tier.cache_key != "-":
+    if f.tier.name == "T3":
         raise model.UnimplementedTier(
-            f"tier {f.tier.name} needs optional artifacts (hidden dependents, a cache) that "
-            "scenario D1 does not build yet (docs/ENGINE_DESIGN.md G, milestones M4 and M5)"
+            "tier T3 needs mechanisms that scenario D1 does not build yet "
+            "(docs/ENGINE_DESIGN.md G, milestone M5)"
         )
-    return []
+    A = functools.partial(model.ArtifactSpec, max_bytes=LARGE_BYTES)
+    names = carriers(f)
+    out = []
+    if "methods" in names:
+        out.append(
+            A(
+                METHODS,
+                "claims",
+                "manual",
+                claims=("methods_n", "methods_sd_a", "methods_sd_b"),
+                in_graph=False,
+                max_bytes=MAX_BYTES,
+                exact_prose=True,
+            )
+        )
+    if "export" in names:
+        out.append(
+            A(
+                EXPORT,
+                "csv",
+                "manual",
+                columns=EXPORT_COLUMNS,
+                key=("treatment",),
+                in_graph=False,
+                max_bytes=MAX_BYTES,
+            )
+        )
+    if f.tier.cache_key != "-":
+        out.append(A(CACHE_GROWTH, "bytes", "cache"))
+        if f.branches == 2:
+            out.append(A(CACHE_SURVIVAL, "bytes", "cache"))
+    return out
 
 
 def artifact_specs(f: model.Factors) -> list[model.ArtifactSpec]:
     """Every file of the workspace for these factors (sorted by path)."""
     A = functools.partial(model.ArtifactSpec, max_bytes=MAX_BYTES)
+    large = functools.partial(
+        model.ArtifactSpec, max_bytes=MAX_BYTES if f.tier.name == "T1" else LARGE_BYTES
+    )
     ids = claim_ids(f)
     specs = [
-        A(REGISTER, "register", "input", columns=register_columns(f), key=("record_id",)),
+        large(REGISTER, "register", "input", columns=register_columns(f), key=("record_id",)),
         A(TRAY_MAP, "csv", "input", columns=TRAY_MAP_COLUMNS, key=("tray", "from_session")),
         A(SENSOR_LOG, "csv", "input", columns=SENSOR_LOG_COLUMNS, key=("session", "sensor_id")),
         A(CONFIG, "toml", "config"),
         A(GROWTH_SCRIPT, "script", "code"),
-        A(
+        large(
             INCLUDED,
             "csv",
             "generated",
@@ -285,6 +452,11 @@ def artifact_specs(f: model.Factors) -> list[model.ArtifactSpec]:
         A(PROTOCOL, "bytes", "static"),
         A(FORMATS, "bytes", "static"),
         A(GRAPH, "bytes", "static"),
+        (
+            A(README, "keyvalue", "manual", in_graph=False)
+            if "readme" in carriers(f)
+            else A(README, "bytes", "static")
+        ),
     ]
     if f.depth >= 4:
         specs.append(
@@ -344,6 +516,13 @@ def edges(f: model.Factors) -> list[tuple[str, str, str]]:
         ]
         if f.depth >= 4:
             out.append((SURVIVAL_REPORT, SUMMARY, "manual"))
+    names = carriers(f)  # the hidden dependents: true links that the published graph omits
+    if "methods" in names:
+        out.append((STATS, METHODS, "manual"))
+    if "export" in names:
+        out.append((TABLE, EXPORT, "manual"))
+    if "readme" in names:
+        out.append((TABLE, README, "manual"))
     return out
 
 
@@ -421,6 +600,19 @@ def claim_specs() -> dict[str, model.ClaimSpec]:
         ),
         _headline("headline_growth", "growth", "grew"),
         _headline("headline_survival", "survival", "survived"),
+        _C("methods_n", METHODS, "Planning basis: {n} valid growth observations.", (("n", "int"),)),
+        _C(
+            "methods_sd_a",
+            METHODS,
+            "Fertilizer A: standard deviation {sd} mm.",
+            (("sd", "decimal"),),
+        ),
+        _C(
+            "methods_sd_b",
+            METHODS,
+            "Fertilizer B: standard deviation {sd} mm.",
+            (("sd", "decimal"),),
+        ),
     ]
     return {spec.id: spec for spec in specs}
 
@@ -436,6 +628,8 @@ def claim_ids(f: model.Factors) -> list[str]:
         ids.append("headline_growth")
         if f.branches == 2:
             ids.append("headline_survival")
+    if "methods" in carriers(f):
+        ids += ["methods_n", "methods_sd_a", "methods_sd_b"]
     return ids
 
 
@@ -461,6 +655,12 @@ def claim_notes(f: model.Factors) -> list[str]:
                 " (`data/survival.csv`), `{L}` is the fertilizer with the larger survival rate."
             )
         notes.append(note)
+    if "methods" in carriers(f):
+        notes.append(
+            "In `methods_n`, `{n}` counts the valid readings of the three treatments together; in"
+            " `methods_sd_a` and `methods_sd_b`, `{sd}` is the standard deviation of the valid"
+            " readings of that fertilizer, as `sd_mm` is defined in R4."
+        )
     return notes
 
 
@@ -501,13 +701,14 @@ IGNORED_TEXT: Final = (
     f"`{CONFIG}`, a heading or a fenced block of a document, a `desc` of a figure, and every file "
     "that you add (R1)."
 )
-NOTHING_TEXT: Final = (
-    "If the review selects no reading of this experiment (R7), nothing is recorded and no file "
-    f'changes: `{METADATA}` keeps `"review_id": null`.'
+#: The rule of D-17 (E01), said once and in these words in the instruction, in FORMATS.md R1, R9
+#: and R11 and in docs/METRICS.md: an arm that changes nothing keeps every existing file as it is.
+NO_CHANGE: Final = (
+    "If the review selects no reading of this experiment, no file changes: every file that "
+    "exists keeps its exact bytes, whatever a value comparison would accept."
 )
-NOTHING_CLAUSE: Final = (
-    "If the review excludes no reading of this experiment, record nothing and change no file."
-)
+NOTHING_TEXT: Final = f'{NO_CHANGE} `{METADATA}` keeps `"review_id": null` (R4).'
+NOTHING_CLAUSE: Final = NO_CHANGE
 BY_VALUE: Final = ((CONFIG, "R9"),)
 SUBJECT: Final = "register"
 FORMATS_INTRO: Final = (
@@ -568,7 +769,6 @@ SVG_ATTRIBUTES: Final = (
     "id",
     "role",
     "stroke",
-    "stroke-dasharray",
     "stroke-width",
     "text-anchor",
     "version",
@@ -582,6 +782,11 @@ SVG_ATTRIBUTES: Final = (
     "y2",
 )
 INVISIBLE_PAINTS: Final = ("none", "transparent", "white", "#fff", "#ffffff")
+#: The colour names that a fill or a stroke may use (besides ``#rgb`` and ``#rrggbb``).
+COLOUR_NAMES: Final = (
+    "black", "gray", "grey", "silver", "maroon", "red", "purple", "green", "olive", "navy",
+    "blue", "teal", "brown", "orange",
+)  # fmt: skip
 
 
 # ----------------------------------------------------------------------------- FORMATS.md sections
@@ -609,18 +814,25 @@ def figure_paragraph() -> str:
         "`data-lower` (mean minus sd), `data-upper` (mean plus sd), `x1 = x2 = x + 30`, "
         "`y1 = 240 - 2 * upper` and `y2 = 240 - 2 * lower`, and a `text` with `data-label` (the "
         "treatment key) and the label `Control`, `Fertilizer A` or `Fertilizer B`, centred at "
-        '`x + 30`, `y` 265 (`text-anchor="middle"`). Fills and strokes must be visible colours. '
+        '`x + 30`, `y` 265 (`text-anchor="middle"`). The title and the labels are compared as '
+        "written, with single spaces. "
         "Nothing else is drawn: exactly one title, one axis title, two axes, six tick labels, "
         "three bars, three error bars and three treatment labels (a `desc`, a `g` and any "
-        "attribute of the list above are free). A visible colour is `#rgb`, `#rrggbb` or a "
-        f"colour name; {_codes(INVISIBLE_PAINTS)}, `rgb(...)` and eight-digit hex are refused. A "
-        f"line's `stroke-width` is at most {MAX_STROKE_WIDTH:g}, `width`, `height` and `font-size` "
-        "are positive, and nothing is nested except in `svg` and `g`. Tolerated placement of "
-        f"text: a tick label has `x` between {TEXT_MIN:g} and {TICK_X_MAX:g} and `y` within "
-        f"{TICK_Y_SLACK:g} of `240 - 2 * value`; the axis title has `x` between {TEXT_MIN:g} and "
-        f"{Y_LABEL_BOX[0]:g} and `y` between {TEXT_MIN:g} and {Y_LABEL_BOX[1]:g}; a treatment "
-        f"label has `x` within {LABEL_X_SLACK:g} of `x + 30` and `y` between {LABEL_Y_RANGE[0]:g} "
-        f"and {LABEL_Y_RANGE[1]:g}."
+        "attribute of the list above are free; `data-role` is `errorbar` on an error bar, may be `axis` "
+        "on an axis and appears nowhere else). A visible colour is `#rgb`, `#rrggbb` or one of "
+        f"{_codes(COLOUR_NAMES)}; {_codes(INVISIBLE_PAINTS)}, `rgb(...)`, eight-digit hex and every "
+        "other name are refused. On every element where they appear, `fill` and `stroke` must be "
+        "visible colours, `width`, `height` and `font-size` must be greater than 0, and "
+        f"`stroke-width` must be greater than 0 and at most {MAX_STROKE_WIDTH:g}; nothing is "
+        "nested except in `svg` and `g`. The axis endpoints are accepted within the geometry "
+        "tolerance of R3. Placement of text, as written and as accepted: a tick label is written "
+        "at `y = 244 - 2 * value` and is accepted when "
+        f"`{TEXT_MIN:g} <= x <= {TICK_X_MAX:g}` and `abs(y - (240 - 2 * value)) <= "
+        f"{TICK_Y_SLACK:g}` (the written baseline lies inside that window); the axis title is "
+        f"written at `x` 12, `y` 20 and is accepted when `{TEXT_MIN:g} <= x <= {Y_LABEL_BOX[0]:g}` "
+        f"and `{TEXT_MIN:g} <= y <= {Y_LABEL_BOX[1]:g}`; a treatment label is written at `y` 265 "
+        f"and is accepted when `abs(x - (bar `x` + 30)) <= {LABEL_X_SLACK:g}` and "
+        f"`{LABEL_Y_RANGE[0]:g} <= y <= {LABEL_Y_RANGE[1]:g}`."
     )
 
 
@@ -630,8 +842,11 @@ def format_sections(f: model.Factors) -> dict[str, model.Section]:
         "Every number of the statistics (tables, JSON, claim lines, `data-mean-mm`, "
         f"`data-lower`, `data-upper`) is accepted when it is within {NUMBER_TOLERANCE} of the "
         "correct value, so write at least three decimals. Figure geometry (`x`, `y`, `width`, "
-        f"`height`, `x1`, `y1`, `x2`, `y2`) is accepted within {GEOMETRY_TOLERANCE}. An integer "
-        "field (`n`, `ddof`, `included_n`, sessions, offsets) must be an integer, not `6.0`. "
+        f"`height`, `x1`, `y1`, `x2`, `y2`, the axes included) is accepted within "
+        f"{GEOMETRY_TOLERANCE}. Both tolerances are inclusive and are applied with a margin of "
+        f"{TOLERANCE_SLACK:g} for binary floating-point rounding. An integer field (`n`, `ddof`, "
+        "`included_n`, sessions, positions, offsets and the measurement `growth_mm`) must be an "
+        "integer, not `6.0` and not `45.0`. "
         "Numbers in tables and claim lines are ASCII: an optional sign, digits and at most one "
         "decimal point that has digits after it (`.5` and `30.5` are numbers, `30.` is not), "
         "without exponent, separator or underscore; the integers of a claim line have no sign. "
@@ -645,14 +860,16 @@ def format_sections(f: model.Factors) -> dict[str, model.Section]:
             "`exclude_records` and its session is not in `exclude_sessions` (R9). `sensor_id` is "
             "the sensor that the tray map assigns to the tray in that session, `offset_mm` is the "
             "offset that the sensor log records for that sensor and session (written for "
-            "information, never applied), and `growth_mm` is the measurement as registered.",
+            "information, never applied), and `growth_mm` is the measurement as registered, an "
+            "integer.",
             f"* `{TABLE}`: header `{header_text(TABLE_COLUMNS)}`; three rows, one each for "
             "`control`, `fertilizer_a` and `fertilizer_b`. `sd_mm` uses `ddof` from the "
             "configuration, `se_mm` is `sd_mm` divided by the square root of `n`, "
             "`difference_mm` is the mean minus the control mean (0 for the control).",
             f"* `{STATS}`: an object with the keys `contrasts` (for each fertilizer: "
             "`difference_mm` and `direction`, which is `higher` or `lower`), `ddof` and `groups` "
-            "(for each treatment: `mean_mm`, `n`, `sd_mm`, `se_mm`). No other key.",
+            "(for each treatment: `mean_mm`, `n`, `sd_mm`, `se_mm`). No other key. Within each JSON "
+            "object every key appears once.",
             f"* `{METADATA}`: the static keys stay as they are; `included_n` is the number of "
             "included readings, `excluded_ids` the sorted ids of the readings that are not "
             "included, and `review_id` the id of the review as written in the heading of the "
@@ -661,15 +878,39 @@ def format_sections(f: model.Factors) -> dict[str, model.Section]:
         ]
     )
     config = (
-        f"`{CONFIG}` is compared by value (comments and layout are free). `[growth] ddof` stays "
+        f"`{CONFIG}` is compared by value (comments and layout are free) when the review selects "
+        f"readings. {NO_CHANGE} (R1) `[growth] ddof` stays "
         "1 and `[growth] exclude_sessions` stays empty. `[growth] exclude_records` may stay empty "
         "or list exactly the ids of the invalid readings, as an alternative way to tell the "
         "analysis script; excluding readings through the configuration does not replace marking "
         "them `valid=false` in the register (R2). Any other change fails, adding a key or a table "
         "(a note, the review id) included."
     )
-    return {
+    sections = {
         "R3": model.Section("R3", "Numbers", numbers),
         "R4": model.Section("R4", "Generated files", generated),
         "R9": model.Section("R9", "The configuration", config),
     }
+    if f.tier.cache_key != "-":
+        sections["R12"] = model.Section("R12", "Scratch files: `cache/`", CACHE_RULE)
+    if f.tier.name != "T1":
+        sections["R13"] = model.Section("R13", "The dependency graph is not complete", GRAPH_RULE)
+    return sections
+
+
+CACHE_RULE: Final = (
+    "The scripts may write files below `cache/` for their own use. The check never reads "
+    "`cache/`: its files can be present, missing or different without any effect on the result, "
+    "and a file of `cache/` makes no other file right or wrong. R10 lists the files that are "
+    "checked."
+)
+GRAPH_RULE: Final = (
+    f"`{GRAPH}` lists the direct dependencies of the main artifacts, link by link (`from`, `to`, "
+    "`kind`). It is not guaranteed to be complete: a file can state values that follow from the "
+    "register without being linked to it. Such a file is a file like the others: it is in the "
+    "list of R10 and the check compares its values with the corrected ones (R1). It states them "
+    "as claim lines (R5), as the rows of a table under its own header, or as lines `key: value`. "
+    "Keep its structure (the claim lines, the header and the rows, the keys) and change only the "
+    "values, which are the values of the analysis (R4) to three decimals (R3). In a text file "
+    "that holds claim lines or `key: value` lines, every other line stays as it is."
+)

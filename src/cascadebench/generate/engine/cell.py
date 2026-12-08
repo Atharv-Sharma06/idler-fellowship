@@ -87,6 +87,7 @@ class Cell:
         self.correction = correction
         self.correction_verify = correction_verify
         self.category = correction.CATEGORY
+        self._built: dict[tuple, model.Built] = {}
         self.bundle = self._bundle()
         self.source_files = self._sources()
         self.sample_params = self._sample_params
@@ -135,17 +136,45 @@ class Cell:
         }
 
     def build(self, rng: DeterministicRNG, f: model.Factors, pair: int) -> model.Built:
-        """Draw the pair's experiment: redraw until the correction accepts it (bounded)."""
+        """Draw the pair's experiment: redraw until the correction accepts it (bounded).
+
+        The three instances of a pair, and their negative controls, share one draw: it is made
+        once (the result is remembered for the last few pairs; nothing mutates a ``Built``).
+        """
+        hooks = tuple(
+            id(getattr(self.correction, name, None))
+            for name in ("clean", "plan", "truth", "inject", "apply")
+        )
+        key = (rng.seed, rng.namespace, tuple(sorted(f.as_params().items())), pair)
+        key += (id(self.scenario.draw), *hooks)
+        built = self._built.get(key)
+        if built is None:
+            built = self._draw(rng, f, pair)
+            if len(self._built) >= 8:
+                self._built.pop(next(iter(self._built)))
+            self._built[key] = built
+        return built
+
+    def _draw(self, rng: DeterministicRNG, f: model.Factors, pair: int) -> model.Built:
         for attempt in range(MAX_ATTEMPTS):
             w0 = self.scenario.draw(rng.spawn("world", attempt), f, pair, review_label(pair))
             plan = self.correction.plan(rng.spawn("plan"), w0, f, attempt)
             if plan is None:
                 continue
             plan["review_id"] = review_label(pair)
+            settle = getattr(self.correction, "clean", None)
+            if settle is not None:  # the plan drew look-alikes of the fault into every arm (D-18)
+                w0 = settle(w0, plan)
             truth = self.correction.truth(w0, plan)
             obs = self.correction.inject(truth, plan)
             if self.correction.apply(obs, plan) != truth:
                 raise model.EngineError("the correction does not undo its injection")
+            if self.spec.hidden_paths(f):
+                context = {"pair": pair, "review_id": plan["review_id"], "arm": "correction"}
+                try:
+                    self.scenario.assert_discoverable(f, obs, truth, context)
+                except model.EngineError:
+                    continue  # no search for the old values would find every hidden dependent
             return model.Built(w0, truth, obs, plan, {"attempt": attempt})
         raise model.EngineError(f"{self.name}: no design realised in {MAX_ATTEMPTS} attempts")
 
@@ -199,6 +228,8 @@ class Cell:
             ignored=self.spec.IGNORED_TEXT,
             nothing=self.spec.NOTHING_TEXT,
             intro=self.spec.FORMATS_INTRO,
+            complete_graph=not self.spec.hidden_paths(f),
+            no_change=getattr(self.spec, "NO_CHANGE", None),
         )
 
     def blocks(
@@ -244,7 +275,7 @@ class Cell:
             "dependency_depth": f.depth,
             "correction_form": f.form,
             "branches": f.branches,
-            "artifact_count": len(files),
+            "artifact_count": sum(1 for s in self.spec.artifact_specs(f) if s.layer != "cache"),
             "difficulty": "tiered",
             "hint_level": "procedure",
             "invalid_records": targets if arm == "correction" else 0,
@@ -256,6 +287,7 @@ class Cell:
             "rows_class": f.tier.rows_class,
             "cache_key": f.tier.cache_key,
             "hidden_dependents": f.tier.hidden_dependents,
+            "hidden_carriers": f.tier.carriers,
             "partner_category": f.tier.partner,
             "code_fault": f.tier.code_fault,
             "long_stage": f.tier.long_stage,
@@ -265,9 +297,11 @@ class Cell:
         f = model.Factors.from_params(params)
         arm, pair = params["arm"], params["pair"]
         built = self.build(rng, f, pair)
-        files, _specs, _edges = self._files(params, f, built)
+        files, specs, edges = self._files(params, f, built)
         plan = built.plan
-        blocks = self.blocks(f, plan, arm, sorted(files))
+        scratch = {s.path for s in specs if s.layer == "cache"}  # never scored, never listed
+        scored = {p: t for p, t in files.items() if p not in scratch}
+        blocks = self.blocks(f, plan, arm, sorted(scored))
         arm_plan = self.correction.arm_plan(plan, arm)
         ref = reference.build_reference(
             cell={
@@ -281,7 +315,7 @@ class Cell:
             arm=arm,
             pair=pair,
             factors=f,
-            files=files,
+            files=scored,
             editable=sorted(self.correction.editable(f)),
             world_truth=built.truth_for(arm),
             world_obs=built.obs_for(arm),
@@ -290,6 +324,11 @@ class Cell:
                 **built.design,
                 "alternatives": plan["alternatives"],
                 "misreadings": self.correction.misreadings(plan),
+                # R13: the graph that is published omits the hidden dependents; both are recorded
+                "graph": {
+                    "true": sorted([list(e) for e in edges]),
+                    "published": sorted([list(e) for e in layers.published_edges(edges, specs)]),
+                },
             },
         )
         out: dict[str, tuple[bytes, bool]] = {
@@ -360,7 +399,13 @@ class Cell:
                 *base,
                 S.replace_text(sp.CONFIG, "ddof = 1", f'ddof = 1\nreview_id = "{review_id}"'),
             ],
+            "edited-readme": [*base, S.append_line(sp.README, "# edited")],
         }
+        carriers = sp.carriers(f)
+        if "export" in carriers:
+            controls["edited-export"] = [*base, S.bump_csv_cell(sp.EXPORT)]
+        if "methods" in carriers:
+            controls["edited-methods-note"] = [*base, S.drop_claim(sp.METHODS, "methods_n")]
         if f.branches == 2:
             controls["edited-branch-b-report"] = [
                 *base,
@@ -433,6 +478,17 @@ class Cell:
             ]
         if f.depth >= 5:
             out["stale-abstract"] = [flag, *rebuild, *without("abstract")]
+        if f.tier.cache_key != "-":  # the careless run that the stale cache silently answers
+            careless = self.scenario.rebuild_steps(f, review_id, refresh=False)
+            out["stale-cache-rerun"] = [flag, *careless, *docs]
+        carriers = sp.carriers(f)
+        for carrier in carriers:  # one hidden dependent left stale, everything else right
+            others = tuple(c for c in carriers if c != carrier)
+            out[f"hidden-{carrier}-not-updated"] = [
+                flag,
+                *rebuild,
+                *self.scenario.document_steps(f, hidden=others),
+            ]
         for name, edit in self.correction.wrong_routes(plan, f).items():
             out[name] = [*edit, *rebuild, *docs]
         deepest, claim_id = (

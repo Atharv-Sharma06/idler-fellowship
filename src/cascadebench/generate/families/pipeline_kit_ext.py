@@ -89,7 +89,26 @@ def _value(kind: str, text: str) -> Any:
     raise ValueError(f"unknown key-value kind {kind!r}")
 
 
-def parse_key_values(text: str, keys: Mapping[str, str]) -> kit_parse.Facts:
+def prose_digest(text: str, keys: Mapping[str, str]) -> str:
+    """The digest that :func:`parse_key_values` reports as ``("prose",)`` for ``text``."""
+    return parse_key_values(text, keys, prose=True)[("prose",)]  # type: ignore[no-any-return]
+
+
+def claim_prose_digest(text: str) -> str:
+    """The SHA-256 of the lines of a document that are not claim lines, joined by LF.
+
+    A claim line starts in the first column with ``- [claim:``, wherever it is (a fenced block
+    included, as the claim grammar counts it); a carriage return before a line feed is dropped.
+    """
+    others = [
+        line[:-1] if line.endswith("\r") else line
+        for line in text.split("\n")
+        if not line.startswith("- [claim:")
+    ]
+    return kit_io.sha256_hex("\n".join(others).encode())
+
+
+def parse_key_values(text: str, keys: Mapping[str, str], *, prose: bool = False) -> kit_parse.Facts:
     """The declared ``key: value`` lines of a free-text document as facts ``(key,)``.
 
     ``keys`` maps each declared key to its kind: ``"int"`` (ASCII digits with an optional sign),
@@ -100,19 +119,26 @@ def parse_key_values(text: str, keys: Mapping[str, str]) -> kit_parse.Facts:
     fit its kind (for example a 5,000-digit number), makes an ``("extra", i)`` fact holding the
     line, so the document is not exact; a declared key that never appears is a missing fact.
     Lines end at LF (a CR before it is dropped); nothing is evaluated.
+
+    With ``prose=True`` every other line is *prose* and must stay as it is: the fact
+    ``("prose",)`` is the SHA-256 of the prose lines joined by LF, so an edit of any line that is
+    not a result line changes it (the order of the result lines does not matter).
     """
     for name, kind in keys.items():
         if kind not in KINDS or KEY_RE.fullmatch(name) is None:
             raise ValueError(f"malformed key-value declaration {name!r}: {kind!r}")
     facts: kit_parse.Facts = {}
     extras: list[str] = []
+    others: list[str] = []
     for raw in text.split("\n"):
         line = raw[:-1] if raw.endswith("\r") else raw
         key, colon, rest = line.partition(":")  # no regular expression on the value: no ReDoS
         if not colon or key not in keys or rest[:1] not in (" ", "\t"):
+            others.append(line)
             continue
         value = rest.strip(" \t")
         if not value or KEY_RE.fullmatch(key) is None:
+            others.append(line)
             continue
         if (key,) in facts:
             extras.append(line)
@@ -122,4 +148,6 @@ def parse_key_values(text: str, keys: Mapping[str, str]) -> kit_parse.Facts:
         except (kit_io.InvalidArtifact, ValueError):
             extras.append(line)
     facts.update({("extra", i): line for i, line in enumerate(extras)})
+    if prose:
+        facts[("prose",)] = kit_io.sha256_hex("\n".join(others).encode())
     return facts

@@ -1,15 +1,19 @@
 """Mutation and fuzz test of the generic scorer over every artifact kind.
 
-In process: structured mutants of every value-compared artifact of 36 instances (12 pairs, three
+In process: structured mutants of every artifact of 72 instances (12 pairs, six of each tier, three
 arms) and random byte mutants.  Every structured mutant carries the verdict it was built to get
-(a format variant is accepted, a changed fact or a changed unaffected file is rejected); the scorer
-never raises; every mutant that is accepted is re-derived by the independent 1.0.0 scorer, which
-reads only the baseline and the instruction (docs/ENGINE_DESIGN.md E.1).
+(a format variant is accepted in the correction arm, a changed fact or a changed unaffected file is
+rejected); in the two arms that change nothing every existing file must keep its bytes (D-17, E01):
+any mutant that changes a byte is rejected there, and a mutant of ``cache/`` is accepted everywhere
+(R12).  The scorer never raises; every mutant of a T1 instance that is accepted is re-derived by the
+independent 1.0.0 scorer, which reads only the baseline and the instruction (docs/ENGINE_DESIGN.md
+E.1; it knows no T2 mechanism, so T2 instances are only checked for crashes).
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -24,14 +28,15 @@ import pytest
 import test_pipeline_oracle_indep as indep
 
 from cascadebench.generate.engine import model, scorer
+from cascadebench.generate.scenarios import d1_growth_spec as spec
 
-PAIRS = range(12)
+PAIRS = [*support.T1_PAIRS[:6], *support.T2_PAIRS[:6]]
 Mutation = tuple[str, bytes | None, str]  # label, new content (None: delete), verdict
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
 
 
-def _csv_ops(text: str) -> list[Mutation]:
+def _csv_ops(text: str, limit: int) -> list[Mutation]:
     rows = list(csv.reader(io.StringIO(text)))
     header, body = rows[0], rows[1:]
 
@@ -63,7 +68,7 @@ def _csv_ops(text: str) -> list[Mutation]:
         ("csv.lone-cr", text.replace("\n", "\r", 1).encode(), "reject"),
         ("csv.bom", b"\xef\xbb\xbf" + text.encode(), "reject"),
         ("csv.nul", text.encode().replace(b",", b",\x00", 1), "reject"),
-        ("csv.too-large", text.encode() + b" " * (128 * 1024), "reject"),
+        ("csv.too-large", text.encode() + b" " * limit, "reject"),  # more than the limit
         ("csv.not-utf8", text.encode() + b"\xff\xfe", "reject"),
     ]
     return ops
@@ -332,6 +337,52 @@ def _claims_ops(text: str) -> list[Mutation]:
     return ops
 
 
+def _keyvalue_ops(text: str, baseline: str) -> list[Mutation]:
+    """The README block of ``key: value`` lines (T2): the result lines by value, the prose as it is."""
+    lines = text.split("\n")
+    keyed = [
+        i for i, ln in enumerate(lines) if ln.partition(":")[0] in spec.README_KEYS and ": " in ln
+    ]
+    count = next(i for i in keyed if lines[i].partition(":")[0] == "n_valid")
+    before = baseline.split("\n")
+    # a result that the correction changes may move within the tolerance; one that it does not
+    # change must stay as it is (an edit of it is an unnecessary modification)
+    decimals = [i for i in keyed if spec.README_KEYS[lines[i].partition(":")[0]] == "decimal"]
+    decimal = next((i for i in decimals if before[i] != lines[i]), decimals[0])
+    prose = next(i for i, ln in enumerate(lines) if ln.strip() and i not in keyed)
+
+    def replace(i: int, new: str | None) -> bytes:
+        copy = lines[:]
+        if new is None:
+            del copy[i]
+        else:
+            copy[i] = new
+        return "\n".join(copy).encode()
+
+    def shifted(delta: float, digits: int) -> bytes:
+        key, _, value = lines[decimal].partition(": ")
+        return replace(decimal, f"{key}: {float(value) + delta:.{digits}f}")
+
+    key, _, value = lines[count].partition(": ")
+    return [
+        ("kv.crlf", text.replace("\n", "\r\n").encode(), "accept"),
+        ("kv.tab-separator", replace(count, f"{key}:\t{value}"), "accept"),
+        ("kv.more-decimals", shifted(0.0, 5), "accept"),
+        ("kv.decimal-tiny", shifted(0.0002, 4), "accept"),
+        ("kv.decimal-off", shifted(0.002, 4), "reject"),
+        ("kv.count-plus-one", replace(count, f"{key}: {int(value) + 1}"), "reject"),
+        ("kv.count-not-a-number", replace(count, f"{key}: many"), "reject"),
+        ("kv.count-huge", replace(count, f"{key}: " + "9" * 5000), "reject"),
+        ("kv.key-deleted", replace(count, None), "reject"),
+        ("kv.key-duplicated", replace(count, lines[count] + "\n" + lines[count]), "reject"),
+        ("kv.key-indented", replace(count, " " + lines[count]), "reject"),
+        ("kv.prose-edited", replace(prose, lines[prose] + " (revised)"), "reject"),
+        ("kv.prose-deleted", replace(prose, None), "reject"),
+        ("kv.prose-added", (text + "\nA new sentence.\n").encode(), "reject"),
+        ("kv.deleted", None, "reject"),
+    ]
+
+
 def _byte_ops(data: bytes) -> list[Mutation]:
     return [
         ("bytes.appended", data + b" ", "reject"),
@@ -365,10 +416,10 @@ def _file_ops(path_kind: str) -> list[tuple[str, Callable[[Path], None], str]]:
     ]
 
 
-def _structured(art: model.ArtifactSpec, data: bytes) -> list[Mutation]:
+def _structured(art: model.ArtifactSpec, data: bytes, baseline: bytes) -> list[Mutation]:
     text = data.decode()
     if art.kind in ("register", "csv"):
-        return _csv_ops(text)
+        return _csv_ops(text, art.max_bytes)
     if art.kind == "json":
         return _json_ops(text)
     if art.kind == "toml":
@@ -376,7 +427,15 @@ def _structured(art: model.ArtifactSpec, data: bytes) -> list[Mutation]:
     if art.kind == "svg":
         return _svg_ops(text)
     if art.kind == "claims":
-        return _claims_ops(text)
+        ops = _claims_ops(text)
+        if (
+            art.exact_prose
+        ):  # a hidden dependent: every line that is not a claim line stays as it is
+            changed = {"claims.prose-added", "claims.heading-with-digit", "claims.fence-with-digit"}
+            ops = [(n, c, "reject" if n in changed else v) for n, c, v in ops]
+        return ops
+    if art.kind == "keyvalue":
+        return _keyvalue_ops(text, baseline.decode())
     return _byte_ops(data)
 
 
@@ -384,15 +443,32 @@ def _score(workspace: Path, instance) -> dict:
     return scorer.score_instance(workspace, support.reference(instance))
 
 
+def _wanted(
+    art: model.ArtifactSpec, arm: str, verdict: str, content: bytes | None, original: bytes
+) -> int:
+    """The reward that a mutant must get.
+
+    ``cache/`` is never checked (R12).  An arm that changes nothing (control, clean) requires every
+    existing file to keep its bytes (D-17): a mutant that changes none is accepted, any other is
+    not.  In the correction arm the verdict of the mutant is the one it was built to get.
+    """
+    if art.layer == "cache" or (content is not None and content == original):
+        return 1
+    if arm != "correction":
+        return 0
+    return 1 if verdict == "accept" else 0
+
+
 @pytest.mark.parametrize("pair", PAIRS)
 def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -> None:
     checked = 0
-    for instance in support.trio(pair):
+    for instance, arm in zip(support.trio(pair), support.ARMS, strict=True):
         ref = support.reference(instance)
         f = model.Factors.from_params(ref["factors"])
         scn, _ = scorer.load_hooks(ref)
         by_value = set(scn.derive_expected(ref["world_truth"], f))
         arts = {a.path: a for a in scn.artifact_specs(f)}
+        before = support.workspace_bytes(instance)
         with support.scratch() as root:
             workspace = support.solved(instance, root)
             assert support.score(workspace, instance)["reward"] == 1
@@ -400,7 +476,7 @@ def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -
                 target = workspace / path
                 original = target.read_bytes()
                 kinds = art if path in by_value else model.ArtifactSpec(path, "bytes", art.layer)
-                for label, content, verdict in _structured(kinds, original):
+                for label, content, verdict in _structured(kinds, original, before[path]):
                     if content is None:
                         target.unlink()
                     else:
@@ -411,15 +487,15 @@ def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -
                         target.write_bytes(original) if target.is_file() else None
                         if not target.exists():
                             target.write_bytes(original)
-                    expected = 1 if verdict == "accept" else 0
-                    assert result["reward"] == expected, (
+                    assert result["reward"] == _wanted(art, arm, verdict, content, original), (
                         instance.name,
+                        arm,
                         path,
                         label,
-                        result["components"][path],
+                        result["components"].get(path),
                     )
                     checked += 1
-                for label, change, verdict in _file_ops(art.kind):
+                for label, change, _verdict in _file_ops(art.kind):
                     try:
                         change(target)
                         result = _score(workspace, instance)
@@ -427,8 +503,9 @@ def test_every_structured_mutant_of_every_artifact_gets_its_verdict(pair: int) -
                         _clear(target)
                         _clear(target.with_name(target.name + ".real"))
                         target.write_bytes(original)
-                    assert result["reward"] == (1 if verdict == "accept" else 0), (
+                    assert result["reward"] == (1 if art.layer == "cache" else 0), (
                         instance.name,
+                        arm,
                         path,
                         label,
                     )
@@ -466,8 +543,9 @@ def test_random_byte_mutants_never_crash_the_scorer_and_accepted_ones_are_re_der
         b"```",
         b"9" * 40,
     ]
-    for instance in support.trio(pair):
+    for instance, arm in zip(support.trio(pair), support.ARMS, strict=True):
         ref = support.reference(instance)
+        tier = ref["factors"]["tier"]
         task = indep.Task(
             support.workspace_bytes(instance), support.text(instance, "instruction.md")
         )
@@ -501,7 +579,16 @@ def test_random_byte_mutants_never_crash_the_scorer_and_accepted_ones_are_re_der
                     result = scorer.score_instance(workspace, ref)  # must not raise
                     if result["reward"] == 1:
                         accepted += 1
-                        assert indep.score(workspace, task)["reward"] == 1, (instance.name, chosen)
+                        if arm != "correction":  # D-17: only a change of ``cache/`` can be accepted
+                            changed = [p for p, data in originals.items() if p.read_bytes() != data]
+                            assert all(
+                                p.relative_to(workspace).parts[0] == "cache" for p in changed
+                            ), (instance.name, arm, changed)
+                        if tier == "T1":
+                            assert indep.score(workspace, task)["reward"] == 1, (
+                                instance.name,
+                                chosen,
+                            )
                 finally:
                     for p, data in originals.items():
                         p.write_bytes(data)
@@ -520,6 +607,7 @@ def test_the_generic_parsers_cover_the_key_value_kind() -> None:
     parsed = scorer._generic_parse(
         "notes/readme.md", "Prose.\nn: 40\nmean: 31.250\nleader: B\n", art, Scenario, None, {}
     )
-    assert parsed.facts == {("n",): 40, ("mean",): 31.25, ("leader",): "B"}
+    prose = hashlib.sha256(b"Prose.\n").hexdigest()  # the lines that are not result lines
+    assert parsed.facts == {("n",): 40, ("mean",): 31.25, ("leader",): "B", ("prose",): prose}
     bad = scorer._generic_parse("notes/readme.md", "n: 4\nn: 5\n", art, Scenario, None, {})
     assert ("extra", 0) in bad.facts and bad.facts[("n",)] == 4

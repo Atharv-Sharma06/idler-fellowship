@@ -1,4 +1,4 @@
-"""The round trip ``apply(inject(W*)) == W*`` and the shape of the three Worlds, over 320 plans.
+"""The round trip ``apply(inject(W*)) == W*`` and the shape of the three Worlds, over 320 plans per tier.
 
 ``inject`` removes the flags that the correction sets; ``apply`` re-flags by the rule of the
 review, evaluated on the World (a sensor, a window of sessions and the tray map), so the equality
@@ -21,18 +21,19 @@ CHUNKS = 8
 PER_CHUNK = 40
 
 
-def _build(master: int, pair: int):
-    f = factors.factors_for_pair(pair, ("T1",), 1)
+def _build(master: int, pair: int, tier: str = "T1"):
+    f = factors.factors_for_pair(pair, (tier,), 1)
     seed = _pure.instance_seed(master, CELL.name, CELL.version, 3 * pair, 3)
     return f, CELL.build(DeterministicRNG(seed, "render"), f, pair)
 
 
+@pytest.mark.parametrize("tier", ["T1", "T2"])
 @pytest.mark.parametrize("chunk", range(CHUNKS))
-def test_apply_undoes_inject_for_every_plan_and_every_form(chunk: int) -> None:
+def test_apply_undoes_inject_for_every_plan_and_every_form(chunk: int, tier: str) -> None:
     for k in range(PER_CHUNK):
         pair = chunk * PER_CHUNK + k
         master = MASTERS[pair % 2]
-        _f, built = _build(master, pair // 2)
+        f, built = _build(master, pair // 2, tier)
         plan, w0, truth, obs = built.plan, built.w0, built.truth, built.obs
         targets = set(plan["targets"])
         assert c1_invalid.apply(c1_invalid.inject(truth, plan), plan) == truth
@@ -67,7 +68,11 @@ def test_apply_undoes_inject_for_every_plan_and_every_form(chunk: int) -> None:
         assert w0["constants"]["metadata.json#review_id"] == plan["review_id"] != ""
         assert truth["constants"]["metadata.json#review_id"] == plan["review_id"] != ""
         # every plan satisfies its own structural limits
-        assert 3 <= len(targets) <= 8 and len(plan["alternatives"]) == 7
+        low, high = c1_invalid.affected_bounds(f, obs["tables"]["readings"])
+        assert low <= len(targets) <= high and len(plan["alternatives"]) == 7
+        assert (low, high) == ((3, 8) if tier == "T1" else (low, high))
+        rows = len(obs["tables"]["readings"])
+        assert 48 <= rows <= 108 if tier == "T1" else 300 <= rows <= 3000
         assert plan["miss"][0] in range(plan["first"], plan["last"] + 1)
         assert not plan["first"] <= plan["false_alarm"][0] <= plan["last"]
 

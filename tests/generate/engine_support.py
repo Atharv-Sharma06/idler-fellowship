@@ -37,6 +37,30 @@ WORKSPACE_PREFIX = "environment/workspace/"
 SCRIPT_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
 ARMS = ("correction", "control", "clean")
 
+# Version 1.1.0 uses the cycle of docs/ENGINE_DESIGN.md A.5: pair p is T1 for p % 3 == 0, T2 for
+# p % 3 == 1 and T3 (not built: an error) for p % 3 == 2.  ``t1(j)`` and ``t2(j)`` are the pairs at
+# position j of the T1 and T2 factor cycles (18 pairs each).
+CYCLE = 18
+
+
+def t1(j: int) -> int:
+    """The pair number of the ``j``-th T1 pair."""
+    return 3 * j
+
+
+def t2(j: int) -> int:
+    """The pair number of the ``j``-th T2 pair."""
+    return 3 * j + 1
+
+
+T1_PAIRS = [t1(j) for j in range(CYCLE)]
+T2_PAIRS = [t2(j) for j in range(CYCLE)]
+BOTH_PAIRS = [p for j in range(CYCLE) for p in (t1(j), t2(j))]
+#: The correction instance of the richest T1 pair (depth 5, form join, two branches) and the
+#: richest T2 pair at the same position: the instances the single-instance tests use.
+RICH = 3 * t1(5)
+RICH_T2 = 3 * t2(5)
+
 
 @functools.cache
 def _render(label: str, value: int, index: int):
@@ -165,12 +189,18 @@ def scratch() -> Iterator[Path]:
 
 __all__ = [
     "ARMS",
+    "BOTH_PAIRS",
     "CONFIG",
+    "CYCLE",
     "FAMILY",
     "OTHER",
     "PUBLIC",
+    "RICH",
+    "RICH_T2",
     "ROOT",
     "SCRATCH_DIR",
+    "T1_PAIRS",
+    "T2_PAIRS",
     "install_private_tests",
     "materialise",
     "read_tree",
@@ -182,6 +212,8 @@ __all__ = [
     "score_cli",
     "scratch",
     "solved",
+    "t1",
+    "t2",
     "text",
     "trio",
     "workspace_bytes",

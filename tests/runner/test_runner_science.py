@@ -152,6 +152,8 @@ def test_only_the_whitelisted_factors_of_the_metadata_are_copied(tmp_path: Path)
         'correction_form = "units"\nbranches = 2\nconclusion_changes = false\n'
         'invalid_records = "r1,r2"\nsecret_note = "answer"\ndifficulty = "easy"\n'
         'hint_level = "none"\ntier = "T2"\ndomain = "assay"\nartifact_count = 21\narm = "clean"\n'
+        'register_rows = 912\nrows_class = "M"\nhidden_dependents = 2\ncache_key = "name_rows"\n'
+        'hidden_carriers = "methods+export"\nsecret_key = "name"\n'
         '[metadata.generator]\ninstance_seed = "123"\n'
     )
     metadata = task_metadata(tmp_path)
@@ -168,8 +170,14 @@ def test_only_the_whitelisted_factors_of_the_metadata_are_copied(tmp_path: Path)
         "domain": "assay",
         "arm": "clean",
         "difficulty": "easy",
+        "register_rows": 912,
+        "rows_class": "M",
+        "hidden_dependents": 2,
+        "hidden_carriers": "methods+export",
+        "cache_key": "name_rows",
     }
-    assert "secret_note" not in metadata and "generator" not in metadata
+    assert "secret_note" not in metadata and "secret_key" not in metadata
+    assert "generator" not in metadata
     assert (
         task_role(metadata) == "correction"
         and task_role({"correction_required": False}) == "control"

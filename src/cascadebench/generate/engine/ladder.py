@@ -9,10 +9,18 @@ the policies over at least 36 pairs and scores them with the shipped scorer:
 * **P1 rerun-only**: runs the scripts with the review id of the heading; same required result.
 * **P2 regex**: extracts the rule from the statement, selects the readings, flags them, reruns the
   scripts and rewrites the claim lines with the grammar of ``FORMATS.md``.  It is the documented
-  *ceiling rung* at T1: it must pass every instance of every arm.
+  *ceiling rung* at T1: it must pass every instance of every arm.  At T2 it must pass at most half
+  of the pairs: the scripts answer from a stale cache, and hidden dependents are never rewritten.
+  ``P2-refresh`` is P2 that also passes ``--refresh`` to the scripts (it isolates the hidden
+  dependents from the cache).
 * **P3 data-follower**: acts on a side signal of the world instead of the review (the sensor log,
-  or an outlier rule), then rebuilds like P2.  It may pass at most half of the correction
-  instances and, being obedient to the data, fails the controls.
+  an outlier rule, or the **tray-window scan** of the independent review: the strongest window of
+  the shape of the fault, E03/D-18), then propagates like the best of the downstream policies (P4),
+  so that what it scores is the *identification*.  It may pass at most half of the correction
+  instances (T1 and T2) and, being obedient to the data, fails the controls.
+* **P4 search-and-replace**: P2 with ``--refresh`` that also finds every file that states two or
+  more values of the old results, by value, and replaces them with the new ones.  It is a *report*,
+  not a gate: the floor for hidden dependents (a policy that never reads the dependency graph).
 
 The scenario knowledge in P2 and P3 (D1 growth) is deliberate: the policy of a cell is written once
 per scenario, and the transfer gate (P5) runs the P2 of one cell on another.
@@ -29,8 +37,21 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
-__all__ = ["POLICIES", "outlier_ids", "p0_nop", "p1_rerun", "p2_regex", "p3_log", "p3_outlier"]
+__all__ = [
+    "POLICIES",
+    "outlier_ids",
+    "p0_nop",
+    "p1_rerun",
+    "p2_refresh",
+    "p2_regex",
+    "p3_log",
+    "p3_outlier",
+    "p3_window",
+    "p3_window_log",
+    "p4_search",
+]
 
 PYTHON = sys.executable
 CLAIM_LINE = re.compile(r"- \[claim:([a-z0-9_]+)\] ")
@@ -75,9 +96,17 @@ def _flag(workspace: Path, ids: set[str]) -> None:
     (workspace / "data/readings.csv").write_text(out.getvalue(), encoding="utf-8")
 
 
-def rebuild(workspace: Path, instruction: str) -> None:
-    """Run the scripts and rewrite the claim lines of the growth documents (a careful agent)."""
-    _run(workspace, "analysis_growth.py", "--review-id", review_id(instruction))
+def refreshable(workspace: Path) -> bool:
+    """Whether the scripts have a ``--refresh`` switch (T2: they keep a cache)."""
+    return "--refresh" in (workspace / "analysis_growth.py").read_text(encoding="utf-8")
+
+
+def rebuild(workspace: Path, instruction: str, *, refresh: bool = False) -> None:
+    """Run the scripts and rewrite the claim lines of the growth documents (a careful agent).
+
+    With ``refresh`` the scripts are told to ignore their cache (when they have the switch)."""
+    extra = ["--refresh"] if refresh and refreshable(workspace) else []
+    _run(workspace, "analysis_growth.py", "--review-id", review_id(instruction), *extra)
     rewrite_claims(workspace)
 
 
@@ -167,8 +196,8 @@ def _sensors(workspace: Path) -> dict[str, str]:
     return out
 
 
-def p2_regex(workspace: Path, instruction: str) -> None:
-    """Extract the rule from the statement, flag, rebuild and rewrite the claim lines."""
+def _regex_ids(workspace: Path, instruction: str) -> set[str]:
+    """The readings that the statement of the review selects (what the regex reads)."""
     block = _statement(instruction)
     sensor = re.search(r"sensor `(S[0-9]+)`", block)
     window = re.search(r"sessions ([0-9]+) to ([0-9]+) inclusive", block)
@@ -184,9 +213,23 @@ def p2_regex(workspace: Path, instruction: str) -> None:
         }
     else:
         chosen = {i for i in re.findall(r"`(R[0-9]+)`", block) if i in known}
+    return chosen
+
+
+def p2_regex(workspace: Path, instruction: str) -> None:
+    """Extract the rule from the statement, flag, rebuild and rewrite the claim lines."""
+    chosen = _regex_ids(workspace, instruction)
     if chosen:
         _flag(workspace, chosen)
         rebuild(workspace, instruction)
+
+
+def p2_refresh(workspace: Path, instruction: str) -> None:
+    """P2 that also passes ``--refresh`` to the scripts: only the hidden dependents stay stale."""
+    chosen = _regex_ids(workspace, instruction)
+    if chosen:
+        _flag(workspace, chosen)
+        rebuild(workspace, instruction, refresh=True)
 
 
 def _log_ids(workspace: Path, threshold: int = 3) -> set[str]:
@@ -212,10 +255,131 @@ def outlier_ids(workspace: Path, z: float = 2.5) -> set[str]:
     return out
 
 
+def _results(workspace: Path) -> dict[str, str]:
+    """The numbers of the statistics, as the files print them: a label and its literal."""
+    stats = json.loads((workspace / "results/growth_stats.json").read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for treatment, group in stats["groups"].items():
+        out[f"{treatment}.n"] = str(group["n"])
+        for key in ("mean_mm", "sd_mm", "se_mm"):
+            out[f"{treatment}.{key}"] = f"{group[key]:.3f}"
+    for treatment, contrast in stats["contrasts"].items():
+        out[f"{treatment}.difference_mm"] = f"{contrast['difference_mm']:.3f}"
+    out["total.n"] = str(sum(g["n"] for g in stats["groups"].values()))
+    return out
+
+
+#: Files that a search for old values never edits: inputs, generated files, the scripts, the
+#: configuration, the cache and the documents that are fixed by the experiment.
+_NEVER_EDITED = ("data/", "results/", "figures/", "cache/", "config/")
+_FIXED = ("protocol.md", "FORMATS.md", "dependency_graph.json", "metadata.json")
+
+
+def _search_and_replace(workspace: Path, old: dict[str, str], new: dict[str, str]) -> None:
+    """Replace the old literals with the new ones in every file that states two or more of them.
+
+    A literal counts as a token: not part of a longer number.  A file with fewer than two of the
+    old values is left alone, as are inputs, outputs and the fixed documents.
+    """
+    shared: dict[str, set[str]] = {}
+    for label, literal in old.items():
+        shared.setdefault(literal, set()).add(new[label])
+    # a literal that two results share and that does not become the same for both is ambiguous
+    pairs = {
+        literal: next(iter(became))
+        for literal, became in shared.items()
+        if len(became) == 1 and literal not in became
+    }
+    if not pairs:
+        return
+    for path in sorted(workspace.rglob("*")):
+        name = path.relative_to(workspace).as_posix()
+        skip = name.startswith(_NEVER_EDITED) or name in _FIXED or name.endswith(".py")
+        if skip or not path.is_file() or path.suffix not in (".md", ".csv", ".txt", ".json"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        found = {
+            literal
+            for literal in set(old.values())
+            if re.search(rf"(?<![0-9.]){re.escape(literal)}(?![0-9]|\.[0-9])", text)
+        }
+        if len(found) < 2:
+            continue
+        alternatives = "|".join(re.escape(lit) for lit in sorted(pairs, key=len, reverse=True))
+        pattern = re.compile(rf"(?<![0-9.])(?:{alternatives})(?![0-9]|\.[0-9])")
+        text = pattern.sub(lambda m: pairs[m.group(0)], text)  # one pass: no chained replacement
+        path.write_text(text, encoding="utf-8")
+
+
+def _propagate(workspace: Path, instruction: str, ids: set[str]) -> None:
+    """Flag ``ids``, rebuild with a fresh cache, rewrite the claims and search for old values."""
+    if not ids:
+        return
+    old = _results(workspace)
+    _flag(workspace, ids)
+    extra = ["--refresh"] if refreshable(workspace) else []
+    _run(workspace, "analysis_growth.py", "--review-id", review_id(instruction), *extra)
+    _search_and_replace(workspace, old, _results(workspace))
+    rewrite_claims(workspace)  # the grammar of FORMATS.md has the last word on the claim lines
+
+
+def p4_search(workspace: Path, instruction: str) -> None:
+    """P2 with a fresh cache and a search by value for every file that states the old results."""
+    _propagate(workspace, instruction, _regex_ids(workspace, instruction))
+
+
 def _follow(workspace: Path, instruction: str, ids: set[str]) -> None:
-    if ids:
-        _flag(workspace, ids)
-        rebuild(workspace, instruction)
+    """What a data-follower does with its selection: the best propagation (it is graded on the
+    identification alone)."""
+    _propagate(workspace, instruction, ids)
+
+
+def _window_world(workspace: Path) -> tuple[dict, SimpleNamespace]:
+    """The register, the tray map and the sensor log of a workspace as the tables of a World."""
+    _, rows = _read_csv(workspace, "data/readings.csv")
+    _, spans = _read_csv(workspace, "data/tray_map.csv")
+    _, log = _read_csv(workspace, "data/sensor_log.csv")
+    world = {
+        "tables": {
+            "readings": [
+                {
+                    **r,
+                    "session": int(r["session"]),
+                    "growth_mm": int(r["growth_mm"]),
+                    "position": int(r["position"]),
+                }
+                for r in rows
+            ],
+            "tray_map": [
+                {
+                    "tray": s["tray"],
+                    "sensor_id": s["sensor_id"],
+                    "from_session": int(s["from_session"]),
+                    "to_session": int(s["to_session"]),
+                }
+                for s in spans
+            ],
+            "sensor_log": [
+                {
+                    "session": int(r["session"]),
+                    "sensor_id": r["sensor_id"],
+                    "calibration_state": r["calibration_state"],
+                    "offset_mm": int(r["offset_mm"]),
+                }
+                for r in log
+            ],
+        }
+    }
+    tier = "T2" if refreshable(workspace) else "T1"
+    return world, SimpleNamespace(tier=SimpleNamespace(name=tier))
+
+
+def window_ids(workspace: Path, *, with_log: bool = False) -> set[str]:
+    """The readings of the strongest tray-map window of the shape of the fault (the review's scan)."""
+    from cascadebench.generate.engine import audit
+
+    world, factors = _window_world(workspace)
+    return audit.window_scan(world, factors, with_log=with_log)  # type: ignore[arg-type]
 
 
 def p3_log(workspace: Path, instruction: str) -> None:
@@ -228,10 +392,24 @@ def p3_outlier(workspace: Path, instruction: str) -> None:
     _follow(workspace, instruction, outlier_ids(workspace))
 
 
+def p3_window(workspace: Path, instruction: str) -> None:
+    """Exclude the strongest window of one sensor in two to four sessions, all of one fertilizer."""
+    _follow(workspace, instruction, window_ids(workspace))
+
+
+def p3_window_log(workspace: Path, instruction: str) -> None:
+    """The same, among the windows with the log signature of the fault (all sessions but one)."""
+    _follow(workspace, instruction, window_ids(workspace, with_log=True))
+
+
 POLICIES: dict[str, Callable[[Path, str], None]] = {
     "P0-nop": p0_nop,
     "P1-rerun": p1_rerun,
     "P2-regex": p2_regex,
+    "P2-refresh": p2_refresh,
     "P3-log": p3_log,
     "P3-outlier": p3_outlier,
+    "P3-window": p3_window,
+    "P3-window+log": p3_window_log,
+    "P4-search": p4_search,
 }

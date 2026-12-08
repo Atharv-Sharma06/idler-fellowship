@@ -76,22 +76,44 @@ def zone_block(words: tuple[str, ...]) -> str:
     )
 
 
-def _r1(inputs: list[str], by_value: list[tuple[str, str]], subject: str) -> str:
+def _r1(
+    inputs: list[str],
+    by_value: list[tuple[str, str]],
+    subject: str,
+    complete_graph: bool = True,
+    no_change: str = "If the review selects nothing, no file changes: every file that exists "
+    "keeps its exact bytes, whatever a value comparison would accept.",
+) -> str:
     listed = ", ".join(f"`{p}`" for p in inputs)
     extras = "".join(f"* `{path}` is compared by value, see {rule}.\n" for path, rule in by_value)
+    if complete_graph:
+        reach = (
+            f"A correction affects {listed} and every file that can be reached from "
+            "it by following the links of `dependency_graph.json` (from `from` to `to`, link "
+            "after link)."
+        )
+    else:
+        reach = (
+            f"A correction affects {listed} and every file whose content follows from the "
+            "corrected values: the files that can be reached from it by following the links of "
+            "`dependency_graph.json` (from `from` to `to`, link after link) and, because that "
+            "graph is not guaranteed to be complete (R13), any other file that states such a "
+            "value."
+        )
     return (
-        f"A correction affects {listed} and every file that can be reached from "
-        "it by following the links of `dependency_graph.json` (from `from` to `to`, link after "
-        "link).\n\n"
-        f"* **An affected file must be exactly what the corrected {subject} implies.** If the "
-        "review selects nothing, that is the content it already has. Its values are compared, not "
-        "its bytes: line endings (LF or CRLF), trailing spaces and tabs, column quoting, row "
+        f"{reach}\n\n"
+        f"* **An affected file must be exactly what the corrected {subject} implies.** Its "
+        "values are compared, not its bytes: line endings (LF or CRLF), trailing spaces and tabs, column quoting, row "
         "order, JSON key order and indentation, XML attribute order and quote style, and the "
-        "prose around claim lines do not matter. Generate it with the scripts or write it by "
+        "prose around claim lines do not matter. The scripts read a CSV file in the same way "
+        "(spaces and tabs at the end of a line are ignored, blank lines are skipped), so a file "
+        "that is accepted can always be rerun. Generate it with the scripts or write it by "
         "hand.\n"
         "* **Every other file must be byte-for-byte unchanged**, `FORMATS.md` and "
         "`dependency_graph.json` included. Running a script that rewrites such a file with "
         "identical bytes is fine; editing it, even only its line endings, is not.\n"
+        f"* **{no_change}** A comment, a reformatted table or another row order is such a "
+        "change. Running a script that rewrites a file with identical bytes is fine.\n"
         f"{extras}"
         "* Extra files elsewhere in the workspace are ignored.\n\n"
         "The task passes only if every file is right."
@@ -104,7 +126,8 @@ def _r5(claims: list[ClaimSpec], notes: list[str]) -> str:
     return (
         "A claim line starts in the first column with `- [claim:` followed by an id in lower case "
         "letters, digits and underscores, `] ` and one sentence. The sentence must have exactly "
-        "the grammar below (spaces and tabs between words may be repeated; letter case is exact). "
+        "the grammar below (exactly one space follows `]`; spaces and tabs between words may be "
+        "repeated; letter case is exact). "
         f"{slot_sentence} A claim line counts wherever it is, including inside a fenced block. The "
         "expected claim ids are exactly these, once each. A missing claim, a claim with a "
         "different sentence, an unknown id or a repeated id fails the document.\n\n"
@@ -125,8 +148,10 @@ def _r6(words: tuple[str, ...]) -> str:
         "lines, headings (a line that starts with 1 to 6 `#` followed by a space or by nothing) "
         "and lines inside a fenced code block (opened by a line that starts with up to three "
         "spaces and then three or more backquotes or tildes, the opening line included; closed "
-        "by a line of the same character, at least as many times, also with up to three spaces "
-        "before it). A violation fails the document and is counted. Prose is never judged for "
+        "by a line that holds the same character at least as many times, with up to three spaces "
+        "before it and nothing but spaces or tabs after it). A carriage return is accepted only "
+        "as the first character of a CRLF line ending: a lone carriage return fails the "
+        "document. A violation fails the document and is counted. Prose is never judged for "
         "meaning: a statement without a digit or a listed word is not examined. A review id, a "
         "date or a count written in prose is a number: it has digits."
     )
@@ -135,7 +160,8 @@ def _r6(words: tuple[str, ...]) -> str:
 def _r10(specs: list[ArtifactSpec]) -> str:
     limits: dict[int, list[str]] = {}
     for spec in specs:
-        limits.setdefault(spec.max_bytes, []).append(spec.path)
+        if spec.layer != "cache":  # scratch files are never checked
+            limits.setdefault(spec.max_bytes, []).append(spec.path)
     default = max(limits, key=lambda size: len(limits[size]))
     exceptions = "".join(
         f" `{path}` may be up to {size // 1024} KiB."
@@ -187,6 +213,8 @@ def formats_text(
     ignored: str,
     nothing: str,
     intro: str,
+    complete_graph: bool = True,
+    no_change: str | None = None,
 ) -> str:
     """The text of ``FORMATS.md``; every argument comes from a spec object or a plug-in.
 
@@ -198,7 +226,11 @@ def formats_text(
     """
     in_play = [claims[i] for i in claim_ids]
     generic = {
-        "R1": Section("R1", "Two kinds of files", _r1(editable, by_value, subject)),
+        "R1": Section(
+            "R1",
+            "Two kinds of files",
+            _r1(editable, by_value, subject, complete_graph, *([no_change] if no_change else [])),
+        ),
         "R5": Section("R5", "Claim lines (`docs/*.md`)", _r5(in_play, claim_notes)),
         "R6": Section("R6", "The no-claim zone", _r6(words)),
         "R10": Section("R10", "Files", _r10(specs)),

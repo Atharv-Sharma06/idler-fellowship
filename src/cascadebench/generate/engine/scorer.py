@@ -19,6 +19,7 @@ do so: every defect of a candidate is an ``InvalidArtifact`` or a fact that does
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,12 @@ if __package__ and __package__.startswith("cascadebench"):
     from cascadebench.generate.families import pipeline_kit_parse as kit_parse
     from cascadebench.generate.families import pipeline_kit_score as kit_score
 else:  # copied next to the other modules in a task's tests/ directory
+    # Only the modules shipped next to this file may be used.  An installed ``cascadebench`` (an
+    # editable install of another revision, say) must never answer an import of the bundle, so
+    # the package is made unimportable: every sibling then falls back to its sibling modules.
+    for loaded in [n for n in sys.modules if n == "cascadebench" or n.startswith("cascadebench.")]:
+        sys.modules.pop(loaded)  # a revision that is already imported is foreign too
+    sys.modules["cascadebench"] = None  # type: ignore[assignment]
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import engine_layers as layers
     import engine_model as model
@@ -106,9 +113,16 @@ def _generic_parse(
         value = kit_parse.toml_load(text)
         return Parsed(kit_parse.flatten_facts(value), value)
     if art.kind == "claims":
-        return Parsed(kit_parse.parse_claim_lines(text, path, grammar, zone))
+        if re.search("\r(?!\n)", text):
+            raise InvalidArtifact("a carriage return must be followed by a line feed")
+        if re.search(r"^- \[claim:[a-z0-9_]+\](?! [^ \t])", text, re.M):
+            raise InvalidArtifact("exactly one space follows the claim id")
+        facts = kit_parse.parse_claim_lines(text, path, grammar, zone)
+        if art.exact_prose:  # a hidden dependent: every sentence stays as it is
+            facts[("prose",)] = kit_ext.claim_prose_digest(text)
+        return Parsed(facts)
     if art.kind == "keyvalue":
-        return Parsed(kit_ext.parse_key_values(text, scn.key_value_kinds(path)))
+        return Parsed(kit_ext.parse_key_values(text, scn.key_value_kinds(path), prose=True))
     raise InvalidArtifact(f"no generic parser for {art.kind}")
 
 
@@ -125,7 +139,8 @@ def _kit_grammar(scn: Any) -> dict[str, Any]:
 def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) -> dict[str, Any]:
     """Return the strict reward and the diagnostic metrics under the public scoring schema."""
     factors = model.Factors.from_params(reference["factors"])
-    specs = {art.path: art for art in scn.artifact_specs(factors)}
+    # the files of the ``cache`` layer are scratch space: never read, never scored (FORMATS.md R12)
+    specs = {art.path: art for art in scn.artifact_specs(factors) if art.layer != "cache"}
     paths = sorted(reference["paths"])
     if sorted(specs) != paths:
         raise ValueError("reference paths and artifact specs differ")
@@ -143,8 +158,10 @@ def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) ->
 
     zone = kit_parse.ZoneRules(tuple(scn.UNTAGGED_WORDS))
     grammar = _kit_grammar(scn)
+    raw: dict[str, str] = {}  # the SHA-256 of the bytes of every file that was read
 
     def parse(path: str, content: bytes) -> Parsed:
+        raw[path] = kit_io.sha256_hex(content)
         if path not in expected_values:
             return Parsed({("sha256",): kit_io.sha256_hex(content)})
         text = kit_io.decode_text(content)
@@ -169,6 +186,13 @@ def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) ->
         )
         for path in paths
     }
+    if reference["arm"] != "correction":
+        # The review selects nothing: no file changes (FORMATS.md R1).  A file that exists keeps its
+        # exact bytes; the value facts above stay as diagnostics of what a change did.
+        for path in paths:
+            identical = raw.get(path) == digest[path]
+            components[path]["correct"] = components[path]["correct"] and identical
+            components[path]["unnecessary"] = components[path]["unnecessary"] or not identical
     edges = scn.edges(factors)
     editable = sorted(reference["editable"])
     downstream = [p for p in paths if specs[p].layer in ("generated", "manual")]
@@ -195,6 +219,7 @@ def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) ->
     truth = cor.targets(reference)
     ident = kit_score.identification_metrics(chosen, truth)
     branch = [p for p in scn.branch_paths(factors) if p in paths]
+    inputs_intact = _inputs_intact(cor, parsed, baseline, editable)
     return {
         "reward": int(all(result["correct"] for result in components.values())),
         "headline": {"preservation": "preservation_of_unaffected_information_by_artifact"},
@@ -219,7 +244,11 @@ def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) ->
             "branch_b_byte_identity": (
                 all(components[p]["correct"] for p in branch) if branch else None
             ),
-            "inputs_intact": _inputs_intact(cor, parsed, baseline, editable),
+            "inputs_intact": inputs_intact,
+            "raw_data_integrity": inputs_intact,
+            "unnecessary_modified_artifacts": sum(
+                c["unnecessary"] for c in components.values() if c["unchanged_facts"]
+            ),
         },
         "components": components,
     }

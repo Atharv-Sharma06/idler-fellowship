@@ -27,7 +27,9 @@ from cascadebench.generate import GenerationConfig, MasterSeed, generate, get_fa
 pytestmark = [pytest.mark.docker, pytest.mark.slow]
 
 MASTER = MasterSeed("eng-docker", 5151, public=True)
-PAIRS = (2, 5)  # a rule-form depth-5 pair with one branch, a join-form depth-5 pair with two
+# a join-form depth-5 pair with two branches at T1 and the same at T2 (a large register, the
+# README as hidden dependent, a stale cache keyed by names and row count)
+PAIRS = (support.t1(5), support.t2(5))
 EXPECTED = {  # (agent, arm) -> reward
     ("oracle", "correction"): 1.0,
     ("oracle", "control"): 1.0,
@@ -36,10 +38,10 @@ EXPECTED = {  # (agent, arm) -> reward
     ("nop", "control"): 1.0,
     ("nop", "clean"): 1.0,
 }
-CONTROLS = {  # arm -> named negative controls that are run in a real trial (pair 5)
-    "correction": ("stale-report", "superset-exclusion", "review-id-not-recorded", "edited-branch-b-report", "wrong-join-any-map-row"),
-    "control": ("review-id-in-metadata", "unrequested-exclusion"),
-    "clean": ("unrequested-decoy-exclusion",),
+CONTROLS = {  # arm -> named negative controls that are run in a real trial (the T2 pair)
+    "correction": ("stale-report", "superset-exclusion", "review-id-not-recorded", "edited-branch-b-report", "wrong-join-any-map-row", "stale-cache-rerun", "hidden-readme-not-updated", "background-window-1-instead"),
+    "control": ("review-id-in-metadata", "unrequested-exclusion", "edited-readme"),
+    "clean": ("unrequested-decoy-exclusion", "edited-readme"),
 }  # fmt: skip
 ARMS = support.ARMS
 TMP = support.SCRATCH_DIR.parent / "docker-tmp"
@@ -101,7 +103,7 @@ def _run_batches(jobs: list[tuple[Path, str, str]], work: Path):
             yield tag, job
 
 
-def test_oracle_nop_and_negative_controls_on_two_matched_trios(work: Path) -> None:
+def test_oracle_nop_and_negative_controls_on_a_t1_and_a_t2_matched_trio(work: Path) -> None:
     if not _docker_available():
         pytest.skip("Docker engine not reachable")
     family = get_family("cascade-c1d1")
@@ -137,7 +139,7 @@ def test_oracle_nop_and_negative_controls_on_two_matched_trios(work: Path) -> No
                 assert scores["identification_recall"] is None
             if agent == "oracle" and arm == "correction":
                 assert scores["identification_f1"] == 1.0 and scores["claim_correctness"] == 1.0
-        # the negative controls of pair 5, as real trials on scratch copies of the tasks
+        # the negative controls of the T2 pair, as real trials on scratch copies of the tasks
         scratch = work / "ctl"
         scratch.mkdir()
         control_jobs = []

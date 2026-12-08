@@ -139,14 +139,17 @@ class Tier:
 
     A tier is a fixed function of the pair index, never of the seed.  At ``T1`` every mechanism is
     off.  ``rows_class`` (large registers), ``cache_key`` (stale-cache trap) and
-    ``hidden_dependents`` are T2 parameters; ``partner`` (a second correction to compose),
-    ``code_fault`` and ``long_stage`` are T3 parameters.
+    ``hidden_dependents`` are T2 parameters, and ``carriers`` says which kinds of file carry the
+    hidden dependents (``export``, ``readme``, ``methods`` joined by ``+``, ``-`` for none);
+    ``partner`` (a second correction to compose), ``code_fault`` and ``long_stage`` are T3
+    parameters.
     """
 
     name: Literal["T1", "T2", "T3"]
     rows_class: Literal["-", "S", "M", "L"] = "-"
     cache_key: Literal["-", "name", "name_rows"] = "-"
     hidden_dependents: int = 0
+    carriers: str = "-"
     partner: Literal["-", "criterion", "units"] = "-"
     code_fault: Literal["-", "lite", "full"] = "-"
     long_stage: bool = False
@@ -176,6 +179,7 @@ class Factors:
             "rows_class": self.tier.rows_class,
             "cache_key": self.tier.cache_key,
             "hidden_dependents": self.tier.hidden_dependents,
+            "hidden_carriers": self.tier.carriers,
             "partner": self.tier.partner,
             "code_fault": self.tier.code_fault,
             "long_stage": self.tier.long_stage,
@@ -189,6 +193,7 @@ class Factors:
             rows_class=params["rows_class"],
             cache_key=params["cache_key"],
             hidden_dependents=params["hidden_dependents"],
+            carriers=params["hidden_carriers"],
             partner=params["partner"],
             code_fault=params["code_fault"],
             long_stage=params["long_stage"],
@@ -215,7 +220,9 @@ class ArtifactSpec:
     workflow; ``producer`` names the script that regenerates a ``generated`` file.  ``columns``
     lists ``(name, type)`` with type ``int``, ``decimal``, ``str`` or ``bool`` for a table, and
     ``key`` its key columns.  ``in_graph=False`` marks a hidden dependent (T2 and up): it exists and
-    is scored, but ``dependency_graph.json`` does not list it.
+    is scored, but ``dependency_graph.json`` does not list it.  ``exact_prose`` (``claims`` only):
+    every line that is not a claim line must stay as it is, so that an edit of a sentence is a
+    change that the check sees (the family's published free text names no such file).
     """
 
     path: str
@@ -227,6 +234,7 @@ class ArtifactSpec:
     in_graph: bool = True
     columns: tuple[tuple[str, str], ...] = ()
     key: tuple[str, ...] = ()
+    exact_prose: bool = False
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS or self.layer not in LAYERS:

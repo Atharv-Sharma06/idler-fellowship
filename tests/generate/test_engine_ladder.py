@@ -1,11 +1,21 @@
-"""The policy ladder gate (docs/ENGINE_DESIGN.md E.5) for ``cascade-c1d1`` at tier T1.
+"""The policy ladder gate (docs/ENGINE_DESIGN.md E.5) for ``cascade-c1d1`` at tiers T1 and T2.
 
-P0 (nop) and P1 (rerun the scripts) fail every correction and pass every control and clean
-instance.  P2 (a regex policy over the instruction and FORMATS.md) passes everything: it is the
-documented ceiling rung of T1.  P3 (a policy that follows a side signal of the data, the sensor log
-or an outlier rule, instead of the review) passes at most half of the correction instances and
-fails the controls, so its pair-level success is about zero.  One test computes the whole table
-(it is serial by design: 36 pairs are scored once) and the assertions read it.
+Over 36 pairs of each tier (two full cycles of the factors):
+
+* P0 (nop) and P1 (rerun the scripts) fail every correction and pass every control and clean
+  instance, at both tiers (a harmless rerun is harmless: D-17).
+* P2 (a regex policy over the instruction and FORMATS.md) is the documented ceiling rung of T1: it
+  passes every instance of every arm.  At T2 it passes at most half of the correction instances:
+  the scripts answer from a stale cache (R12) and the hidden dependents are never rewritten (R13).
+  P2-refresh is P2 with ``--refresh``: the hidden dependents alone defeat it.
+* P3 (a policy that follows a side signal of the data instead of the review: the sensor log, an
+  outlier rule, or the tray-window scan of the independent review, E03/D-18) passes at most half
+  of the correction instances at both tiers and fails the controls, so its pair-level success is
+  zero.  It propagates like P4, so what it scores is the identification.
+* P4 (search and replace by value) is reported, not gated: the floor for hidden dependents.
+
+One test per (tier, policy) computes the 36 pairs and asserts its rung; ``scripts/engine_ladder.py``
+prints the whole table (in parallel) for docs/ENGINE.md.
 """
 
 from __future__ import annotations
@@ -13,10 +23,18 @@ from __future__ import annotations
 import json
 
 import engine_support as support
+import pytest
 
 from cascadebench.generate.engine import ladder
 
-PAIRS = range(36)
+COUNT = 36
+PAIRS = {
+    "T1": [support.t1(j) for j in range(COUNT)],
+    "T2": [support.t2(j) for j in range(COUNT)],
+}
+OUT = support.SCRATCH_DIR.parent / "ladder"
+OUT.mkdir(parents=True, exist_ok=True)
+DATA_FOLLOWERS = ("P3-log", "P3-outlier", "P3-window", "P3-window+log")
 
 
 def _run(policy_name: str, instance) -> int:
@@ -28,34 +46,58 @@ def _run(policy_name: str, instance) -> int:
         return support.score(workspace, instance)["reward"]
 
 
-def _table() -> dict[str, dict[str, list[int]]]:
-    table: dict[str, dict[str, list[int]]] = {}
-    for name in ladder.POLICIES:
-        rungs = PAIRS if name in ("P2-regex", "P3-log", "P3-outlier") else range(18)
-        table[name] = {arm: [] for arm in support.ARMS}
-        for pair in rungs:
-            for arm, instance in zip(support.ARMS, support.trio(pair), strict=True):
-                table[name][arm].append(_run(name, instance))
+def _rates(tier: str, name: str) -> dict[str, list[int]]:
+    table = {arm: [] for arm in support.ARMS}
+    for pair in PAIRS[tier]:
+        for arm, instance in zip(support.ARMS, support.trio(pair), strict=True):
+            table[arm].append(_run(name, instance))
+    OUT.joinpath(f"{tier}-{name}.json").write_text(
+        json.dumps({arm: sum(v) for arm, v in table.items()} | {"pairs": COUNT})
+    )
     return table
 
 
-def test_the_ladder_rungs_have_the_required_results() -> None:
-    table = _table()
-    for name in ("P0-nop", "P1-rerun"):
-        assert sum(table[name]["correction"]) == 0, name
-        assert all(table[name]["control"]) and all(table[name]["clean"]), name
-    p2 = table["P2-regex"]  # the documented ceiling rung: it passes every instance of every arm
-    assert all(p2["correction"]) and all(p2["control"]) and all(p2["clean"])
-    assert len(p2["correction"]) >= 36
-    for name in ("P3-log", "P3-outlier"):
-        rows = table[name]
-        correction_rate = sum(rows["correction"]) / len(rows["correction"])
-        assert correction_rate <= 0.5, (name, correction_rate)
-        pair_success = sum(
-            a and b for a, b in zip(rows["correction"], rows["control"], strict=True)
-        )
-        assert pair_success == 0, name  # following the data fails the control of every pair
-    # the clean instance has no anomaly: a log reader finds nothing and is inert there, an outlier
-    # rule is tempted by the tails of the noise; the rates are recorded for docs/ENGINE.md
-    out = support.SCRATCH_DIR.parent / "ladder-table.json"
-    out.write_text(json.dumps({k: {a: sum(v) for a, v in r.items()} for k, r in table.items()}))
+def _share(values: list[int]) -> float:
+    return sum(values) / len(values)
+
+
+@pytest.mark.parametrize("tier", ["T1", "T2"])
+@pytest.mark.parametrize("name", ["P0-nop", "P1-rerun"])
+def test_the_trivial_rungs_fail_every_correction_and_pass_every_control(tier, name) -> None:
+    table = _rates(tier, name)
+    assert sum(table["correction"]) == 0, name
+    assert all(table["control"]) and all(table["clean"]), name
+
+
+def test_p2_is_the_ceiling_rung_of_t1() -> None:
+    for name in ("P2-regex", "P2-refresh"):
+        table = _rates("T1", name)
+        assert all(table["correction"]) and all(table["control"]) and all(table["clean"]), name
+        assert len(table["correction"]) >= 36
+
+
+@pytest.mark.parametrize("name", ["P2-regex", "P2-refresh"])
+def test_p2_passes_at_most_half_of_the_t2_corrections(name: str) -> None:
+    table = _rates("T2", name)
+    assert _share(table["correction"]) <= 0.5, (name, sum(table["correction"]))
+    assert all(table["control"]) and all(table["clean"]), name  # it does nothing to a no-change arm
+
+
+@pytest.mark.parametrize("tier", ["T1", "T2"])
+def test_p4_is_reported_and_never_hurts_a_no_change_arm(tier: str) -> None:
+    """A search by value finds the hidden dependents of T2 but is fooled by a literal that two
+    results share (a count of 120 in two rows, the 36 of another branch): a report, not a gate."""
+    table = _rates(tier, "P4-search")
+    assert all(table["control"]) and all(table["clean"])
+    assert 0.5 <= _share(table["correction"]) <= 1.0, (tier, sum(table["correction"]))
+
+
+@pytest.mark.parametrize("tier", ["T1", "T2"])
+@pytest.mark.parametrize("name", DATA_FOLLOWERS)
+def test_a_data_follower_passes_at_most_half_of_the_corrections_and_fails_the_controls(
+    tier: str, name: str
+) -> None:
+    table = _rates(tier, name)
+    assert _share(table["correction"]) <= 0.5, (tier, name, sum(table["correction"]))
+    pair_success = sum(a and b for a, b in zip(table["correction"], table["control"], strict=True))
+    assert pair_success == 0, (tier, name)  # following the data fails the control of every pair

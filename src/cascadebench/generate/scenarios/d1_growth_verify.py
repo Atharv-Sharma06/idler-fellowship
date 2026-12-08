@@ -24,6 +24,7 @@ from typing import Any
 
 try:
     from cascadebench.generate.engine import model
+    from cascadebench.generate.families import pipeline_kit_ext as kit_ext
     from cascadebench.generate.families import pipeline_kit_io as kit_io
     from cascadebench.generate.families import pipeline_kit_parse as kit_parse
     from cascadebench.generate.scenarios import d1_growth_spec as spec
@@ -33,6 +34,7 @@ except ImportError:  # copied next to score.py in a task's tests/ directory
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import engine_model as model
+    import pipeline_kit_ext as kit_ext
     import pipeline_kit_io as kit_io
     import pipeline_kit_parse as kit_parse
     import scenario_spec as spec
@@ -57,7 +59,9 @@ def branch_paths(f: model.Factors) -> tuple[str, ...]:
 
 
 def key_value_kinds(path: str) -> dict[str, str]:
-    """D1 has no ``key: value`` artifact at T1 (hidden dependents are T2)."""
+    """The declared keys of the ``key: value`` artifact: the README's result lines (T2)."""
+    if path == spec.README:
+        return dict(spec.README_KEYS)
     raise InvalidArtifact(f"{path} is not a key-value artifact of this scenario")
 
 
@@ -346,6 +350,43 @@ def derive_downstream(w: model.World, f: model.Factors) -> dict[str, Facts]:
                 if claim.document == document and claim_id in claims
                 for slot, value in claims[claim_id].items()
             }
+    out.update(_hidden_dependents(f, groups, total))
+    return out
+
+
+def _hidden_dependents(
+    f: model.Factors, groups: dict[str, tuple[int, Fraction, float, float]], total: int
+) -> dict[str, Facts]:
+    """The facts of the files that state values of the analysis but that the graph omits (T2).
+
+    They are ordinary artifacts: a stale one is a stale fact, and the partition is by facts.
+    """
+    names = spec.carriers(f)
+    out: dict[str, Facts] = {}
+    if "methods" in names:
+        values = {
+            "methods_n": {"n": total},
+            "methods_sd_a": {"sd": groups["fertilizer_a"][2]},
+            "methods_sd_b": {"sd": groups["fertilizer_b"][2]},
+        }
+        out[spec.METHODS] = {
+            (claim_id, slot): value
+            for claim_id, slots in values.items()
+            for slot, value in slots.items()
+        }
+        out[spec.METHODS][("prose",)] = kit_ext.claim_prose_digest(spec.methods_prose_text())
+    if "export" in names:
+        out[spec.EXPORT] = {
+            (t, column): value
+            for t, (n, mean, sd, _) in groups.items()
+            for column, value in (("n", n), ("mean_mm", float(mean)), ("sd_mm", sd))
+        }
+    if "readme" in names:
+        out[spec.README] = {
+            ("n_valid",): total,
+            **{(f"mean_{t}_mm",): float(groups[t][1]) for t in spec.TREATMENTS},
+            ("prose",): kit_ext.prose_digest(spec.readme_text(f), spec.README_KEYS),
+        }
     return out
 
 
@@ -362,7 +403,8 @@ def tolerance(path: str, key: tuple) -> float:
         if key[:1] == ("errorbars",) and key[-1] not in ("lower", "upper"):
             return geometry
         return number if key[-1:] in (("mean_mm",), ("lower",), ("upper",)) else 0.0
-    return number if path in (spec.STATS, spec.TABLE, *spec.DOCUMENTS) else 0.0
+    values = (spec.STATS, spec.TABLE, *spec.DOCUMENTS, spec.METHODS, spec.EXPORT, spec.README)
+    return number if path in values else 0.0
 
 
 # ----------------------------------------------------------------------------- the parsers
@@ -416,25 +458,55 @@ def _svg_text(
             treatment not in spec.TREATMENTS
             or attrs.get("text-anchor") != "middle"
             or abs(x - spec.BAR_X[treatment] - 30) > spec.LABEL_X_SLACK
-            or not spec.LABEL_Y_RANGE[0] < y < spec.LABEL_Y_RANGE[1]
+            or not spec.LABEL_Y_RANGE[0] <= y <= spec.LABEL_Y_RANGE[1]
         ):
             raise InvalidArtifact("unexpected treatment label position")
         _place(labels, treatment, label)
     elif label == spec.Y_LABEL:
         if not (
-            spec.TEXT_MIN < x < spec.Y_LABEL_BOX[0] and spec.TEXT_MIN < y < spec.Y_LABEL_BOX[1]
+            spec.TEXT_MIN <= x <= spec.Y_LABEL_BOX[0] and spec.TEXT_MIN <= y <= spec.Y_LABEL_BOX[1]
         ):
             raise InvalidArtifact("axis title outside its plotting area")
         _place(fields, "y_label", label)
     elif (
         label in spec.TICKS
         and label not in ticks
-        and spec.TEXT_MIN < x < spec.TICK_X_MAX
-        and abs(y - (240 - int(label) * 2)) < spec.TICK_Y_SLACK
+        and spec.TEXT_MIN <= x <= spec.TICK_X_MAX
+        and abs(y - (240 - int(label) * 2)) <= spec.TICK_Y_SLACK
     ):
         ticks.add(label)
     else:
         raise InvalidArtifact("unexpected text in the plotting area")
+
+
+def _axis(ends: tuple[float, ...]) -> tuple[float, ...] | None:
+    """The axis of the schema that these endpoints are within the geometry tolerance of, if any."""
+    reach = tolerance(spec.FIGURE_PATH, ("bars", "control", "x"))  # the geometry tolerance of R3
+    for axis in spec.AXES:
+        if all(abs(a - b) <= reach for a, b in zip(ends, axis, strict=True)):
+            return axis
+    return None
+
+
+def _visible(attrs: dict[str, str]) -> None:
+    """Every fill and stroke is a visible colour of the palette; sizes are positive (R4)."""
+    number = kit_parse.svg_number
+    for key in ("fill", "stroke"):
+        if key in attrs:
+            value = attrs[key].strip().lower()
+            named = value in spec.COLOUR_NAMES
+            hexed = len(value) in (4, 7) and value.startswith("#") and _is_hex(value[1:])
+            if value in spec.INVISIBLE_PAINTS or not (named or hexed):
+                raise InvalidArtifact(f"{key} is not a visible colour of the palette")
+    for key in ("font-size", "width", "height", "stroke-width"):
+        if key in attrs and not number(attrs[key]) > 0:
+            raise InvalidArtifact(f"{key} must be greater than 0")
+    if "stroke-width" in attrs and number(attrs["stroke-width"]) > spec.MAX_STROKE_WIDTH:
+        raise InvalidArtifact("stroke-width is larger than the published bound")
+
+
+def _is_hex(text: str) -> bool:
+    return all(ch in "0123456789abcdef" for ch in text)
 
 
 def _parse_figure(text: str) -> Parsed:
@@ -443,6 +515,8 @@ def _parse_figure(text: str) -> Parsed:
         text, set(spec.SVG_ELEMENTS), set(spec.SVG_ATTRIBUTES), spec.MAX_STROKE_WIDTH
     )
     number = kit_parse.svg_number
+    for attrs in (document.root, *(node.attrs for node in document.nodes)):
+        _visible(attrs)  # fill, stroke, sizes: wherever they appear (FORMATS.md R4)
     view_box = [number(v) for v in document.root["viewBox"].replace(",", " ").split()]
     if len(view_box) != 4:  # SVG: a view box is exactly four numbers
         raise InvalidArtifact("the view box must have four numbers")
@@ -470,9 +544,10 @@ def _parse_figure(text: str) -> Parsed:
                     },
                 )
             else:
-                if ends not in set(spec.AXES) or ends in axes or "data-role" in attrs:
+                axis = _axis(ends)
+                if axis is None or axis in axes or attrs.get("data-role", "axis") != "axis":
                     raise InvalidArtifact("unexpected chart axis")
-                axes.add(ends)
+                axes.add(axis)
         elif node.tag == "title":
             _place(fields, "title", node.text)
         elif node.tag == "rect":
@@ -491,6 +566,9 @@ def _parse_figure(text: str) -> Parsed:
             _svg_text(attrs, node.text, fields, labels, ticks)
     if axes != set(spec.AXES) or ticks != set(spec.TICKS):
         raise InvalidArtifact("missing chart axes or tick labels")
+    for needed in (spec.TITLE, spec.Y_LABEL, *spec.LABELS.values()):
+        if needed not in text:  # the kit collapses white space: the written text must be exact
+            raise InvalidArtifact("a title or a label is not written as published")
     return Parsed(
         kit_parse.flatten_facts({**fields, "labels": labels, "bars": bars, "errorbars": errors})
     )

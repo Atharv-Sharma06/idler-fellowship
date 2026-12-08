@@ -20,7 +20,10 @@ from cascadebench.generate.families.cells import CascadeC1D1Family
 from cascadebench.generate.instance import render_instance
 
 GOLDEN = MasterSeed("golden", 20261208, public=True)
-INDICES = (0, 1, 2, 3, 4, 5, 15, 16, 17, 52, 53)
+# Cycle of docs/ENGINE_DESIGN.md A.5: pair p is T1 for p % 3 == 0, T2 for p % 3 == 1 and T3 (not
+# built, an error) for p % 3 == 2.  Pairs 0, 3, 15, 51 are T1 and pairs 1, 16, 52 are T2.
+INDICES = (0, 1, 2, 3, 4, 5, 9, 45, 46, 47, 48, 49, 50, 153, 156)
+BASE, BASE_T2 = 45, 48  # the correction of the richest T1 pair (15) and of the richest T2 pair (16)
 PROGRAMS = (
     "environment/workspace/analysis_growth.py",
     "environment/workspace/analysis_survival.py",
@@ -33,15 +36,27 @@ PROGRAMS = (
     "tests/pipeline_kit_ext.py",
     "tests/tolerances.json",
 )
+PROGRAMS_T2 = (
+    "environment/workspace/analysis_growth.py",
+    "environment/workspace/analysis_survival.py",
+    "environment/workspace/README.md",
+    "tests/scenario_verify.py",
+    "tests/tolerances.json",
+)
 
 
 def block() -> str:
     family = CascadeC1D1Family()
     config = GenerationConfig()
-    base = render_instance(family, GOLDEN, 15, config)
+    base = render_instance(family, GOLDEN, BASE, config)
+    base_t2 = render_instance(family, GOLDEN, BASE_T2, config)
     lines = ["# golden:begin", "FILES: dict[str, str] = {"]
     for path in PROGRAMS:
         lines.append(f'    "{path}": "{hashlib.sha256(base.files[path].content).hexdigest()}",')
+    lines += ["}", "FILES_T2: dict[str, str] = {"]
+    for path in PROGRAMS_T2:
+        digest = hashlib.sha256(base_t2.files[path].content).hexdigest()
+        lines.append(f'    "{path}": "{digest}",')
     lines += ["}", "INSTANCES: tuple = ("]
     for index in INDICES:
         inst = render_instance(family, GOLDEN, index, config)

@@ -1,15 +1,17 @@
-"""Invariants I-2 and I-4 to I-8 of docs/ENGINE_DESIGN.md A.6 for the cell ``cascade-c1d1``.
+"""Invariants I-2 and I-4 to I-8 of docs/ENGINE_DESIGN.md A.6 for the cell ``cascade-c1d1`` (T1 and T2).
 
 I-1 is ``test_engine_fairness``, I-3 (unique truth) is ``test_engine_scoring`` and
 ``test_engine_parity``.  Here: bi-consistency of the baseline (I-2), suspicious-never-absurd with a
-data-only detectability gate (I-4), extra files and ``cache/`` are free (I-5), the scorer's partition
-equals graph reachability (I-6), determinism and the matched seed group (I-7), and no answer in
-``task.toml`` or a public manifest (I-8).
+data-only detectability gate that includes the tray-window scan of the independent review
+(I-4, E03/D-18), extra files and ``cache/`` are free (I-5), the scorer's partition equals graph
+reachability (I-6), determinism and the matched seed group (I-7), and no answer in ``task.toml`` or
+a public manifest (I-8).
 """
 
 from __future__ import annotations
 
 import json
+import tomllib
 
 import engine_support as support
 import pytest
@@ -21,7 +23,7 @@ from cascadebench.generate.engine import scorer as scorer_module
 from cascadebench.generate.scenarios import d1_growth_spec as spec
 from cascadebench.seeds import DeterministicRNG
 
-PAIRS = range(18)
+PAIRS = support.BOTH_PAIRS
 
 
 # ----------------------------------------------------------------------------- I-2 bi-consistency
@@ -55,6 +57,7 @@ def test_no_forbidden_literal_is_in_any_baseline_file(master) -> None:
 def test_the_matched_pair_shares_the_workspace_and_the_target_records_are_in_the_register() -> None:
     for pair in PAIRS:
         correction, control, _clean = support.trio(pair)
+        # (the clean instance has the look-alike windows too: D-18 puts them into every arm)
         assert support.workspace_bytes(correction) == support.workspace_bytes(control)
         register = support.workspace_bytes(correction)["data/readings.csv"].decode()
         for rid in support.reference(correction)["plan"]["targets"]:
@@ -65,53 +68,95 @@ def test_the_matched_pair_shares_the_workspace_and_the_target_records_are_in_the
 # ----------------------------------------------------------------------------- I-4 calibration
 
 
-def test_the_fault_is_suspicious_and_never_absurd_over_300_plans() -> None:
-    low = high = None
-    for k in range(300):
-        pair = k
-        seed = _pure.instance_seed(20261208, CELL.name, CELL.version, 3 * pair, 3)
-        f = factors.factors_for_pair(pair, ("T1",), 1)
-        built = CELL.build(DeterministicRNG(seed, "render"), f, pair)
-        plan, obs = built.plan, built.obs
-        zs = audit.z_values(obs, plan)
+def _plan_of(pair: int):
+    f = factors.factors_for_pair(pair, CELL.tiers, 1)
+    seed = _pure.instance_seed(20261208, CELL.name, CELL.version, 3 * pair, 3)
+    return f, CELL.build(DeterministicRNG(seed, "render"), f, pair)
+
+
+def _check_plan(f, built, pair: int) -> None:
+    plan, obs = built.plan, built.obs
+    zs = audit.z_values(obs, plan)
+    if f.tier.name == "T1":  # every affected reading 2.0 to 6.5 SDs out
         assert all(2.0 <= z <= 6.5 for z in zs), (pair, zs)
-        low = min(zs) if low is None else min(low, min(zs))
-        high = max(zs) if high is None else max(high, max(zs))
-        rows = obs["tables"]["readings"]
-        assert all(4 <= r["growth_mm"] <= 90 for r in rows)
-        for treatment in spec.TREATMENTS:
-            kept = [
-                r
-                for r in rows
-                if r["treatment"] == treatment and r["record_id"] not in set(plan["targets"])
-            ]
-            assert len(kept) >= 12
-        assert 25 <= plan["tenths"] <= 50 and plan["sign"] in (1, -1)
-        # the log is not an oracle: a window session is logged ok, an outside one is logged high
-        log = {(r["session"], r["sensor_id"]): r for r in obs["tables"]["sensor_log"]}
-        miss = tuple(plan["miss"])
-        assert log[miss]["offset_mm"] == 0 and log[miss]["calibration_state"] == "ok"
-        alarm = plan["false_alarm"]
-        assert abs(log[(alarm[0], alarm[1])]["offset_mm"]) >= 3
-        assert plan["log_reader_ids"] != plan["targets"]
-    assert low is not None and low >= 2.0 and high is not None and high <= 6.5
+    else:  # a window of hundreds of readings: its mean 2.5 to 6.0 SDs out, nine in ten in the band
+        assert 2.5 <= sum(zs) / len(zs) <= 6.0, (pair, sum(zs) / len(zs))
+        assert sum(2.0 <= z <= 6.5 for z in zs) >= 0.9 * len(zs), pair
+    rows = obs["tables"]["readings"]
+    assert all(4 <= r["growth_mm"] <= 90 for r in rows)
+    for treatment in spec.TREATMENTS:
+        kept = [
+            r
+            for r in rows
+            if r["treatment"] == treatment and r["record_id"] not in set(plan["targets"])
+        ]
+        assert len(kept) >= 12
+    assert plan["sign"] in (1, -1) and abs(plan["delta"]) >= 2
+    # the log is not an oracle: a window session is logged ok, an outside one is logged high
+    log = {(r["session"], r["sensor_id"]): r for r in obs["tables"]["sensor_log"]}
+    miss = tuple(plan["miss"])
+    assert log[miss]["offset_mm"] == 0 and log[miss]["calibration_state"] == "ok"
+    alarm = plan["false_alarm"]
+    assert abs(log[(alarm[0], alarm[1])]["offset_mm"]) >= 3
+    assert plan["log_reader_ids"] != plan["targets"]
+    # the decoy of the scenario is still there and is not a look-alike window (E03)
+    assert plan["decoy_ids"] and not set(plan["decoy_ids"]) & set(plan["targets"])
+    background = plan["background"]
+    assert len(background) == 2  # D-18: two look-alikes in every instance
+    seen: set[str] = set(plan["targets"])
+    for window in background:
+        assert window["ids"] and not seen & set(window["ids"])
+        seen |= set(window["ids"])
+
+
+def test_the_fault_is_suspicious_and_never_absurd_over_300_t1_plans() -> None:
+    for pair in audit.pairs_of("T1", 300):
+        f, built = _plan_of(pair)
+        _check_plan(f, built, pair)
+
+
+@pytest.mark.parametrize("start", [0, 400])
+def test_the_fault_is_suspicious_and_never_absurd_over_48_t2_plans(start: int) -> None:
+    for pair in audit.pairs_of("T2", 24, start):
+        f, built = _plan_of(pair)
+        assert f.tier.name == "T2"
+        _check_plan(f, built, pair)
 
 
 @pytest.mark.parametrize("chunk", range(6))
-def test_no_data_only_detector_solves_half_of_the_correction_arms(chunk: int) -> None:
-    """3,000 seeds in all (the documented script run is 30,000)."""
-    result = audit.simulate(CELL, 20261208, range(1000 + 500 * chunk, 1500 + 500 * chunk))
+def test_no_data_only_detector_solves_half_of_the_t1_correction_arms(chunk: int) -> None:
+    """3,000 seeds in all (the documented script run is 30,000): the log readers, the outlier rules,
+    the group-shift detectors and the tray-window scans of the independent review (E03, D-18)."""
+    pairs = audit.pairs_of("T1", 500, 3000 + 1500 * chunk)
+    result = audit.simulate(CELL, 20261208, pairs)
     for name in audit.DETECTORS:
         assert result["solved"].get(name, 0) / result["pairs"] <= 0.5, (name, result["solved"])
+    # the scans are the strongest readers: they must not be the better part of a half either
+    for name in audit.WINDOW_DETECTORS:
+        assert result["solved"].get(name, 0) / result["pairs"] <= 0.45, (name, result["solved"])
+    for name in set(audit.DETECTORS) - set(audit.WINDOW_DETECTORS):
+        assert result["solved"].get(name, 0) / result["pairs"] <= 0.05, (name, result["solved"])
     assert result["z"][0] >= 2.0 and result["z"][1] <= 6.5
-    assert 0.3 <= result["flips"] / result["pairs"] <= 0.7  # conclusions flip in about half
+    # the conclusion flips in a share of the instances (M1: about half; look-alike windows leave
+    # about an eighth: docs/ENGINE.md, deviations): never none
+    assert 0.04 <= result["flips"] / result["pairs"] <= 0.7
+
+
+@pytest.mark.parametrize("start", [2000, 3000, 6000])
+def test_no_data_only_detector_solves_half_of_the_t2_correction_arms(start: int) -> None:
+    """120 T2 pairs (large registers: each costs seconds); the scans use the loose band of T2."""
+    result = audit.simulate(CELL, 20261208, audit.pairs_of("T2", 40, start))
+    for name in audit.DETECTORS:
+        assert result["solved"].get(name, 0) / result["pairs"] <= 0.5, (name, result["solved"])
+    assert result["z_mean"][0] >= 2.5 and result["z_mean"][1] <= 6.0
+    assert result["flips"] / result["pairs"] <= 0.7
 
 
 # ----------------------------------------------------------------------------- I-5 free extras
 
 
 def test_extra_files_and_the_cache_directory_are_never_scored() -> None:
-    for pair in (0, 6, 17):
+    for pair in (support.t1(0), support.t1(11), support.t2(0), support.t2(11)):
         instance = support.render(3 * pair)
         with support.scratch() as root:
             workspace = support.solved(instance, root)
@@ -119,6 +164,7 @@ def test_extra_files_and_the_cache_directory_are_never_scored() -> None:
                 workspace,
                 {
                     "cache/results.json": b'{"stale": true}\n',
+                    "cache/growth.json": b"not even json",
                     "notes/changes.md": b"Changed 7 readings: lower than before.\n",
                     "docs/extra.md": b"- [claim:invented] A number 12.\nmore than 5\n",
                     "scratch.txt": b"\xff\xfe binary",
@@ -140,15 +186,20 @@ def test_the_scorer_partition_equals_graph_reachability(pair: int) -> None:
     reached = layers.reachable(edges, [spec.REGISTER])
     scn, _ = scorer_module.load_hooks(ref)
     by_value = set(scn.derive_expected(ref["world_truth"], f))
-    assert by_value == reached | {spec.REGISTER, spec.CONFIG}
+    assert by_value == reached | {spec.REGISTER, spec.CONFIG}  # by facts, not by the graph
     published = {
         (e["from"], e["to"], e["kind"])
         for e in json.loads(support.text(instance, "environment/workspace/dependency_graph.json"))[
             "edges"
         ]
     }
-    assert published == set(edges)  # at T1 the published graph is the true graph
-    assert layers.reachable(published, [spec.REGISTER]) == reached
+    hidden = set(spec.hidden_paths(f))
+    assert published == {e for e in edges if e[1] not in hidden}  # T1: the true graph
+    assert layers.reachable(published, [spec.REGISTER]) == reached - hidden
+    # the true graph and the published one are both recorded in the reference (R13)
+    assert {tuple(e) for e in ref["design"]["graph"]["true"]} == set(edges)
+    assert {tuple(e) for e in ref["design"]["graph"]["published"]} == published
+    assert (set(edges) != published) == (f.tier.hidden_dependents > 0)
     # every artifact that the review cannot reach is compared by bytes: an edit of one byte fails
     unreachable = [
         p for p in ref["paths"] if p not in by_value and not p.startswith("docs/survival")
@@ -175,19 +226,18 @@ def test_a_graph_with_a_cycle_or_an_unknown_node_is_refused() -> None:
 
 
 def test_instances_are_deterministic_and_the_seed_group_is_three() -> None:
-    for index in (0, 1, 2, 7, 8, 53):
+    from cascadebench.generate.instance import render_instance
+
+    for index in (0, 1, 2, 3, 4, 5, 9, 10, 11):  # T1 and T2 pairs: 0, 1, 3 and 4
         first = support.render(index)
-        second = support.render_stream  # noqa: F841 (the stream is a pure function of the seed)
-        again = __import__(
-            "cascadebench.generate.instance", fromlist=["render_instance"]
-        ).render_instance(support.FAMILY, support.PUBLIC, index, support.CONFIG)
+        again = render_instance(support.FAMILY, support.PUBLIC, index, support.CONFIG)
         assert first.tree_digest == again.tree_digest
         assert (
             first.harbor_digest == again.harbor_digest
             and first.controls_digest == again.controls_digest
         )
-    seeds = [support.render(i).identity.instance_seed for i in range(9)]
-    assert seeds[0] == seeds[1] == seeds[2] != seeds[3] == seeds[4] == seeds[5] != seeds[6]
+    seeds = [support.render(i).identity.instance_seed for i in range(6)]
+    assert seeds[0] == seeds[1] == seeds[2] != seeds[3] == seeds[4] == seeds[5]
     assert support.FAMILY.seed_group == 3 and support.FAMILY.name == "cascade-c1d1"
     assert support.render(0).tree_digest != support.render(0, support.OTHER).tree_digest
     # one master seed, two arms of a pair: same workspace, so the same sensor, window and readings
@@ -199,7 +249,7 @@ def test_a_pair_is_never_split_between_public_and_held_out() -> None:
 
     config = GenerationConfig(held_out_fraction=0.5)
     splits = []
-    for pair in range(30):
+    for pair in support.T1_PAIRS[:12]:
         trio = [
             render_instance(support.FAMILY, support.PUBLIC, 3 * pair + r, config) for r in range(3)
         ]
@@ -213,31 +263,45 @@ def test_a_pair_is_never_split_between_public_and_held_out() -> None:
 
 def test_task_toml_and_a_public_manifest_carry_only_vocabularies_and_counts(work) -> None:
     family = support.FAMILY
-    result = generate(family, support.PUBLIC, range(0, 12), work / "root", GenerationConfig())
+    indices = [3 * p + r for p in (0, 1, 3, 4) for r in range(3)]  # two T1 and two T2 pairs
+    result = generate(family, support.PUBLIC, indices, work / "root", GenerationConfig())
     vocabulary = factors.metadata_vocabulary()
     allowed = {
         "category", "domain", "arm", "tier", "correction_required", "matched_pair",
         "dependency_depth", "correction_form", "branches", "artifact_count", "difficulty",
         "hint_level", "invalid_records", "correction_targets", "conclusion_changes",
         "pair_invalid_records", "pair_conclusion_changes", "register_rows", "rows_class",
-        "cache_key", "hidden_dependents", "partner_category", "code_fault", "long_stage",
+        "cache_key", "hidden_dependents", "hidden_carriers", "partner_category", "code_fault",
+        "long_stage",
     }  # fmt: skip
     manifest_text = (work / "root" / "manifest.json").read_text()
+    seen_tiers = set()
     for record in result.manifest.instances:
-        import tomllib
-
-        toml = tomllib.loads((work / "root" / "tasks" / record.name / "task.toml").read_text())
-        meta = toml["metadata"]
+        toml_path = work / "root" / "tasks" / record.name / "task.toml"
+        meta = tomllib.loads(toml_path.read_text())["metadata"]
         assert set(meta) - {"generator"} == allowed
-        for key in ("category", "domain", "arm", "tier", "correction_form", "branches"):
-            assert meta[key] in vocabulary[key], key
+        for key in (
+            "category",
+            "domain",
+            "arm",
+            "tier",
+            "correction_form",
+            "branches",
+            "rows_class",
+            "cache_key",
+            "hidden_dependents",
+            "hidden_carriers",
+        ):
+            assert meta[key] in vocabulary[key], (key, meta[key])
         assert all(isinstance(v, (str, int, bool)) for k, v in meta.items() if k != "generator")
+        seen_tiers.add(meta["tier"])
         instance = support.render(record.index)
         plan = support.reference(instance)["plan"]
         secrets = [*plan["ids"], *plan["control_ids"], plan["sensor"], plan["review_id"]]
-        toml_text = (work / "root" / "tasks" / record.name / "task.toml").read_text()
+        toml_text = toml_path.read_text()
         for secret in secrets:
             if secret:
                 assert secret not in toml_text, (record.name, secret)
                 assert secret not in manifest_text, (record.name, secret)
+    assert seen_tiers == {"T1", "T2"}
     assert "reference.json" not in manifest_text

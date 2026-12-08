@@ -3,7 +3,8 @@
     python scripts/engine_parity_campaign.py [--pairs 18] [--composites 900] [--bytes 600] \
         [--workers 6] [--out .scratch/engine/parity-campaign.json]
 
-Every instance of the first ``pairs`` pairs (three arms each) of two master seeds is scored on every
+Every instance of the first ``pairs`` T1 pairs (three arms each; the independent scorer knows no T2
+mechanism) of two master seeds is scored on every
 mutant of the corpus of ``tests/generate/test_pipeline_oracle_mutants.py`` (single edits, random
 compositions of two or three, random byte-level mutants) by both scorers; the JSON file holds the
 totals and every disagreement.  ``tests/generate/test_engine_parity.py`` runs the same functions at a
@@ -37,14 +38,22 @@ def _one(job: tuple[int, int, int, int, int, int]) -> dict:
     )
 
 
-def _documented(item: list) -> bool:
-    """Whether a metric disagreement is one that ``test_engine_parity.DOCUMENTED`` explains."""
+def _documented(item: list, *, reward: bool = False) -> bool:
+    """Whether a disagreement is one that ``test_engine_parity.explained`` explains."""
     import test_engine_parity as parity
 
-    return (
-        any(tag in item[0] for tag in parity.DOCUMENTED)
-        and set(item[1]) <= parity.DOCUMENTED_METRICS
-    )
+    return parity.explained(item, reward=reward)
+
+
+def _errors(reports: list[dict]) -> dict[str, int]:
+    """How often each error of the engine's scorer is behind a disagreement (all kinds)."""
+    counts: dict[str, int] = {}
+    for r in reports:
+        for key in ("reward_disagreements", "metric_disagreements"):
+            for item in r[key]:
+                for error in item[2] if len(item) > 2 else ["(none)"]:
+                    counts[error] = counts.get(error, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
 def main() -> None:
@@ -52,13 +61,13 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=18)
     parser.add_argument("--composites", type=int, default=900)
     parser.add_argument("--bytes", type=int, default=600)
-    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--workers", type=int, default=20)
     parser.add_argument("--out", default=str(ROOT / ".scratch" / "engine" / "parity-campaign.json"))
     options = parser.parse_args()
     jobs = [
         (index, master, options.composites, options.bytes, 1000 + n, 0)
         for n, (master, index) in enumerate(
-            (m, i) for m in range(2) for i in range(3 * options.pairs)
+            (m, 3 * 3 * p + r) for m in range(2) for p in range(options.pairs) for r in range(3)
         )
     ]
     with ProcessPoolExecutor(options.workers) as pool:
@@ -72,13 +81,26 @@ def main() -> None:
         "inapplicable": sum(r["inapplicable"] for r in reports),
         "crashes": sum(len(r["crashes"]) for r in reports),
         "reward_disagreements": sum(len(r["reward_disagreements"]) for r in reports),
+        "reward_disagreements_documented": sum(
+            1
+            for r in reports
+            for item in r["reward_disagreements"]
+            if _documented(item, reward=True)
+        ),
         "metric_disagreements": sum(len(r["metric_disagreements"]) for r in reports),
         "metric_disagreements_documented": sum(
             1 for r in reports for item in r["metric_disagreements"] if _documented(item)
         ),
+        "errors_behind_disagreements": _errors(reports),
+        "byte_rule_violations": sum(len(r["byte_rule_violations"]) for r in reports),
         "false_accepts": sum(len(r["false_accepts"]) for r in reports),
         "false_rejects": sum(len(r["false_rejects"]) for r in reports),
     }
+    for r in reports:  # keep only what no documented reason explains
+        r["reward_disagreements"] = [
+            x for x in r["reward_disagreements"] if not _documented(x, reward=True)
+        ]
+        r["metric_disagreements"] = [x for x in r["metric_disagreements"] if not _documented(x)]
     odd = [
         {"instance": r["instance"], "kind": k, "items": r[k][:50]}
         for r in reports
@@ -86,6 +108,7 @@ def main() -> None:
             "crashes",
             "reward_disagreements",
             "metric_disagreements",
+            "byte_rule_violations",
             "false_accepts",
             "false_rejects",
         )

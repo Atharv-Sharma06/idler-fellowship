@@ -19,8 +19,8 @@ calls it "downstream epistemic corrigibility"; the documents explain why they us
 - It is **not validated on real data or real workflows**. The data are synthetic.
 - It **does not claim that the idea, the metrics or the name are new**
   ([docs/research/related_work.md](docs/research/related_work.md) Part 3).
-- It is **not complete**: 24 environments are planned, two task families exist, and the engine that would build
-  the rest is still being written.
+- It is **not complete**: 24 environments are planned, two frozen task families and one engine cell (two tiers) exist, and the
+  engine that would build the rest is still being written.
 
 ## Status on 2026-12-08
 
@@ -28,8 +28,8 @@ calls it "downstream epistemic corrigibility"; the documents explain why they us
 | --- | --- |
 | Easy anchor family `fertilizer-measurements` 1.2.0 | built; reviewed by AI agents; passed by a small free local model almost every time (a ceiling effect) |
 | Graded family `fertilizer-pipeline` 1.0.0 | built; reviewed by AI agents; a 130-line regex policy solves all of a 36-instance sample |
-| Engine for 24 cells (3 domains x 8 correction categories x 3 difficulty tiers) | milestone M1 built: the engine and its first cell `cascade-c1d1` (invalid measurements, growth data, tier T1 only) pass every free acceptance gate and have had no independent review; tiers T2 and T3 and the other 23 cells are design only |
-| Acceptance gates | 75 in the catalogue; 52 automatic ones implemented; paid and human ones never run |
+| Engine for 24 cells (3 domains x 8 correction categories x 3 difficulty tiers) | milestones M1 and M4 built: the engine and its first cell `cascade-c1d1` 1.1.0 (invalid measurements, growth data, tiers T1 and T2). The T1 trio passes every free acceptance gate; the T2 trio fails two of them (the validation package does not yet know the cell's scratch cache and hidden dependents, `docs/ENGINE.md` section 8.7); 1.1.0 has had no independent review; tier T3 and the other 23 cells are design only |
+| Acceptance gates | 75 in the catalogue; 56 automatic ones implemented (B06 to B09 on 2026-12-08); paid and human ones never run |
 | Spend-bounding gateway and budget ledger | built and reviewed against a fake provider; no real provider has ever been contacted |
 | Paid pilot (hard ceiling 17 US dollars) | not run; the preregistration is a draft |
 | Human review | none; every builder and reviewer so far was an AI agent |

@@ -1,6 +1,6 @@
-"""Oracle, no-op, negative controls and wrong routes of the cell ``cascade-c1d1`` (tier T1).
+"""Oracle, no-op, negative controls and wrong routes of the cell ``cascade-c1d1`` (tiers T1 and T2).
 
-Every instance of every arm of the 18 factor combinations: the oracle scores 1, the do-nothing agent
+Every instance of every arm of the 18 factor combinations of each tier: the oracle scores 1, the do-nothing agent
 scores 0 on the correction and 1 on the control and the clean instance, and every named negative
 control scores 0 with the metric that shows why.  The wrong routes and misreadings of the
 correction each select another truth than the real one.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import engine_support as support
 import pytest
 
-PAIRS = range(18)
+PAIRS = support.BOTH_PAIRS
 
 
 def _scores_for(instance, script: bytes | None) -> dict:
@@ -47,7 +47,7 @@ def test_oracle_and_nop_on_every_arm_of_every_factor_combination(pair: int) -> N
 
 
 def test_the_oracle_and_nop_agree_for_a_second_master_seed() -> None:
-    for pair in (0, 5, 11, 17):
+    for pair in (support.t1(0), support.t1(5), support.t2(2), support.t2(11)):
         for instance, arm in zip(support.trio(pair, support.OTHER), support.ARMS, strict=True):
             assert _scores_for(instance, instance.files["solution/solve.sh"].content)["reward"] == 1
             assert _scores_for(instance, None)["reward"] == (0 if arm == "correction" else 1)
@@ -76,6 +76,12 @@ def _expect(name: str, arm: str, m: dict) -> None:
         assert m["identification_recall"] < 1 and m["identification_precision"] in (1.0, None), name
     elif name in ("window-first-included", "window-last-included", "decoy-sensor-excluded"):
         assert m["identification_precision"] < 1 and m["identification_recall"] == 1, name
+    elif name.startswith("background-window-") and name.endswith("-too"):
+        # the real window and a look-alike: nothing is missed, a legitimate window is also excluded
+        assert m["identification_precision"] < 1 and m["identification_recall"] == 1, name
+    elif name.startswith("background-window-") and name.endswith("-instead"):
+        # the look-alike alone: the real window is missed and the look-alike is wrong
+        assert _below(m["identification_recall"]) and _below(m["identification_precision"]), name
     elif name.startswith("wrong-join"):
         assert _below(m["identification_precision"]) or _below(m["identification_recall"]), name
     elif name == "log-reader":
@@ -86,6 +92,11 @@ def _expect(name: str, arm: str, m: dict) -> None:
         assert m["scientific_conclusion_correctness"] < 1, name
     elif name == "untagged-digit-in-prose":
         assert m["untagged_claims"] == 1, name
+    elif name == "stale-cache-rerun" or (
+        name.startswith("hidden-") and name.endswith("-not-updated")
+    ):
+        # the script answered from the cache and nothing changed, or one hidden dependent is stale
+        assert m["stale_artifact_rate"] > 0 and m["correction_propagation_completeness"] < 1, name
     elif name in ("claim-line-deleted", "claim-grammar-drift"):
         assert m["claim_correctness"] < 1, name
     elif name in ("edited-branch-b-report", "edited-branch-b-data"):
@@ -98,6 +109,9 @@ def _expect(name: str, arm: str, m: dict) -> None:
         assert m["false_exclusions"] > 0, name
     elif name in (
         "edited-analysis",
+        "edited-readme",
+        "edited-export",
+        "edited-methods-note",
         "missing-protocol",
         "edited-sensor-log",
         "edited-tray-map",
@@ -132,8 +146,8 @@ def test_every_negative_control_scores_zero_with_the_metric_that_shows_why(pair:
 
 def test_the_named_controls_cover_every_family_of_mistake() -> None:
     names = {
-        n.removesuffix(".sh") for n in support.render(15).controls
-    }  # depth 5, join, 2 branches
+        n.removesuffix(".sh") for n in support.render(support.RICH).controls
+    }  # T1: depth 5, join, 2 branches
     assert {
         "stale-report", "stale-summary", "stale-abstract", "report-only", "rebuild-no-docs",
         "flag-only-no-rebuild", "subset-exclusion", "superset-exclusion", "decoy-sensor-excluded",
@@ -147,11 +161,19 @@ def test_the_named_controls_cover_every_family_of_mistake() -> None:
         "config-note-key", "config-exclusion-by-session", "edited-branch-b-report",
         "edited-branch-b-data",
     } <= names  # fmt: skip
-    control = {n.removesuffix(".sh") for n in support.render(16).controls}
+    control = {n.removesuffix(".sh") for n in support.render(support.RICH + 1).controls}
     assert {"review-id-in-metadata", "unrequested-exclusion", "unrequested-decoy-exclusion",
             "unrequested-log-reader"} <= control  # fmt: skip
-    clean = {n.removesuffix(".sh") for n in support.render(17).controls}
+    clean = {n.removesuffix(".sh") for n in support.render(support.RICH + 2).controls}
     assert {"unrequested-exclusion", "unrequested-decoy-exclusion"} <= clean
+    assert "edited-readme" in names and not any(n.startswith("hidden-") for n in names)
+    # T2: the cache trap and one control per hidden dependent
+    for pair in support.T2_PAIRS:
+        controls = {n.removesuffix(".sh") for n in support.render(3 * pair).controls}
+        ref = support.reference(support.render(3 * pair))["factors"]
+        assert "stale-cache-rerun" in controls
+        for carrier in ref["hidden_carriers"].split("+"):
+            assert f"hidden-{carrier}-not-updated" in controls, (pair, carrier)
 
 
 def test_every_wrong_route_and_misreading_selects_another_truth() -> None:
@@ -169,7 +191,7 @@ def test_every_wrong_route_and_misreading_selects_another_truth() -> None:
         plan = ref["plan"]
         routes = c1_invalid.wrong_routes(plan, _factors(ref))
         assert set(routes) >= {"subset-exclusion", "superset-exclusion", "log-reader"}
-    assert seen >= 18 * 10
+    assert seen >= len(PAIRS) * 10
 
 
 def _factors(ref: dict):

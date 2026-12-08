@@ -95,6 +95,8 @@ def test_no_two_recorded_factors_are_aliased_and_every_pairwise_cell_is_filled()
     for left, right in itertools.combinations(names, 2):
         if {left, right} == {"tier", "rows_class"}:
             continue
+        if {left, right} == {"hidden_carriers", "hidden_dependents"}:
+            continue  # the carriers are chosen among the sets of the right size
         mapping: dict = {}
         for r in records:
             mapping.setdefault(r[left], set()).add(r[right])
@@ -106,10 +108,16 @@ def test_the_t2_and_t3_parameters_follow_their_tiers() -> None:
         r = _record(pair)
         if r["tier"] == "T1":
             assert (r["rows_class"], r["cache_key"], r["hidden_dependents"]) == ("-", "-", 0)
+            assert r["hidden_carriers"] == "-"
             assert (r["partner"], r["code_fault"], r["long_stage"]) == ("-", "-", False)
         else:
             assert r["rows_class"] in ("S", "M", "L") and r["cache_key"] in ("name", "name_rows")
             assert r["hidden_dependents"] in (1, 2) and r["long_stage"] is False
+            carriers = r["hidden_carriers"].split("+")
+            assert len(carriers) == r["hidden_dependents"] and len(set(carriers)) == len(carriers)
+            assert set(carriers) <= {"methods", "export", "readme"}
+            assert carriers != ["methods"], "at least one carrier holds no claim tag"
+            assert set(carriers) - {"methods"}, r
         if r["tier"] == "T3":
             assert r["partner"] == "criterion" and r["code_fault"] == "lite"
             assert r["correction_form"] in ("join", "inference")
@@ -131,7 +139,8 @@ def test_a_factor_record_round_trips_and_stays_in_the_vocabulary() -> None:
 
 def test_a_request_for_an_unimplemented_tier_fails_with_a_clear_error() -> None:
     assert factors.require_implemented(("T1",)) == ("T1",)
-    for bad in (("T2",), ("T1", "T3"), ("T1", "T2", "T3")):
+    assert factors.require_implemented(("T1", "T2")) == ("T1", "T2")
+    for bad in (("T3",), ("T1", "T3"), ("T1", "T2", "T3")):
         with pytest.raises(model.UnimplementedTier, match="not implemented"):
             factors.require_implemented(bad)
     for malformed in ((), ("T1", "T1"), ("T4",)):
@@ -139,27 +148,60 @@ def test_a_request_for_an_unimplemented_tier_fails_with_a_clear_error() -> None:
             factors.require_implemented(malformed)
     from cascadebench.generate.cells import c1d1
     from cascadebench.generate.scenarios import d1_growth_spec
-
-    for pair in (1, 2):  # a T2 and a T3 pair: the scenario has no optional artifacts for them yet
-        f = factors.factors_for_pair(pair, ALL)
-        with pytest.raises(model.UnimplementedTier, match="optional artifacts"):
-            d1_growth_spec.artifact_specs(f)
-    assert d1_growth_spec.optional_artifacts(factors.factors_for_pair(0, ("T1",))) == []
-    # a request that reaches the renderer with the parameters of a T2 pair is refused as well
-    params = {"pair": 1, "arm": "correction", "correction_required": True}
-    params |= factors.factors_for_pair(1, ALL).as_params()
-    assert params["tier"] == "T2"
     from cascadebench.seeds import DeterministicRNG
 
-    with pytest.raises(model.UnimplementedTier, match="M4 and M5"):
-        c1d1.CELL.render(params, DeterministicRNG(1, "render"))
-    assert c1d1.TIERS_ENABLED == ("T1",)
-    with pytest.raises(model.UnimplementedTier, match="M4"):
+    # the scenario refuses the T3 factors (a pair that no cell can request builds none)
+    f3 = factors.factors_for_pair(2, ALL)
+    assert f3.tier.name == "T3"
+    with pytest.raises(model.UnimplementedTier, match="M5"):
+        d1_growth_spec.artifact_specs(f3)
+    assert d1_growth_spec.optional_artifacts(factors.factors_for_pair(0, ("T1", "T2"))) == []
+    assert c1d1.TIERS_ENABLED == ("T1", "T2")
+    # a pair of T3 is refused by the cell with the pair, the tier and the milestone in the message
+    for pair in (2, 5, 8, 53):
+        with pytest.raises(model.UnimplementedTier, match=rf"pair {pair} is a T3 pair.*M5"):
+            c1d1.CELL.sample_params(3 * pair, DeterministicRNG(1, "params"))
+    for pair in (0, 1, 3, 4):  # T1 and T2 pairs are accepted
+        params = c1d1.CELL.sample_params(3 * pair + 1, DeterministicRNG(1, "params"))
+        assert params["tier"] == ("T1", "T2")[pair % 3]
+    # a cell may not enable T3 before it is built
+    with pytest.raises(model.UnimplementedTier, match="M5"):
         c1d1.Cell(
             slug="c1d1",
             scenario=c1d1.CELL.scenario,
             scenario_verify=c1d1.CELL.scenario_verify,
             correction=c1d1.CELL.correction,
             correction_verify=c1d1.CELL.correction_verify,
-            tiers=("T1", "T2"),
+            tiers=("T1", "T2", "T3"),
         )
+
+
+def test_pair_indices_lists_the_instances_of_the_pairs_whose_tier_is_built() -> None:
+    assert factors.pair_indices(range(6)) == [0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14]
+    assert factors.pair_indices(range(6), ("T1",)) == [
+        3 * p + r for p in (0, 1, 2, 3, 4, 5) for r in range(3)
+    ]
+    assert all((i // 3) % 3 != 2 for i in factors.pair_indices(range(60)))
+    assert len(factors.pair_indices(range(60))) == 3 * 40
+
+
+def test_the_carrier_table_is_balanced_and_not_aliased() -> None:
+    rows = [factors.factors_for_pair(p, ALL).as_params() for p in range(54) if p % 3 == 1]
+    assert len(rows) == 18
+    one = Counter(r["hidden_carriers"] for r in rows if r["hidden_dependents"] == 1)
+    two = Counter(r["hidden_carriers"] for r in rows if r["hidden_dependents"] == 2)
+    assert one == {"export": 5, "readme": 4}
+    assert two == {"methods+readme": 3, "export+readme": 3, "methods+export": 3}
+    # the search that found the table left one empty cell over 25 cross-tables: it must stay one
+    empty = 0
+    for name in ("dependency_depth", "branches", "correction_form", "rows_class", "cache_key"):
+        levels = {r[name] for r in rows}
+        for carriers in set(one) | set(two):
+            for level in levels:
+                empty += not any(
+                    r["hidden_carriers"] == carriers and r[name] == level for r in rows
+                )
+        assert len({(r["hidden_carriers"], r[name]) for r in rows}) > len(levels)
+        for level in levels:  # no single level of another factor fixes the carriers
+            assert len({r["hidden_carriers"] for r in rows if r[name] == level}) > 1
+    assert empty <= 1, empty

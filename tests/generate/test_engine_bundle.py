@@ -16,7 +16,19 @@ import sys
 import engine_support as support
 import pytest
 
-CASES = [(0, 0), (0, 1), (0, 2), (5, 0), (5, 1), (5, 2), (17, 0), (17, 2)]
+CASES = [
+    (pair, role)
+    for pair in (
+        support.t1(0),
+        support.t1(5),
+        support.t1(17),
+        support.t2(0),
+        support.t2(5),
+        support.t2(11),
+        support.t2(17),
+    )
+    for role in (0, 1, 2)
+]  # fmt: skip
 
 
 @pytest.mark.parametrize(("pair", "role"), CASES)
@@ -59,7 +71,7 @@ def test_a_missing_or_wrong_reference_is_a_scorer_fault_and_leaves_no_reward() -
 
 
 def test_the_bundle_runs_with_nothing_but_its_own_directory_on_the_path() -> None:
-    instance = support.render(15)
+    instance = support.render(support.RICH)
     with support.scratch() as root:
         tests = support.install_private_tests(instance, root / "tests")
         for name in ("json.py", "csv.py", "re.py", "tomllib.py", "sitecustomize.py"):

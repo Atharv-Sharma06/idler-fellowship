@@ -3,9 +3,14 @@
 Standard library only.  Everything here is a pure function of the pair index ``p`` (and the cell's
 enabled tiers and category): no seed content decides a factor (docs/ENGINE_DESIGN.md A.5).
 
-With all three tiers enabled, ``tier = (T1, T2, T3)[p % 3]`` and ``j = p // 3`` is the pair's
-position inside its tier.  With ``tiers = ("T1",)`` (version 1.0.0 of every cell) every pair is
-T1 and ``j = p``.  Inside a tier, the factors follow cycles of 18 pairs:
+A cell that enables more than one tier uses the cycle of docs/ENGINE_DESIGN.md A.5: ``tier =
+(T1, T2, T3)[p % 3]`` and ``j = p // 3`` is the pair's position inside its tier, whichever of the
+three tiers the cell has built.  A pair whose tier the cell has not built (version 1.1.0 builds T1
+and T2, so every pair ``p`` with ``p % 3 == 2``) raises :class:`UnimplementedTier` naming the pair:
+request the indices ``3p .. 3p + 2`` of the other pairs only (``pair_indices`` builds the list).
+Keeping the cycle fixed means that building T3 later changes no byte of an existing T1 or T2 pair.
+A cell that enables a single tier (version 1.0.0: ``tiers = ("T1",)``) maps every pair to it and
+``j = p``.  Inside a tier, the factors follow cycles of 18 pairs:
 
 * **T1** (``depth``, ``branches``, ``form`` over ``ids``, ``rule``, ``join``): the 18-combination
   cycle of ``fertilizer-pipeline`` 1.0.0: all 18 combinations once, and every six consecutive
@@ -17,6 +22,10 @@ T1 and ``j = p``.  Inside a tier, the factors follow cycles of 18 pairs:
   factor to be a function of another (``tests/generate/test_engine_factors.py`` repeats the check
   over the 54 pairs of the three tiers).  The cross-tables are balanced only to within a count of
   two to six per cell: effects of single within-tier factors are not separable at 18 pairs.
+  The carriers of the hidden dependents (which kinds of file hold them) follow a table found by the
+  same kind of search (one empty cell in all cross-tables with the other factors; one dependent:
+  an export five times and a README block four times; two dependents: each of the three pairs of
+  carriers three times).
 
 ``partner`` and ``code_fault`` are fixed by tier and category (they are functions of the tier, by
 design), ``long_stage`` is off in version 1 of every cell.
@@ -29,18 +38,21 @@ from typing import Any, Final
 from cascadebench.generate.engine.model import ALL_TIERS, Factors, Tier, UnimplementedTier
 
 __all__ = [
+    "CARRIER_TABLE",
+    "CARRIER_VOCABULARY",
     "CATEGORY_NAMES",
     "CORRECTION_FORMS",
     "DOMAINS",
     "FACTOR_CYCLE",
     "IMPLEMENTED_TIERS",
     "factors_for_pair",
+    "pair_indices",
     "position_in_tier",
     "require_implemented",
 ]
 
 #: Tiers whose mechanisms exist (T2 is milestone M4, T3 is M5 of docs/ENGINE_DESIGN.md G).
-IMPLEMENTED_TIERS: Final = ("T1",)
+IMPLEMENTED_TIERS: Final = ("T1", "T2")
 FACTOR_CYCLE: Final = 18
 DEPTHS: Final = (3, 4, 5)
 BRANCHES: Final = (1, 2)
@@ -53,6 +65,19 @@ CORRECTION_FORMS: Final = ("ids", "rule", "join", "inference")
 ROWS_CLASSES: Final = ("S", "M", "L")
 CACHE_KEYS: Final = ("name", "name_rows")
 HIDDEN_DEPENDENTS: Final = (1, 2)
+#: The carriers of the hidden dependents of the 18 pairs of a T2 or T3 cycle (indexed by ``j``); the
+#: number of carriers of a pair is its ``hidden_dependents`` (found by a search, see the module
+#: docstring).
+CARRIER_TABLE: Final = (
+    "export", "readme", "export", "readme", "export", "readme",
+    "methods+readme", "methods+readme", "methods+readme",
+    "readme", "export", "export",
+    "export+readme", "export+readme", "methods+export", "methods+export", "methods+export",
+    "export+readme",
+)  # fmt: skip
+CARRIER_VOCABULARY: Final = (
+    "-", "export", "readme", "methods+export", "methods+readme", "export+readme",
+)  # fmt: skip
 CATEGORY_NAMES: Final = {
     1: "invalid-measurements",
     2: "units-conversions",
@@ -104,39 +129,68 @@ def _t1(j: int) -> tuple[int, int, str]:
     )
 
 
-def _upper(j: int, tier: str) -> tuple[int, int, str, str, str, int]:
-    """Depth, branches, form, rows class, cache key, hidden dependents of a T2 or T3 pair."""
+def _upper(j: int, tier: str) -> tuple[int, int, str, str, str, int, str]:
+    """Depth, branches, form, rows class, cache key, hidden dependents and carriers of T2 or T3."""
     j %= FACTOR_CYCLE
+    hidden = HIDDEN_DEPENDENTS[(j // 6 + j // 9) % 2]
+    carriers = CARRIER_TABLE[j]
+    if carriers.count("+") + 1 != hidden:
+        raise ValueError(f"carrier table and hidden dependents disagree at j={j}")
     return (
         DEPTHS[j % 3],
         BRANCHES[(j // 3) % 2],
         FORMS[tier][(j + j // 6) % 2],
         ROWS_CLASSES[(j % 3 + j // 6) % 3],
         CACHE_KEYS[(j // 4 + j // 6) % 2],
-        HIDDEN_DEPENDENTS[(j // 6 + j // 9) % 2],
+        hidden,
+        carriers,
     )
+
+
+def pair_indices(pairs: range | list[int], tiers: tuple[str, ...] = IMPLEMENTED_TIERS) -> list[int]:
+    """The instance indices ``3p .. 3p + 2`` of the pairs ``p`` whose tier is in ``tiers``.
+
+    A cell that has built T1 and T2 cannot generate the pairs of T3 (``p % 3 == 2``): pass the
+    result to ``--indices`` (as comma-separated ranges) instead of a plain range.
+    """
+    cycle = ALL_TIERS if len(tiers) > 1 else tiers
+    return [
+        3 * p + role for p in pairs for role in range(3) if position_in_tier(p, cycle)[0] in tiers
+    ]
 
 
 def factors_for_pair(pair: int, tiers: tuple[str, ...] = ALL_TIERS, category: int = 1) -> Factors:
     """The factors of pair ``pair`` (see the module docstring); a pure function of its arguments.
 
-    This function describes all three tiers, so that the balance of the 54-pair cycle can be
-    tested before T2 and T3 are built; whether a cell may use a tier is
-    :func:`require_implemented`'s question.
+    ``tiers`` are the tiers that the cell has built.  With all three the function describes the
+    whole 54-pair cycle, so that its balance can be tested before T3 exists; whether a cell may
+    use a tier is :func:`require_implemented`'s question.
+
+    Raises:
+        UnimplementedTier: the pair belongs to a tier that is not in ``tiers``.
     """
-    tier, j = position_in_tier(pair, tiers)
+    cycle = ALL_TIERS if len(tiers) > 1 else tiers
+    tier, j = position_in_tier(pair, cycle)
+    if tier not in tiers:
+        milestone = {"T2": "M4", "T3": "M5"}.get(tier, "a later milestone")
+        raise UnimplementedTier(
+            f"pair {pair} is a {tier} pair and {tier} is not built in this cell version "
+            f"(docs/ENGINE_DESIGN.md G: {milestone}); request only the pairs whose tier is in "
+            f"{tiers} (pair_indices lists their instance indices)"
+        )
     if category not in PARTNER_BY_CATEGORY:
         raise ValueError(f"unknown category {category!r}")
     if tier == "T1":
         depth, branches, form = _t1(j)
         return Factors(Tier("T1"), depth, branches, form)  # type: ignore[arg-type]
-    depth, branches, form, rows, cache, hidden = _upper(j, tier)
+    depth, branches, form, rows, cache, hidden, carriers = _upper(j, tier)
     return Factors(
         Tier(
             name=tier,  # type: ignore[arg-type]
             rows_class=rows,  # type: ignore[arg-type]
             cache_key=cache,  # type: ignore[arg-type]
             hidden_dependents=hidden,
+            carriers=carriers,
             partner=PARTNER_BY_CATEGORY[category] if tier == "T3" else "-",  # type: ignore[arg-type]
             code_fault="lite" if tier == "T3" else "-",
             long_stage=False,
@@ -157,6 +211,7 @@ def metadata_vocabulary() -> dict[str, Any]:
         "rows_class": ("-", *ROWS_CLASSES),
         "cache_key": ("-", *CACHE_KEYS),
         "hidden_dependents": (0, *HIDDEN_DEPENDENTS),
+        "hidden_carriers": CARRIER_VOCABULARY,
         "partner": ("-", "criterion", "units"),
         "code_fault": ("-", "lite", "full"),
         "long_stage": (False, True),

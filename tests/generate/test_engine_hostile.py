@@ -4,7 +4,8 @@ The payloads are the 25 of ``test_pipeline_verifier`` (TOML bombs, deeply nested
 120,000-digit number, entities, 15,000 attributes, a 120 KB CSV field, 30,000 fences, a claim with a
 zero-width space, binary noise, an empty file), put in each value-compared artifact and in one
 byte-compared file of the richest instance (depth 5, join form, two branches).  Every scoring must
-return a reward of 0, name the artifact as wrong, raise nothing and finish in under two seconds.
+return a reward of 0, name the artifact as wrong, raise nothing and finish in under two seconds (T1)
+or five (T2: a register of up to 3,000 rows, hidden dependents among the artifacts).
 """
 
 from __future__ import annotations
@@ -12,15 +13,17 @@ from __future__ import annotations
 import time
 
 import engine_support as support
+import pytest
 import test_pipeline_verifier as v100
 
 from cascadebench.generate.engine import model, scorer
 
-RICH = 15  # the correction of pair 5: depth 5, join form, two branches
+RICHEST = (support.RICH, support.RICH_T2)  # depth 5, join form, two branches: T1 and T2
 
 
-def test_hostile_payloads_in_every_checked_artifact_score_zero_quickly() -> None:
-    instance = support.render(RICH)
+@pytest.mark.parametrize("index", RICHEST)
+def test_hostile_payloads_in_every_checked_artifact_score_zero_quickly(index: int) -> None:
+    instance = support.render(index)
     ref = support.reference(instance)
     f = model.Factors.from_params(ref["factors"])
     scn, _ = scorer.load_hooks(ref)
@@ -44,5 +47,5 @@ def test_hostile_payloads_in_every_checked_artifact_score_zero_quickly() -> None
                 assert result["reward"] == 0, (label, path)
                 assert not result["components"][path]["correct"], (label, path)
                 count += 1
-        assert count >= 250 and slowest < 2.0, (count, slowest)
+        assert count >= 250 and slowest < (2.0 if index == support.RICH else 5.0), (count, slowest)
         assert support.score(workspace, instance)["reward"] == 1  # the workspace was restored

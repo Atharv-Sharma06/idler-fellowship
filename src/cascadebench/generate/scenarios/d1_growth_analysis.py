@@ -57,7 +57,10 @@ def json_text(value: object) -> str:
 
 
 def read_csv(text: str) -> list[dict[str, str]]:
-    return list(csv.DictReader(io.StringIO(text, newline="")))
+    # Spaces, tabs and carriage returns at the end of a line are ignored and blank lines are
+    # skipped, exactly as the automatic check reads a CSV file (FORMATS.md R1).
+    stripped = (line.rstrip(" \t\r") for line in text.split("\n"))
+    return list(csv.DictReader(line for line in stripped if line))  # a blank line is no row
 
 
 def sensor_of(spans: dict[str, list[tuple[int, int, str]]], tray: str, session: int) -> str:

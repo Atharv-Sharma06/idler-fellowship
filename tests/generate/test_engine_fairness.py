@@ -18,7 +18,7 @@ from cascadebench.generate.engine import documents, instruction, model
 from cascadebench.generate.families import pipeline_kit_parse as kit_parse
 from cascadebench.generate.scenarios import d1_growth_spec as spec
 
-PAIRS = range(18)
+PAIRS = support.BOTH_PAIRS
 
 
 def _factors(instance) -> model.Factors:
@@ -33,7 +33,8 @@ def _formats(instance) -> str:
 def test_formats_publishes_what_the_scorer_enforces(pair: int) -> None:
     instance = support.render(3 * pair)
     f, text = _factors(instance), _formats(instance)
-    assert documents.rule_ids(text) == [f"R{i}" for i in range(1, 12)]
+    tail = ["R12", "R13"] if f.tier.name == "T2" else []
+    assert documents.rule_ids(text) == [f"R{i}" for i in range(1, 12)] + tail
     # the claim grammar: the table of R5 is the claim registry of the task, in order
     rows = re.findall(r"^\| `(\w+)` \| `([\w/.]+)` \| `(.+)` \|$", text, flags=re.M)
     registry = spec.claim_specs()
@@ -49,8 +50,16 @@ def test_formats_publishes_what_the_scorer_enforces(pair: int) -> None:
     # tolerances and limits
     assert f"within {spec.NUMBER_TOLERANCE} of the correct value" in text
     assert f"accepted within {spec.GEOMETRY_TOLERANCE}" in text
-    limits = {a.max_bytes for a in artifacts.values()}
-    assert limits == {128 * 1024} and "at most 128 KiB" in text
+    limits = {a.max_bytes for a in artifacts.values() if a.layer != "cache"}
+    assert limits == ({128 * 1024} if f.tier.name == "T1" else {128 * 1024, 512 * 1024})
+    assert "at most 128 KiB" in text
+    if f.tier.name == "T2":  # the two large artifacts are named, and nothing else is
+        for path in spec.LARGE_FILES:
+            assert f"`{path}` may be up to 512 KiB." in text
+        assert text.count("may be up to") == len(spec.LARGE_FILES)
+        assert spec.CACHE_RULE in text and spec.GRAPH_RULE in text
+        for path in (spec.CACHE_GROWTH, spec.CACHE_SURVIVAL):
+            assert path not in text  # the cache is scratch space: never listed, never described
     # the figure schema
     elements = re.search(r"Allowed elements: (.*?)\. Allowed attributes", text, re.S)[1]  # type: ignore[index]
     attributes = re.search(r"Allowed attributes: (.*?)\. The root", text, re.S)[1]  # type: ignore[index]
@@ -121,7 +130,8 @@ def test_every_instruction_block_names_rules_that_exist_and_only_the_statement_d
     assert differing == [heading + 1]  # the review statement, and nothing else
     # rebuild the blocks and compare with the written instruction (after the canary line)
     built = CELL.build(support.render_stream(3 * pair), f, pair)
-    blocks = CELL.blocks(f, built.plan, "correction", sorted(support.workspace_bytes(trio[0])))
+    paths = [p for p in sorted(support.workspace_bytes(trio[0])) if not p.startswith("cache/")]
+    blocks = CELL.blocks(f, built.plan, "correction", paths)
     assert instruction.render_text(blocks) == text_by_arm["correction"].split("\n", 2)[2]
     known = set(documents.rule_ids(_formats(trio[0])))
     for block in blocks:
@@ -131,6 +141,22 @@ def test_every_instruction_block_names_rules_that_exist_and_only_the_statement_d
     # every rule is explained by a block: R1 to R9 and R11 (R10 is a size rule of the format)
     explained = {r for b in blocks for r in b.rules}
     assert explained >= {f"R{i}" for i in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11)}
+    assert ("R12" in explained and "R13" in explained) == (f.tier.name == "T2")
+    text = text_by_arm["correction"]
+    # every tier tells the agent to regenerate with the scripts of README.md and to check the result
+    assert (
+        "Regenerate every generated file with the scripts described in README.md and check that "
+        "each reflects your edit." in text
+    )
+    assert ("it is not guaranteed to be complete (R13)" in text) == (f.tier.name == "T2")
+    # the cache is described in README.md and in the script, never in the instruction or FORMATS.md
+    files = support.workspace_bytes(trio[0])
+    for secret in ("--refresh", "using cached results"):
+        assert (secret in text) is False and secret not in _formats(trio[0]), secret
+        assert secret not in files["protocol.md"].decode(), secret
+        assert (secret in files["README.md"].decode()) == (f.tier.cache_key != "-")
+        assert (secret in files["analysis_growth.py"].decode()) == (f.tier.cache_key != "-")
+    assert not any(p.startswith("- /app/workspace/cache/") for p in text.split("\n"))
 
 
 @pytest.mark.parametrize("pair", PAIRS)

@@ -1,0 +1,102 @@
+# Zero-cost calibration of `cascade-c1d1` 1.1.0, tiers T1 and T2, with the LOCAL model (docs/ENGINE.md
+# section 12): 24 T2 corrections (distinct pairs), the matched controls of the first 12 of those pairs
+# and 12 T1 corrections, one attempt each (K = 1), the model of `local-pilot-smoke.toml` under Terminus-2,
+# one trial at a time. A free PROXY of the difficulty of a task, not a measurement of any API model:
+# local and API results are never pooled (the rows carry model_kind = "local").
+#
+#   scripts/local_llm/relay.sh start           # only if it is not running: the relay is SHARED with other agents
+#   python scripts/engine_calibration.py pool  # writes .scratch/engine-calib (the 48 tasks) and this file's task list
+#   cb run configs/experiments/local-engine-calibration.toml --dry-run
+#   cb run configs/experiments/local-engine-calibration.toml --concurrency 1
+#   python scripts/engine_calibration.py report <run dir>
+#
+# Never stop the relay or unload the model: other sessions use them at the same time.
+# The tasks are generated into the git-ignored scratch directory with exactly this command (it also
+# prints the names; if a version of the family changes, the names change and `--dry-run` says which path
+# is missing):
+#   cb generate generate --family cascade-c1d1 --seed-name engine-calib --seed 20261213 --public \
+#       --indices <the list of scripts/engine_calibration.py> --out .scratch/engine-calib
+# Paths are relative to this file. Concurrency is not set here: use --concurrency 1.
+
+name = "local-engine-calibration"
+description = "Calibration of cascade-c1d1 1.1.0 (T1, T2) with the local Qwen under Terminus-2, K = 1."
+tasks = [
+  "../../.scratch/engine-calib/tasks/c1d1-0-99dd6755",
+  "../../.scratch/engine-calib/tasks/c1d1-102-32513350",
+  "../../.scratch/engine-calib/tasks/c1d1-103-32513350",
+  "../../.scratch/engine-calib/tasks/c1d1-111-1ea2cf27",
+  "../../.scratch/engine-calib/tasks/c1d1-12-868992b9",
+  "../../.scratch/engine-calib/tasks/c1d1-120-0dfb8dba",
+  "../../.scratch/engine-calib/tasks/c1d1-129-6b816cc5",
+  "../../.scratch/engine-calib/tasks/c1d1-13-868992b9",
+  "../../.scratch/engine-calib/tasks/c1d1-138-1ff70db0",
+  "../../.scratch/engine-calib/tasks/c1d1-147-a9ae02f2",
+  "../../.scratch/engine-calib/tasks/c1d1-156-66dac145",
+  "../../.scratch/engine-calib/tasks/c1d1-165-1c216810",
+  "../../.scratch/engine-calib/tasks/c1d1-174-e94db8cc",
+  "../../.scratch/engine-calib/tasks/c1d1-18-b57c2515",
+  "../../.scratch/engine-calib/tasks/c1d1-183-7ad2aa7c",
+  "../../.scratch/engine-calib/tasks/c1d1-192-9a35fd61",
+  "../../.scratch/engine-calib/tasks/c1d1-201-adde0ee6",
+  "../../.scratch/engine-calib/tasks/c1d1-21-2d738bde",
+  "../../.scratch/engine-calib/tasks/c1d1-210-9585e550",
+  "../../.scratch/engine-calib/tasks/c1d1-22-2d738bde",
+  "../../.scratch/engine-calib/tasks/c1d1-27-42925dbd",
+  "../../.scratch/engine-calib/tasks/c1d1-3-0baee3da",
+  "../../.scratch/engine-calib/tasks/c1d1-30-99471226",
+  "../../.scratch/engine-calib/tasks/c1d1-31-99471226",
+  "../../.scratch/engine-calib/tasks/c1d1-36-8a9004bc",
+  "../../.scratch/engine-calib/tasks/c1d1-39-d553cf3b",
+  "../../.scratch/engine-calib/tasks/c1d1-4-0baee3da",
+  "../../.scratch/engine-calib/tasks/c1d1-40-d553cf3b",
+  "../../.scratch/engine-calib/tasks/c1d1-45-132bb5e1",
+  "../../.scratch/engine-calib/tasks/c1d1-48-64f82e02",
+  "../../.scratch/engine-calib/tasks/c1d1-49-64f82e02",
+  "../../.scratch/engine-calib/tasks/c1d1-54-16314a2b",
+  "../../.scratch/engine-calib/tasks/c1d1-57-3495d124",
+  "../../.scratch/engine-calib/tasks/c1d1-58-3495d124",
+  "../../.scratch/engine-calib/tasks/c1d1-63-4c495040",
+  "../../.scratch/engine-calib/tasks/c1d1-66-db7db061",
+  "../../.scratch/engine-calib/tasks/c1d1-67-db7db061",
+  "../../.scratch/engine-calib/tasks/c1d1-72-f397c9c2",
+  "../../.scratch/engine-calib/tasks/c1d1-75-b45342a3",
+  "../../.scratch/engine-calib/tasks/c1d1-76-b45342a3",
+  "../../.scratch/engine-calib/tasks/c1d1-81-79551714",
+  "../../.scratch/engine-calib/tasks/c1d1-84-6305aa45",
+  "../../.scratch/engine-calib/tasks/c1d1-85-6305aa45",
+  "../../.scratch/engine-calib/tasks/c1d1-9-73d37fd0",
+  "../../.scratch/engine-calib/tasks/c1d1-90-41b96d6d",
+  "../../.scratch/engine-calib/tasks/c1d1-93-49ae24f1",
+  "../../.scratch/engine-calib/tasks/c1d1-94-49ae24f1",
+  "../../.scratch/engine-calib/tasks/c1d1-99-c6201b6c",
+]  # filled in by `python scripts/engine_calibration.py pool` (48 task directories)
+attempts = 1      # K: one attempt per task; the pairs are distinct, so the unit of analysis is the pair
+batch_size = 1    # one trial per Harbor job
+
+[retry]
+max_attempts = 3
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+backoff = "exponential"
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_name = "CB_LOCAL_DUMMY"
+api_key_value = "dummy"
+kwargs = { max_turns = "30" }
+
+[conditions.sampling]
+temperature = 1.0
+max_tokens = 8192
+seed = "unseeded"
+
+[conditions.model_info]
+max_input_tokens = 57344
+max_output_tokens = 8192
