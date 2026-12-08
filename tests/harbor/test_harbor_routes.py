@@ -261,7 +261,7 @@ def test_local_refuses_a_credential_anywhere_in_the_kwargs_or_the_model() -> Non
     refused(local(kwargs={"extra": "sk-ant-api03-abcdefghijklmnop"}), "looks like a credential")
     refused(local(model="openai/sk-ant-api03-abcdefghijklmnop"), "looks like a credential")
     assert looks_like_credential("Bearer abcdefghijklmnopqrstuvwxyz")
-    assert not looks_like_credential("/home/atharv/projects/CascadeBench/configs/some/long/path")
+    assert not looks_like_credential("/home/user/projects/CascadeBench/configs/some/long/path")
 
 
 # --------------------------------------------------------------------------- local: the settings

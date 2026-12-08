@@ -1,4 +1,4 @@
-CHECKPOINT-TEMPLATES-FROZEN-CANDIDATE /home/atharv/projects/CascadeBench/.scratch/engine/checkpoint/tasks/c1d1-15-54c4892f
+CHECKPOINT-TEMPLATES-FROZEN-CANDIDATE <repo>/.scratch/engine/checkpoint/tasks/c1d1-15-54c4892f
 
 (repository-relative: `.scratch/engine/checkpoint/tasks/c1d1-15-54c4892f`; the same pair's control is
 `c1d1-16-54c4892f` and its clean instance `c1d1-17-54c4892f`; the whole pool is
