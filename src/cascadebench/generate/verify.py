@@ -35,6 +35,7 @@ from cascadebench.generate.family import (
     family_code_hash,
     framework_code_hash,
     get_family,
+    seed_group_of,
 )
 from cascadebench.generate.instance import (
     GenerationConfig,
@@ -179,7 +180,11 @@ def _verify_record(
     seed = int(record.instance_seed)
     if record.master_seed in master_values:
         derived = _pure.instance_seed(
-            master_values[record.master_seed], record.family, record.family_version, record.index
+            master_values[record.master_seed],
+            record.family,
+            record.family_version,
+            record.index,
+            seed_group_of(family),
         )
         if derived != seed:
             result.problems.append(f"instance seed {seed} is not derived from the master seed")
@@ -459,6 +464,7 @@ def check_cross_interpreter(
         "family_version": family.version,
         "slug": family.slug,
         "build_context_files": bool(family.build_context_files),
+        "seed_group": seed_group_of(family),
         "org": config.org,
         "canary": config.canary.text if config.canary is not None else None,
         "held_out_fraction": config.held_out_fraction,

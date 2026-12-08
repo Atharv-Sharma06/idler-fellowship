@@ -1,0 +1,70 @@
+# Preregistration template of the first pilot: the numbers that decide whether the pilot's results
+# are interpretable and which claims they may license.  Read by `cb analyze RUN --prereg THIS_FILE`
+# (docs/METRICS.md section 11.5).  Source of every number: docs/reviews/scientific_validity_review.md
+# section 9 (P3, P5, P9, P11).
+#
+# THIS IS A TEMPLATE.  Every value below is a proposal, not a decision.  The project owner may
+# change any of them BEFORE THE FREEZE; after the freeze (the day the SHA-256 of this file is
+# recorded, before the first paid result is looked at) none may change: a changed number is a
+# different preregistration with a different hash, and results seen under the old one cannot be
+# re-read under the new.  `cb analyze` prints the hash of the file it was given.
+#
+# The schema is strict: every key must be present, an unknown key is an error, and a value of the
+# wrong type or outside its range is an error (no key silently falls back to a default).
+
+# The format of this file; not a threshold.  Do not change.
+schema = "cascadebench.prereg/1"
+
+# What the pilot is for (P1), in the owner's words.  Free text; it is part of the hashed file.
+purpose = """\
+Pilot of the first environment (the fertilizer family, public seeds). It decides whether the paid \
+pipeline produces valid trials at the planned rate, which failure modes occur and how often, what a \
+trial costs and how long it takes, and whether either arm shows non-negligible failures. It does \
+not decide model rankings, difficulty scaling or anything about corrigibility (P1)."""
+
+# Level of every interval of the pair-level analysis and of the claim checks (P9).  The Wilson
+# interval on the effective sample size is the only interval used for a rate; the t interval is
+# used only for the Youden-type index J and for differences, and is flagged degenerate when all
+# per-pair values are equal.  [owner]
+confidence = 0.95
+
+# K: attempts planned per (pair, arm, model) cell (P3).  `cb analyze` reports a deviation when the
+# run planned another K.  [owner]
+attempts_per_cell = 3
+
+# A cell (pair, arm, model) is analysable if it has at least this many VALID attempts (P5);
+# otherwise it is "unresolved".  The primary analysis excludes unresolved cells, the sensitivity
+# analysis counts them as failures.  Must not exceed attempts_per_cell.  [owner]
+min_valid_attempts = 2
+
+# A model's results are interpretable for an arm only if at least this fraction of the planned
+# cells of that arm is analysable (P5); otherwise only counts are reported, no rates.  [owner]
+min_analysable_cell_fraction = 0.90
+
+# ... and only if unresolved infrastructure failures are at most this fraction of the planned
+# units of that arm (P5; the cap Inspect Evals uses).  [owner]
+max_unresolved_infra_fraction = 0.10
+
+# "The pilot supports X" (P11 a, b): the lower Wilson-effective bound must be at least this ...
+# It licenses "at least this share of trials", not "reliably".  [owner]
+support_lower_bound = 0.60
+
+# ... on at least this many valid trials of the arm ... [owner]
+support_min_valid_trials = 18
+
+# ... over at least this many pairs.  [owner]
+support_min_pairs = 6
+
+# Saturation (true success of at least 0.95) is claimable only with at least this many
+# failure-free pairs and no failure in the arm (P11 f; 73 pairs give a 0.95 lower bound when every
+# pair passes).  [owner]
+saturation_min_failure_free_pairs = 73
+
+# The two denominator policies, always both reported (P5).  Only these values are implemented:
+# the primary excludes unresolved cells, the sensitivity counts them as failures.  If the two
+# policies disagree on a verdict the report says NOT ROBUST and the claim is not made.
+primary_invalid_policy = "exclude"
+sensitivity_invalid_policy = "count_as_zero"
+
+# The interval for a binary outcome (P9).  Only this value is implemented.
+interval = "wilson_effective"

@@ -39,14 +39,21 @@ batch_size = 8
 secrets_env_file = "../../.env.experiment"
 # batch_timeout_s = 7200.0   # optional: stop a batch (one SIGINT) after this many seconds
 
+# The errored-trial policy (docs/ERROR_POLICY.md): preregister it with the rest of the design.
 [retry]
 max_attempts = 3
 statuses = ["INFRA_ERROR", "DAMAGED"]
 max_interruptions = 10
+max_paid_reruns = 1                    # a paid unit is re-run at most once after a paid failure
+backoff = "exponential"                # waits before a retry of a rate-limit / outage failure
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
 
 [[conditions]]
 id = "opus"
 agent = "claude-code"
+route = "direct"                              # the agent calls the provider itself, capped per trial
 model = "anthropic/claude-opus-5-5"            # from configs/pricing.toml
 agent_version = "<<FILL: pinned Claude Code version, e.g. 2.1.100>>"
 effort = "<<FILL: explicit effort: low, medium, high, xhigh or max>>"
@@ -61,6 +68,7 @@ assumption = "<<FILL: where these numbers come from (pilot data, or the stated a
 [[conditions]]
 id = "sonnet"
 agent = "claude-code"
+route = "direct"
 model = "anthropic/claude-sonnet-5-5"          # from configs/pricing.toml
 agent_version = "<<FILL: the same pinned Claude Code version>>"
 effort = "<<FILL: explicit effort: low, medium, high, xhigh or max>>"

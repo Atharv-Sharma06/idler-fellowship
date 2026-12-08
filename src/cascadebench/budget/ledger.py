@@ -74,6 +74,7 @@ from cascadebench.budget.accounting import (
     replay,
     verify_ledger,
 )
+from cascadebench.budget.ceiling import GroupLimit, check_reservation, validate_ceiling
 from cascadebench.budget.chain import Head, parse_ledger
 from cascadebench.budget.entries import (
     Adjustment,
@@ -507,6 +508,45 @@ class Ledger:
         :func:`cascadebench.budget.gate.require_authorization`, which wraps this.
         """
         return self.append(Reservation(experiment=experiment, units=units, basis=basis, note=note))
+
+    def reserve_under_ceiling(
+        self,
+        *,
+        experiment: str,
+        units: Mapping[str, Decimal],
+        basis: str,
+        ceiling: Decimal,
+        note: str = "",
+        group_limits: Sequence[GroupLimit] = (),
+    ) -> Entry:
+        """Reserve ``units`` for ``experiment`` if and only if every rule holds, atomically.
+
+        Everything :meth:`reserve` checks (an authorization with enough headroom, enough
+        available balance) plus, in the same locked step: recorded spend plus open
+        reservations plus this reservation must not exceed ``ceiling`` for the whole ledger,
+        and, for every :class:`~cascadebench.budget.ceiling.GroupLimit` in ``group_limits``
+        that this reservation touches, the group's spent plus reserved plus its share of this
+        reservation must not exceed the group's limit.  See :mod:`cascadebench.budget.ceiling`
+        for the rules and the argument that they cannot be raced.
+
+        Raises :class:`~cascadebench.budget.ceiling.ReservationDenied` (a
+        :class:`~cascadebench.budget.errors.SpendNotAuthorized`) when a rule fails, saying
+        which rules failed and whether the refusal is transient; nothing is written.  A ledger
+        that fails verification raises
+        :class:`~cascadebench.budget.errors.LedgerCorruptError`, a lock timeout
+        :class:`~cascadebench.budget.errors.LedgerLockTimeout`; a caller that gets any
+        exception has reserved nothing and must not spend.  ``ceiling`` must be a positive
+        ``Decimal``, ``int`` or decimal string (a float raises :class:`ValueError`).
+        """
+        limit = validate_ceiling(ceiling)
+        reservation = Reservation(experiment=experiment, units=units, basis=basis, note=note)
+        groups = tuple(group_limits)
+
+        def build(book: Book) -> Sequence[EntryBody]:
+            check_reservation(book, reservation, ceiling=limit, group_limits=groups)
+            return (reservation,)
+
+        return self._transact(build)[0]
 
     def record_spend(
         self,

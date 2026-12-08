@@ -22,6 +22,13 @@ into a *fresh* batch (a new Harbor job).  See ``docs/RUNNER.md`` for why.
 A batch with a trial that cannot be attributed to a unit is ``blocked``: it
 stays open and stops every invocation until a human resolves it with
 :func:`resolve_blocked`.
+
+Routes (``docs/RUNNER.md`` 7): a ``local`` condition runs only if its model server answers (the
+reproducibility record of the model is captured at the start of every invocation and again
+checked before every batch); a ``gateway`` condition only if the spend-bounding gateway is up,
+not halted and has room (no per-trial reservation: the gateway reserves per request); a ``direct``
+condition goes through the budget gate as before.  A trial the gateway refused is a budget stop:
+the run stops, the unit stays pending.
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -76,7 +84,14 @@ from cascadebench.harbor import (
     sweep_job_orphans,
     wait_job_unlocked,
 )
+from cascadebench.harbor.routes import RoutePolicy, task_network_isolated
 from cascadebench.hashing import canonical_json, hash_tree, sha256_bytes, sha256_file
+from cascadebench.runner.gateway_client import (
+    GatewayClient,
+    GatewayReport,
+    PackageGatewayClient,
+)
+from cascadebench.runner.gateway_setup import GatewaySetup, gateway_setup
 from cascadebench.runner.layout import (
     RunPaths,
     build_manifest,
@@ -87,15 +102,19 @@ from cascadebench.runner.layout import (
     utc_now,
     write_json_atomic,
 )
+from cascadebench.runner.localmodel import capture_local_record, compare_records, relay_answers
 from cascadebench.runner.planning import BatchPlan, Unit, make_units, plan_batches
+from cascadebench.runner.preflight import RouteChecks, RoutePreflightError
 from cascadebench.runner.reconcile import (
     PROGRESS_STATUSES,
     ReconcileResult,
     Resolution,
     attribute_trials,
+    is_not_started,
     ledger_unit_key,
     reconcile_batch,
     reservation_owner,
+    retry_not_before,
     total,
 )
 from cascadebench.runner.snapshot import (
@@ -160,6 +179,11 @@ class NoProgressError(HarborJobAbortedError):
     """Several consecutive batches ended without any trial producing a result."""
 
 
+class GatewaySetupError(RunnerError):
+    """The gateway's configuration, plan or estimate does not fit this experiment (nothing was
+    launched, written or reserved).  The message lists every problem."""
+
+
 class PaidBatchRefusedError(RunnerError):
     """A paid batch was refused before the budget gate: a task reads Harbor's environment,
     or the experiment env file is unusable (nothing was reserved or launched)."""
@@ -184,13 +208,19 @@ class PlannedBatch:
 
 @dataclass(frozen=True)
 class CostLine:
-    """Estimated cost of the planned trials of one paid condition."""
+    """Estimated cost of the planned trials of one paid condition.
+
+    ``route`` is the condition's route: a ``direct`` condition's upper estimate is reserved by the
+    runner's gate for each trial; a ``gateway`` condition's is only checked against the
+    authorization, because the gateway reserves every request itself (docs/RUNNER.md 7.5).
+    """
 
     condition: str
     n_units: int
     expected_per_trial: Decimal | None
     upper_per_trial: Decimal | None
     label: str
+    route: str = "direct"
 
     @property
     def expected_total(self) -> Decimal | None:
@@ -218,11 +248,62 @@ class ExperimentPlan:
     cost: tuple[CostLine, ...]
     missing_estimates: tuple[str, ...]
     gate: str
+    #: One line per condition: its route, model kind and endpoint (nothing is contacted to say it).
+    routes: tuple[str, ...] = ()
+    #: What the gateway's configuration and the estimate of its plan say (files only), and
+    #: whether a real run would be refused for it (``WOULD REFUSE: ...`` lines).
+    gateway: tuple[str, ...] = ()
+    #: Why a real run would be refused for the gateway's files (empty: nothing found).
+    gateway_problems: tuple[str, ...] = ()
 
     @property
     def upper_total(self) -> Decimal:
-        """Sum of the reserved (upper) estimates of every paid planned unit."""
+        """Sum of the upper estimates of every paid planned unit (what the gate checks)."""
         return sum((line.upper_total or Decimal(0) for line in self.cost), Decimal(0))
+
+    @property
+    def reserved_upper_total(self) -> Decimal:
+        """What the runner itself reserves: the upper estimates of the ``direct`` conditions.
+
+        A ``gateway`` condition's upper estimate is *not* reserved by the runner (the gateway
+        reserves every request itself); it is only checked against the authorization.
+        """
+        return sum(
+            (line.upper_total or Decimal(0) for line in self.cost if line.route != "gateway"),
+            Decimal(0),
+        )
+
+    @property
+    def gateway_upper_total(self) -> Decimal:
+        """The upper estimates of the ``gateway`` conditions (checked, never reserved, here)."""
+        return sum(
+            (line.upper_total or Decimal(0) for line in self.cost if line.route == "gateway"),
+            Decimal(0),
+        )
+
+    def paid_notice(self) -> str:
+        """The sentence shown right before the budget owner types the confirmation.
+
+        Only a ``direct`` condition reserves its upper estimate per trial; on the ``gateway``
+        route the runner reserves nothing (docs/RUNNER.md 7.5), so the figure is described as the
+        authorization-headroom check it is.  The typed confirmation itself does not depend on it.
+        """
+        head = f"This launches PAID trials of {self.experiment!r}"
+        direct = any(line.route != "gateway" for line in self.cost)
+        gateway = any(line.route == "gateway" for line in self.cost)
+        if not gateway:
+            return f"{head}; reserved upper estimate {self.upper_total} USD."
+        note = (
+            "checked against the authorization only: the runner reserves nothing, the gateway"
+            " reserves every request itself against its ceiling"
+        )
+        if not direct:
+            return f"{head} through the gateway; upper estimate {self.upper_total} USD, {note}."
+        return (
+            f"{head}; reserved upper estimate {self.reserved_upper_total} USD for the direct"
+            f" conditions, and an upper estimate of {self.gateway_upper_total} USD for the gateway"
+            f" conditions, {note}."
+        )
 
     def render(self) -> str:
         """A human-readable description: tasks, batches with their Harbor commands, cost."""
@@ -230,9 +311,15 @@ class ExperimentPlan:
             f"experiment {self.experiment}  (spec {self.spec_hash[:12]})",
             f"run directory {self.run_dir}",
             f"units: {self.n_units} total, {self.n_done} done, {self.n_runnable} runnable;"
-            f" concurrency {self.concurrency}; {'PAID' if self.paid else 'free'}",
-            "tasks:",
+            f" concurrency {self.concurrency}; {'PAID' if self.paid else 'zero cost'}",
         ]
+        if self.routes:
+            out.append("routes:")
+            out += [f"  {line}" for line in self.routes]
+        if self.gateway:
+            out.append("gateway:")
+            out += [f"  {line}" for line in self.gateway]
+        out.append("tasks:")
         out += [f"  {t.dir_name}  {t.digest[:16]}  ({t.task_name})" for t in self.tasks]
         out.append(f"batches ({len(self.batches)}):")
         for batch in self.batches:
@@ -243,7 +330,22 @@ class ExperimentPlan:
             )
             out.append("    " + " ".join(batch.command))
         if self.paid:
-            out.append("cost estimate (per trial, upper reserved by the gate):")
+            direct = any(line.route != "gateway" for line in self.cost)
+            gateway = any(line.route == "gateway" for line in self.cost)
+            if not gateway:
+                out.append("cost estimate (per trial, upper reserved by the gate):")
+            elif not direct:
+                out.append(
+                    "cost estimate (per trial; the gateway reserves every request itself and the"
+                    " runner reserves nothing, so the upper estimate is only checked against the"
+                    " authorization):"
+                )
+            else:
+                out.append(
+                    "cost estimate (per trial; direct conditions: upper reserved by the gate;"
+                    " gateway conditions: the runner reserves nothing, the upper estimate is only"
+                    " checked against the authorization):"
+                )
             for line in self.cost:
                 if line.upper_per_trial is None:
                     out.append(f"  {line.condition}: {line.n_units} trial(s), NO ESTIMATE")
@@ -253,7 +355,22 @@ class ExperimentPlan:
                         f" {line.expected_per_trial} / upper {line.upper_per_trial} USD ="
                         f" {line.expected_total} / {line.upper_total} USD  [{line.label}]"
                     )
-            out.append(f"  total upper (to be reserved): {self.upper_total} USD")
+            if not gateway:
+                out.append(f"  total upper (to be reserved): {self.upper_total} USD")
+            elif not direct:
+                out.append(
+                    "  total upper (checked against the authorization, not reserved):"
+                    f" {self.upper_total} USD"
+                )
+            else:
+                out.append(
+                    "  total upper to be reserved (direct conditions):"
+                    f" {self.reserved_upper_total} USD"
+                )
+                out.append(
+                    "  total upper checked against the authorization only (gateway conditions):"
+                    f" {self.gateway_upper_total} USD"
+                )
             out.append(f"  budget gate: {self.gate}")
         return "\n".join(out)
 
@@ -274,6 +391,11 @@ class BatchReport:
     retried: int
     orphans_removed: tuple[str, ...]
     recovered: bool = False
+    #: Trials the gateway (or the provider's credit) stopped: the run stops after this batch.
+    budget_stops: tuple[Mapping[str, Any], ...] = ()
+    #: Gateway trials that spent tokens but are not in the gateway's log under their own session
+    #: key: their cost and cap cannot be told apart, so the run stops after this batch.
+    attribution_failures: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -380,12 +502,28 @@ def _run_paths(spec: ExperimentSpec, settings: Settings, run_dir: str | Path | N
     return RunPaths(root.absolute(), settings.logging.events_filename)
 
 
-def _concurrency(spec: ExperimentSpec, settings: Settings, concurrency: int | None) -> int:
-    value = concurrency if concurrency is not None else spec.concurrency
-    value = value if value is not None else settings.concurrency.trials
+def resolve_concurrency(
+    spec: ExperimentSpec, settings: Settings, concurrency: int | None
+) -> tuple[int, str]:
+    """The concurrency an invocation will use, and where it comes from.
+
+    Order: the ``concurrency`` argument (``--concurrency``), the spec's ``concurrency``, the
+    settings' ``concurrency.trials``.  A run, its dry run and every cost estimate use this number
+    and none other (a gateway plan file's own ``concurrency`` is only a draft that this replaces).
+    """
+    if concurrency is not None:
+        value, source = concurrency, "--concurrency"
+    elif spec.concurrency is not None:
+        value, source = spec.concurrency, "the spec's concurrency"
+    else:
+        value, source = settings.concurrency.trials, "settings concurrency.trials"
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"concurrency must be a positive int, got {value!r}")
-    return value
+    return value, source
+
+
+def _concurrency(spec: ExperimentSpec, settings: Settings, concurrency: int | None) -> int:
+    return resolve_concurrency(spec, settings, concurrency)[0]
 
 
 def _plan_hash(spec: ExperimentSpec, units: Sequence[Unit]) -> str:
@@ -433,10 +571,35 @@ def _agents(
             "name": condition.agent,
             "model": condition.model,
             "kwargs": condition.agent_kwargs(caps.get(condition_id)),
+            "json_kwargs": condition.agent_json_kwargs(),
             "api_key_name": condition.api_key_name,
             "n_concurrent": condition.n_concurrent_agents,
+            "route": condition.effective_route,
+            "base_url": condition.base_url,
+            "model_kind": condition.model_kind,
         }
     return agents
+
+
+def _agent_spec(
+    condition: ConditionSpec,
+    entry: Mapping[str, Any],
+    *,
+    n_concurrent: int | None,
+    policy: RoutePolicy,
+) -> AgentSpec:
+    return AgentSpec(
+        name=condition.agent,
+        model=condition.model,
+        kwargs=entry["kwargs"],
+        json_kwargs=entry["json_kwargs"],
+        api_key_name=condition.api_key_name,
+        n_concurrent=n_concurrent,
+        route=condition.effective_route,
+        base_url=condition.base_url,
+        api_key_value=condition.api_key_value,
+        route_policy=policy,
+    )
 
 
 def _job_spec(
@@ -450,13 +613,14 @@ def _job_spec(
     overlay: Path | None,
 ) -> JobSpec:
     first, *rest = [spec.condition(condition_id) for condition_id in batch.conditions]
-    paid = any(spec.condition(c).paid for c in batch.conditions)
+    reserved = any(spec.condition(c).reserved for c in batch.conditions)
 
     def cap(condition: ConditionSpec) -> int | None:
         # An agent-phase cap above the batch's -n means nothing; Harbor refuses it outright.
         value = condition.n_concurrent_agents
         return None if value is None else min(value, n_concurrent)
 
+    primary = _agent_spec(first, agents[first.id], n_concurrent=cap(first), policy=spec.routes)
     return JobSpec(
         task_paths=tuple(task.path for task in batch.tasks),
         agent=first.agent,
@@ -465,23 +629,21 @@ def _job_spec(
         n_concurrent=n_concurrent,
         n_samples=1,
         model=first.model,
-        agent_kwargs=agents[first.id]["kwargs"],
+        agent_kwargs=primary.kwargs,
         extra_compose=overlay,
         timeout_multiplier=spec.timeout_multiplier,
-        env_file=spec.secrets_env_file if paid else None,
-        env_allow=spec.env_allow if paid else (),
+        env_file=spec.secrets_env_file if reserved else None,
+        env_allow=spec.env_allow if reserved else (),
         api_key_name=first.api_key_name,
         agent_n_concurrent=cap(first),
         extra_agents=tuple(
-            AgentSpec(
-                name=condition.agent,
-                model=condition.model,
-                kwargs=agents[condition.id]["kwargs"],
-                api_key_name=condition.api_key_name,
-                n_concurrent=cap(condition),
+            _agent_spec(
+                condition, agents[condition.id], n_concurrent=cap(condition), policy=spec.routes
             )
             for condition in rest
         ),
+        primary_agent=primary,
+        route_policy=spec.routes,
     )
 
 
@@ -523,6 +685,125 @@ def _runnable(units: Sequence[Unit], state: Any, session: str | None) -> list[Un
     return [unit for unit in units if _is_runnable(state.units.get(unit.unit_id), session)]
 
 
+@dataclass(frozen=True)
+class _RunState:
+    """The units of a spec and what is left to run: the one reading of a run directory.
+
+    A run directory with a journal says which units are done; one without (a spec that has not
+    started) has every unit still to run.  The dry run (:func:`plan`), the gateway preflight of a
+    real run and every cost estimate (:func:`estimate_inputs`) read it here and nowhere else.
+    """
+
+    snapshots: list[TaskSnapshot]
+    units: list[Unit]
+    runnable: list[Unit]
+    n_done: int
+
+
+def _run_state(spec: ExperimentSpec, paths: RunPaths) -> _RunState:
+    snapshots = _planned_snapshots(spec, paths)
+    units = make_units(spec.name, snapshots, [c.id for c in spec.conditions], spec.attempts)
+    state = replay_journal(paths.journal) if paths.journal.is_file() else None
+    runnable = _runnable(units, state, None) if state is not None else list(units)
+    n_done = (
+        0
+        if state is None
+        else sum(
+            1
+            for u in units
+            if (r := state.units.get(u.unit_id)) is not None and r.state is UnitState.DONE
+        )
+    )
+    return _RunState(snapshots=snapshots, units=units, runnable=runnable, n_done=n_done)
+
+
+def _trial_counts(spec: ExperimentSpec, runnable: Sequence[Unit]) -> dict[str, int]:
+    """Trials still to run, by condition id: every condition of the spec is a key (zero if done)."""
+    counted = Counter(unit.condition for unit in runnable)
+    return {condition.id: counted.get(condition.id, 0) for condition in spec.conditions}
+
+
+def _task_names(spec: ExperimentSpec) -> list[str]:
+    """The names the tasks' trials will carry (checked against the gateway's session-id rule)."""
+    return [
+        name
+        for _, dir_name, task_name in validate_task_set(spec.tasks)
+        for name in (dir_name, task_name.rsplit("/", 1)[-1])
+    ]
+
+
+@dataclass(frozen=True)
+class EstimateInputs:
+    """The one input every cost estimate of a spec is made from.
+
+    ``trials`` are the trials still to run by condition (the units without an accepted result:
+    for a spec that has not started, tasks x attempts of every condition; for a run directory,
+    what its journal has not finished).  ``concurrency`` is the one the invocation will use, with
+    its source.  ``cb run --dry-run``, ``cb budget estimate`` and the gateway preflight of a real
+    run all take these two numbers from here, so their verdicts cannot differ for want of an input.
+    """
+
+    run_dir: Path
+    concurrency: int
+    concurrency_source: str
+    trials: Mapping[str, int]
+    n_units: int
+    n_done: int
+    task_names: tuple[str, ...]
+
+
+def estimate_inputs(
+    spec: ExperimentSpec,
+    *,
+    settings: Settings | None = None,
+    run_dir: str | Path | None = None,
+    concurrency: int | None = None,
+) -> EstimateInputs:
+    """Read the run directory (if there is one, never writing) and resolve the concurrency."""
+    cfg = _settings(settings)
+    paths = _run_paths(spec, cfg, run_dir)
+    n, source = resolve_concurrency(spec, cfg, concurrency)
+    return _inputs_from(spec, paths, n, source, _run_state(spec, paths))
+
+
+def _inputs_from(
+    spec: ExperimentSpec, paths: RunPaths, n: int, source: str, work: _RunState
+) -> EstimateInputs:
+    return EstimateInputs(
+        run_dir=paths.root,
+        concurrency=n,
+        concurrency_source=source,
+        trials=_trial_counts(spec, work.runnable),
+        n_units=len(work.units),
+        n_done=work.n_done,
+        # only the gateway route has a rule about the names (docs/GATEWAY.md 5.8)
+        task_names=tuple(_task_names(spec)) if spec.gateway_conditions else (),
+    )
+
+
+def estimate_gateway(
+    spec: ExperimentSpec,
+    inputs: EstimateInputs,
+    *,
+    ledger: Ledger | None = None,
+    plan_required: bool = True,
+) -> GatewaySetup:
+    """What the gateway's own files and estimate say about ``spec`` for these inputs.
+
+    The one call of the gateway's estimate for an experiment: ``cb run --dry-run``,
+    ``cb budget estimate`` and the preflight of a real run all go through it.
+    """
+    return gateway_setup(
+        spec,
+        trials=inputs.trials,
+        concurrency=inputs.concurrency,
+        concurrency_source=inputs.concurrency_source,
+        ledger=ledger,
+        task_names=inputs.task_names,
+        plan_required=plan_required,
+    )
+
+
 def _done_result(record: Any) -> dict[str, Any] | None:
     if record is not None and record.state is UnitState.DONE and isinstance(record.result, dict):
         return record.result
@@ -549,7 +830,13 @@ def unbalanced_blocks(units: Sequence[Unit], state: Any) -> list[dict[str, Any]]
             record = state.units.get(unit.unit_id) if state is not None else None
             result = _done_result(record)
             if result is None:
-                missing[unit.condition] = record.state.value if record is not None else "pending"
+                missing[unit.condition] = (
+                    "pending"
+                    if record is None
+                    else "not_started"
+                    if is_not_started(record)
+                    else record.state.value
+                )
             elif result.get("final_failure"):
                 final.append(unit.condition)
             else:
@@ -631,6 +918,8 @@ def _write_results(
                 for t in tasks.values()
             ],
             "conditions": [condition.id for condition in spec.conditions],
+            "routes": {c.id: c.effective_route for c in spec.conditions},
+            "model_kinds": {c.id: c.model_kind for c in spec.conditions},
             "attempts": spec.attempts,
             "n_units": len(units),
             "n_results": len(lines),
@@ -643,7 +932,19 @@ def _write_results(
 
 
 def _state_counts(state: Any) -> dict[str, int]:
-    return {key.value: value for key, value in state.counts().items()}
+    """Units by journal state: ``pending``, ``running``, ``done``, ``failed`` and ``not_started``.
+
+    A unit whose batch never started a trial for it (the journal says ``failed`` with a
+    ``NOT_STARTED:`` error: a run stopped right after the launch, a trial that was never created)
+    has not failed at anything; it is counted as ``not_started``, apart from ``failed``, which holds
+    only units that really failed (and may be retried).  A ``resume`` runs a ``not_started`` unit
+    again without counting it against it.  ``sum(counts.values())`` is the number of units.
+    """
+    counts = {key.value: value for key, value in state.counts().items()}
+    not_started = sum(1 for record in state.units.values() if is_not_started(record))
+    counts[UnitState.FAILED.value] -= not_started
+    counts["not_started"] = not_started
+    return counts
 
 
 @contextlib.contextmanager
@@ -689,20 +990,11 @@ def plan(
     """
     cfg = _settings(settings)
     paths = _run_paths(spec, cfg, run_dir)
-    n = _concurrency(spec, cfg, concurrency)
-    snapshots = _planned_snapshots(spec, paths)
-    units = make_units(spec.name, snapshots, [c.id for c in spec.conditions], spec.attempts)
-    state = replay_journal(paths.journal) if paths.journal.is_file() else None
-    runnable = _runnable(units, state, None) if state is not None else list(units)
-    n_done = (
-        0
-        if state is None
-        else sum(
-            1
-            for u in units
-            if (r := state.units.get(u.unit_id)) is not None and r.state is UnitState.DONE
-        )
-    )
+    n, n_source = resolve_concurrency(spec, cfg, concurrency)
+    work = _run_state(spec, paths)
+    snapshots, units, runnable, n_done = work.snapshots, work.units, work.runnable, work.n_done
+    inputs = _inputs_from(spec, paths, n, n_source, work)
+    counts = inputs.trials
     model, missing = _cost_model(spec, cost_model)
     overlay, _ = _overlay_path(spec, paths)
     harbor_bin = "harbor"
@@ -735,25 +1027,29 @@ def plan(
             )
         )
     cost_lines = []
-    paid_counts = Counter(u.condition for u in runnable if spec.condition(u.condition).paid)
     for condition in spec.conditions:
         if not condition.paid:
             continue
+        route = condition.effective_route
         if condition.id in model.groups:
             estimate = model.estimate(condition.id)
             cost_lines.append(
                 CostLine(
                     condition.id,
-                    paid_counts[condition.id],
+                    counts[condition.id],
                     estimate.expected,
                     estimate.upper,
                     estimate.label,
+                    route,
                 )
             )
         else:
             cost_lines.append(
-                CostLine(condition.id, paid_counts[condition.id], None, None, "no estimate")
+                CostLine(condition.id, counts[condition.id], None, None, "no estimate", route)
             )
+    setup = GatewaySetup()
+    if spec.gateway_conditions:
+        setup = estimate_gateway(spec, inputs, ledger=ledger)
     result = ExperimentPlan(
         experiment=spec.name,
         run_dir=paths.root,
@@ -768,10 +1064,33 @@ def plan(
         cost=tuple(cost_lines),
         missing_estimates=tuple(missing),
         gate="not applicable (free conditions only)",
+        routes=tuple(_route_line(spec, c) for c in spec.conditions),
+        gateway=setup.lines,
+        gateway_problems=setup.problems,
     )
     if spec.paid:
         result = dataclasses.replace(result, gate=_gate_preview(spec, result, ledger, missing))
     return result
+
+
+def _route_line(spec: ExperimentSpec, condition: ConditionSpec) -> str:
+    """``cond: route (kind), model, endpoint`` for the plan; nothing is contacted to say it."""
+    route = condition.effective_route
+    parts = [f"{condition.id}: route {route}"]
+    if condition.model_kind:
+        parts.append(f"model kind {condition.model_kind}")
+    if condition.model:
+        parts.append(condition.model)
+    if condition.base_url:
+        parts.append(condition.base_url)
+    notes = {
+        "free": "no model is called, zero cost",
+        "local": "zero cost; run only if the model server answers",
+        "gateway": "PAID through the gateway; needs a ledger and an authorization",
+        "direct": "PAID; the agent calls the provider itself, capped per trial",
+    }
+    parts.append(notes[route])
+    return "; ".join(parts)
 
 
 def _gate_preview(
@@ -808,6 +1127,7 @@ def run(
     install_signal_handlers: bool = False,
     orphan_wait_s: float = 600.0,
     echo: Callable[[str], None] | None = None,
+    route_checks: RouteChecks | None = None,
 ) -> RunReport:
     """Run (or continue) an experiment until every unit has its outcome or a stop.
 
@@ -837,6 +1157,8 @@ def run(
         orphan_wait_s: How long recovery waits for a Harbor process left by a
             dead invocation to exit before killing it.
         echo: Progress lines (default: silent, except ``print`` for a dry run).
+        route_checks: The outside world of the route preflight (model server, GPU, gateway);
+            default: the real one (tests pass fakes).
 
     Raises:
         SpendNotAuthorized: A paid batch was refused by the budget gate.
@@ -850,20 +1172,24 @@ def run(
         RunnerError: Something requires a human (a blocked batch with
             unattributable trials, see :func:`resolve_blocked`; a Harbor process
             that will not exit).
+        RoutePreflightError: A ``local`` condition's model server does not answer, or its
+            model is not the one the run started with, at the start of the invocation (nothing
+            was launched).
 
-    The budget halting rule (``limits``) and :func:`request_stop` end an
-    invocation as a stop (``RunReport.stopped`` with its ``stop_reason``), not an
-    exception.
+    The budget halting rule (``limits``), :func:`request_stop`, a budget stop (the gateway
+    refused), a route that stopped answering between batches and a streak of batches that
+    ended only in infrastructure failures end an invocation as a stop
+    (``RunReport.stopped`` with its ``stop_reason``), not an exception.
     """
     cfg = _settings(settings)
     paths = _run_paths(spec, cfg, run_dir)
-    n = _concurrency(spec, cfg, concurrency)
+    n, n_source = resolve_concurrency(spec, cfg, concurrency)
     if dry_run:
         planned = plan(
             spec,
             settings=cfg,
             run_dir=paths.root,
-            concurrency=n,
+            concurrency=concurrency,  # as given: the plan says where its number comes from
             cost_model=cost_model,
             ledger=ledger,
         )
@@ -903,6 +1229,7 @@ def run(
             paths=paths,
             settings=cfg,
             n=n,
+            n_source=n_source,
             stop=stop,
             ledger=ledger,
             cost_model=cost_model,
@@ -913,6 +1240,7 @@ def run(
             say=say,
             session=session,
             watch=watch,
+            checks=route_checks or RouteChecks(),
         )
 
 
@@ -1117,8 +1445,102 @@ def _made_progress(statuses: Mapping[str, int]) -> bool:
     return any(statuses.get(name, 0) for name in PROGRESS_STATUSES)
 
 
+def _only_infrastructure(statuses: Mapping[str, int]) -> bool:
+    """Whether every trial of a batch that produced a result ended in an infrastructure failure."""
+    produced = sum(statuses.get(name, 0) for name in PROGRESS_STATUSES)
+    infra = statuses.get("INFRA_ERROR", 0) + statuses.get("DAMAGED", 0)
+    return produced > 0 and infra == produced
+
+
+def _wait(stop: threading.Event, watch: _StopWatch, seconds: float) -> bool:
+    """Sleep ``seconds`` (a stop request wakes it); return whether a stop was requested."""
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        if watch.check() or stop.is_set():
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        stop.wait(min(0.25, remaining))
+
+
+def _gateway_client(checks: RouteChecks) -> GatewayClient:
+    if checks.gateway is None:
+        checks.gateway = PackageGatewayClient()
+    return checks.gateway  # type: ignore[no-any-return]
+
+
+def _check_routes(
+    spec: ExperimentSpec, batch: BatchPlan, *, checks: RouteChecks, ledger: Ledger | None
+) -> tuple[GatewayReport | None, str | None]:
+    """Before a batch: do its local model servers answer, is its gateway up and not halted?
+
+    Returns ``(gateway report or None, problem or None)``.  A problem stops the run (it can be
+    resumed); nothing is reserved, claimed or launched.  Nothing is contacted for ``free``
+    and ``direct`` conditions.
+    """
+    for condition_id in dict.fromkeys(batch.conditions):
+        condition = spec.condition(condition_id)
+        if condition.effective_route != "local":
+            continue
+        try:
+            relay_answers(str(condition.base_url), http=checks.http)
+        except RoutePreflightError as exc:
+            return None, (
+                f"the local model server of condition {condition_id!r} does not answer: {exc}."
+                " Start it (scripts/local_llm/relay.sh start) and continue with `cb resume`"
+            )
+    gateway_conditions = [
+        spec.condition(c)
+        for c in dict.fromkeys(batch.conditions)
+        if spec.condition(c).effective_route == "gateway"
+    ]
+    if not gateway_conditions:
+        return None, None
+    config = spec.routes.gateway_config
+    assert config is not None  # ExperimentSpec refuses a gateway condition without it
+    try:
+        report = _gateway_client(checks).attest(
+            Path(config),
+            base_url=str(gateway_conditions[0].base_url),
+            experiment=spec.name,
+            ledger=None if ledger is None else ledger.path,
+        )
+    except RoutePreflightError as exc:
+        return None, str(exc)
+    return report, None
+
+
+def _gateway_halt_decision(
+    spec: ExperimentSpec, state: Any, units: Sequence[Unit]
+) -> HaltDecision | None:
+    """The halting rule applied to the finished gateway trials (their cost is the gateway's)."""
+    actual = Decimal(0)
+    expected = Decimal(0)
+    finished = 0
+    for unit in units:
+        condition = spec.condition(unit.condition)
+        if condition.effective_route != "gateway" or condition.cost is None:
+            continue
+        row = _done_result(state.units.get(unit.unit_id))
+        if row is None or row.get("cost_source") != "gateway_log" or row.get("cost_usd") is None:
+            continue
+        actual += Decimal(str(row["cost_usd"]))
+        expected += to_money(condition.cost.expected_usd)
+        finished += 1
+    rule = HaltingRule(
+        factor=to_money(spec.limits.halt_factor, what="limits.halt_factor"),
+        min_completed_units=spec.limits.halt_min_completed,
+    )
+    return rule.evaluate(actual=actual, expected=expected, completed_units=finished)
+
+
 def _prepare_snapshots(
-    spec: ExperimentSpec, settings: Settings, paths: RunPaths, events: EventLog
+    spec: ExperimentSpec,
+    settings: Settings,
+    paths: RunPaths,
+    events: EventLog,
+    local_models: Mapping[str, Any] | None = None,
 ) -> tuple[list[TaskSnapshot], Path | None]:
     if paths.manifest.is_file():
         manifest = read_json(paths.manifest)
@@ -1161,6 +1583,7 @@ def _prepare_snapshots(
             snapshots=snapshots,
             overlay=overlay,
             overlay_sha256=digest,
+            local_models=local_models,
         ),
     )
     return snapshots, overlay
@@ -1172,6 +1595,7 @@ def _run_locked(
     paths: RunPaths,
     settings: Settings,
     n: int,
+    n_source: str,
     stop: threading.Event,
     ledger: Ledger | None,
     cost_model: CostModel | None,
@@ -1182,7 +1606,14 @@ def _run_locked(
     say: Callable[[str], None],
     session: str,
     watch: _StopWatch,
+    checks: RouteChecks,
 ) -> RunReport:
+    # Before anything is written: a local condition runs only if its model server answers, and
+    # only with the model the run started with (RoutePreflightError otherwise).
+    local_records, local_notes = _preflight_local(spec, paths, checks)
+    gateway_notes = _preflight_gateway(
+        spec, paths, ledger, concurrency=n, concurrency_source=n_source
+    )
     limits_changed = _init_spec(paths, spec)
     events = EventLog(paths.events, run_id=spec.name, fsync=settings.logging.fsync)
     events.emit(
@@ -1196,7 +1627,21 @@ def _run_locked(
     if limits_changed is not None:
         events.emit("spec.limits_changed", **limits_changed)
         say(f"run limits changed: {limits_changed['old']} -> {limits_changed['new']}")
-    snapshots, overlay = _prepare_snapshots(spec, settings, paths, events)
+    for condition_id, record in local_records.items():
+        events.emit("local.record", condition=condition_id, record=record)
+        say(
+            f"local model {record['alias']}: Ollama {record['ollama_version']}, digest"
+            f" {str(record.get('digest'))[:12]}, {record.get('quantization')},"
+            f" num_ctx {record['num_ctx_configured']}"
+        )
+    for note in local_notes:
+        events.emit("local.record_changed", note=note)
+        say(f"warning: {note}")
+    for note in gateway_notes:
+        events.emit("gateway.setup_warning", note=note)
+        say(f"warning: {note}")
+    snapshots, overlay = _prepare_snapshots(spec, settings, paths, events, local_records)
+    _warn_isolation(spec, snapshots, overlay, events, say)
     units = make_units(spec.name, snapshots, [c.id for c in spec.conditions], spec.attempts)
     by_id = {unit.unit_id: unit for unit in units}
     journal = RunJournal(paths.journal, session)
@@ -1225,29 +1670,43 @@ def _run_locked(
                         units=by_id,
                         sweeper=sweeper,
                         orphan_wait_s=orphan_wait_s,
+                        checks=checks,
                     )
                 )
         _write_results(paths, spec, units, journal.state())
-        stop_reason = _run_batches(
-            spec,
-            paths=paths,
-            journal=journal,
-            events=events,
-            ledger=ledger,
-            cost_model=cost_model,
-            units=units,
-            by_id=by_id,
-            n=n,
-            overlay=overlay,
-            host_refs=host_refs,
-            overlay_refs=overlay_refs,
-            launcher=launcher,
-            stop=stop,
-            max_batches=max_batches,
-            reports=reports,
-            say=say,
-            watch=watch,
-        )
+        recovered_stops = [stop_ for report in reports for stop_ in report.budget_stops]
+        recovered_unattributed = [f for report in reports for f in report.attribution_failures]
+        if recovered_stops:
+            stop_reason = _budget_stop_message(recovered_stops)
+            _emit_stop(events, recovered_stops, stop_reason)
+            say(stop_reason)
+        elif recovered_unattributed:
+            stop_reason = _attribution_stop_message(recovered_unattributed)
+            events.emit("run.attribution_stop", trials=recovered_unattributed, message=stop_reason)
+            say(stop_reason)
+        else:
+            stop_reason = _run_batches(
+                spec,
+                paths=paths,
+                journal=journal,
+                events=events,
+                ledger=ledger,
+                cost_model=cost_model,
+                units=units,
+                by_id=by_id,
+                n=n,
+                overlay=overlay,
+                host_refs=host_refs,
+                overlay_refs=overlay_refs,
+                launcher=launcher,
+                stop=stop,
+                max_batches=max_batches,
+                reports=reports,
+                say=say,
+                watch=watch,
+                checks=checks,
+                local_records=local_records,
+            )
     finally:
         # Whatever happened, the tidy outputs reflect the journal.
         with contextlib.suppress(OSError):
@@ -1283,6 +1742,187 @@ def _run_locked(
         results_path=paths.results,
         events_path=paths.events,
         unbalanced_blocks=tuple(blocks),
+    )
+
+
+def _local_targets(spec: ExperimentSpec) -> dict[str, tuple[str, str, int]]:
+    """Local condition id -> (base URL, alias, the context its alias is allowed with)."""
+    targets = {}
+    for condition in spec.local_conditions:
+        alias = str(condition.model).removeprefix("openai/")
+        targets[condition.id] = (
+            str(condition.base_url),
+            alias,
+            spec.routes.local_aliases[alias],
+        )
+    return targets
+
+
+def _conditions_with_work(spec: ExperimentSpec, paths: RunPaths) -> set[str]:
+    """Conditions that still have a unit to run (all of them for a run that has not started)."""
+    if not paths.journal.is_file() or not paths.manifest.is_file():
+        return {c.id for c in spec.conditions}
+    snapshots = snapshots_from_manifest(read_json(paths.manifest))
+    units = make_units(spec.name, snapshots, [c.id for c in spec.conditions], spec.attempts)
+    state = replay_journal(paths.journal)
+    return {unit.condition for unit in _runnable(units, state, None)}
+
+
+def _preflight_gateway(
+    spec: ExperimentSpec,
+    paths: RunPaths,
+    ledger: Ledger | None,
+    *,
+    concurrency: int,
+    concurrency_source: str,
+) -> list[str]:
+    """Check the gateway's files against the experiment before anything is written.
+
+    Returns the warnings (the owner may accept them).  Raises :class:`GatewaySetupError`, with
+    every problem, when the configuration, the plan or its estimate (docs/GATEWAY.md 5.8, 9, 13)
+    do not allow a paid run; nothing has been written, reserved or launched at that point.
+    Nothing is read for a run without ``gateway`` conditions that still have work.
+
+    It makes the estimate from the same inputs as the dry run and ``cb budget estimate`` (trials
+    still to run, the concurrency of this invocation): a verdict seen there is the verdict here.
+    """
+    if not spec.gateway_conditions:
+        return []
+    inputs = _inputs_from(spec, paths, concurrency, concurrency_source, _run_state(spec, paths))
+    if not any(inputs.trials.get(c.id, 0) for c in spec.gateway_conditions):
+        return []
+    setup: GatewaySetup = estimate_gateway(spec, inputs, ledger=ledger, plan_required=True)
+    if setup.problems:
+        raise GatewaySetupError(
+            "the gateway setup does not allow this run: " + "; ".join(setup.problems)
+        )
+    return list(setup.warnings)
+
+
+def _preflight_local(
+    spec: ExperimentSpec, paths: RunPaths, checks: RouteChecks
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Capture the reproducibility record of every local model this invocation will use.
+
+    Returns ``({condition id: record}, notes)``.  Raises :class:`RoutePreflightError` if a
+    model server does not answer, a model is not what its alias is allowed to be, or (resuming)
+    the model is not the one the run started with: its digest, weights, quantization, size or
+    configured context changed, so the two parts of the run must not be pooled.
+    """
+    targets = _local_targets(spec)
+    if not targets:
+        return {}, []
+    needed = _conditions_with_work(spec, paths)
+    started: dict[str, Any] = {}
+    if paths.manifest.is_file():
+        started = read_json(paths.manifest).get("local_models") or {}
+    records: dict[str, dict[str, Any]] = {}
+    by_target: dict[tuple[str, str], dict[str, Any]] = {}
+    notes: list[str] = []
+    for condition_id, (url, alias, context) in targets.items():
+        if condition_id not in needed:
+            continue
+        if (url, alias) not in by_target:
+            by_target[(url, alias)] = capture_local_record(
+                url,
+                alias,
+                allowed_context=context,
+                http=checks.http,
+                gpu=checks.gpu,
+                warm_up=checks.warm_up,
+            )
+        record = by_target[(url, alias)]
+        records[condition_id] = record
+        before = started.get(condition_id)
+        if before is not None:
+            blocking, warnings = compare_records(before, record)
+            if blocking:
+                raise RoutePreflightError(
+                    f"the local model of condition {condition_id!r} is not the one this run"
+                    f" started with ({'; '.join(blocking)}). Results of two different models must"
+                    " not be pooled: start a new run directory"
+                )
+            notes += [f"condition {condition_id!r}: {text}" for text in warnings]
+    return records, notes
+
+
+def _warn_isolation(
+    spec: ExperimentSpec,
+    snapshots: Sequence[TaskSnapshot],
+    overlay: Path | None,
+    events: EventLog,
+    say: Callable[[str], None],
+) -> None:
+    """Say so when a host-side condition runs on a task whose container has network access."""
+    if not (spec.local_conditions or spec.gateway_conditions):
+        return
+    for snap in snapshots:
+        if not task_network_isolated(snap.path, overlay or spec.extra_compose):
+            events.emit("task.not_isolated", task=snap.dir_name)
+            say(
+                f"warning: task {snap.dir_name} has no network-isolation overlay"
+                " (network_mode: none): its container can reach the network, so results on it"
+                " are not isolated runs"
+            )
+
+
+def _is_human_stop(stop: Mapping[str, Any]) -> bool:
+    return str(stop.get("key", "")).startswith("human.")
+
+
+def _budget_stop_message(stops: Sequence[Mapping[str, Any]]) -> str:
+    """The message of a stop: the gateway's refusals, and the trials a person must classify."""
+    human = [s for s in stops if _is_human_stop(s)]
+    spending = [s for s in stops if not _is_human_stop(s)]
+    parts = []
+    if spending:
+        codes = sorted({str(s.get("code") or s.get("key")) for s in spending})
+        units = ", ".join(str(s["unit"]) for s in spending[:5])
+        more = f" (+{len(spending) - 5} more)" if len(spending) > 5 else ""
+        parts.append(
+            f"budget stop: the gateway refused {len(spending)} trial(s) [{', '.join(codes)}]:"
+            f" {units}{more}. Nothing was retried and no unit was counted as failed; the units"
+            " stay pending. A person must look at the gateway (`cb gateway status --config ..."
+            " --json`) and the ledger; continue with `cb resume` once the authorization or the"
+            " gateway is fixed."
+        )
+    if human:
+        units = ", ".join(
+            f"{s['unit']} ({s.get('detail') or s.get('exception_type')})" for s in human[:3]
+        )
+        more = f" (+{len(human) - 3} more)" if len(human) > 3 else ""
+        parts.append(
+            f"stop for a person: {len(human)} trial(s) ended in an error of the artifact"
+            f" collection that the errored-trial table cannot classify safely: {units}{more}."
+            " Nothing was retried, excluded or counted: it is not known whether the agent's files"
+            " or the machine caused it (docs/ERROR_POLICY.md section 7). Look at the trial's"
+            " result.json, then add a row for that error to harbor/outcomes.py or fix the task,"
+            " and continue with `cb resume`; the units stay pending."
+        )
+    return " ".join(parts)
+
+
+def _emit_stop(events: EventLog, stops: Sequence[Mapping[str, Any]], message: str) -> None:
+    """``run.budget_stop`` for the gateway's refusals and ``run.human_stop`` for a person's case."""
+    spending = [s for s in stops if not _is_human_stop(s)]
+    human = [s for s in stops if _is_human_stop(s)]
+    if spending:
+        events.emit("run.budget_stop", stops=list(spending), message=message)
+    if human:
+        events.emit("run.human_stop", stops=list(human), message=message)
+
+
+def _attribution_stop_message(failures: Sequence[Mapping[str, Any]]) -> str:
+    trials = ", ".join(f"{f['unit']} ({f['reason']})" for f in failures[:5])
+    more = f" (+{len(failures) - 5} more)" if len(failures) > 5 else ""
+    return (
+        f"gateway attribution stop: {len(failures)} paid trial(s) made model calls but are not in"
+        f" the gateway's request log under their own session key: {trials}{more}. Their cost and"
+        " their per-trial cap cannot be told apart from the other trials', so the run stops before"
+        " spending more. Check that Terminus-2 sends X-Session-ID (session_id_headers), that no"
+        " session_id is set, and that [routes] gateway_config is the configuration of the running"
+        " gateway. The results of these trials stand (gateway_attributed = false); the other units"
+        " stay pending; continue with `cb resume` once it is fixed."
     )
 
 
@@ -1324,13 +1964,13 @@ def _warn_host_references(
 
 def _warn_ignored_env(spec: ExperimentSpec, events: EventLog, say: Callable[[str], None]) -> None:
     """Name (never show) the env-file variables that the allow-list keeps from Harbor."""
-    if not spec.paid or spec.secrets_env_file is None:
+    if not spec.needs_secrets_file or spec.secrets_env_file is None:
         return
     try:
         names = set(parse_env_file(spec.secrets_env_file))
     except EnvFileError:
         return  # reported, and the batch refused, by the paid-batch check
-    allowed = {c.api_key_name for c in spec.conditions if c.paid and c.api_key_name}
+    allowed = {c.api_key_name for c in spec.conditions if c.reserved and c.api_key_name}
     ignored = sorted(names - allowed - set(spec.env_allow))
     if ignored:
         events.emit("env.ignored", env_file=str(spec.secrets_env_file), names=ignored)
@@ -1360,20 +2000,69 @@ def _run_batches(
     reports: list[BatchReport],
     say: Callable[[str], None],
     watch: _StopWatch,
+    checks: RouteChecks,
+    local_records: Mapping[str, Mapping[str, Any]],
 ) -> str | None:
     """Launch batches until nothing is runnable or a stop; return the stop reason."""
     launched = 0
     no_progress = 0
+    infra_streak = 0
     while True:
         if watch.check() or stop.is_set():
             return "stop requested"
         if max_batches is not None and launched >= max_batches:
             return f"max_batches={max_batches} reached"
-        runnable = _runnable(units, journal.state(), journal.session_id)
+        state = journal.state()
+        runnable = _runnable(units, state, journal.session_id)
         if not runnable:
             return None
-        batch = plan_batches(runnable, batch_size=spec.batch_size)[0]
-        if ledger is not None and any(spec.condition(c).paid for c in batch.conditions):
+        now = datetime.now(UTC)
+        waiting = {}
+        ready = []
+        for unit in runnable:
+            until = retry_not_before(state.units.get(unit.unit_id))
+            if until is not None and until > now:
+                waiting[unit.unit_id] = until
+            else:
+                ready.append(unit)
+        if not ready:
+            seconds = (min(waiting.values()) - now).total_seconds()
+            events.emit("run.backoff", seconds=round(seconds, 3), units=len(waiting))
+            say(f"{len(waiting)} unit(s) wait {seconds:.0f} s before their retry (backoff)")
+            if _wait(stop, watch, seconds):
+                return "stop requested"
+            continue
+        batch = plan_batches(ready, batch_size=spec.batch_size)[0]
+        gateway_report, problem = _check_routes(spec, batch, checks=checks, ledger=ledger)
+        if problem is not None:
+            events.emit("route.unavailable", problem=problem)
+            say(f"stopping before the next batch: {problem}")
+            return problem
+        gateway_units = [
+            u for u in batch.units if spec.condition(u.condition).effective_route == "gateway"
+        ]
+        if gateway_units:
+            decision = _gateway_halt_decision(spec, journal.state(), units)
+            if decision is not None and decision.halt:
+                events.emit(
+                    "budget.halted",
+                    reason=decision.reason,
+                    actual=str(decision.actual),
+                    expected=str(decision.expected),
+                    threshold=str(decision.threshold),
+                    finished=decision.completed_units,
+                    factor=spec.limits.halt_factor,
+                    source="gateway",
+                )
+                message = (
+                    f"budget halting rule (gateway trials): {decision.reason}. No further paid"
+                    " batch is started; check the cost estimate and the gateway's log. To"
+                    " continue, raise limits.halt_factor (or halt_min_completed) in the spec and"
+                    " call run() with it (resume() keeps the values in spec.json)."
+                )
+                say(message)
+                return message
+        if ledger is not None and any(spec.condition(c).reserved for c in batch.conditions):
             decision = _halt_decision(spec, paths, ledger, by_id, cost_model)
             if decision is not None and decision.halt:
                 events.emit(
@@ -1409,11 +2098,27 @@ def _run_batches(
             launcher=launcher,
             stop=stop,
             say=say,
+            checks=checks,
+            gateway_report=gateway_report,
+            local_records=local_records,
         )
         launched += 1
         reports.append(report)
         _write_results(paths, spec, units, journal.state())
+        if report.budget_stops:
+            message = _budget_stop_message(report.budget_stops)
+            _emit_stop(events, report.budget_stops, message)
+            say(message)
+            return message
+        if report.attribution_failures:
+            message = _attribution_stop_message(report.attribution_failures)
+            events.emit(
+                "run.attribution_stop", trials=list(report.attribution_failures), message=message
+            )
+            say(message)
+            return message
         no_progress = 0 if _made_progress(report.statuses) else no_progress + 1
+        infra_streak = infra_streak + 1 if _only_infrastructure(report.statuses) else 0
         limit = spec.limits.max_no_progress_batches
         if outcome is not None and outcome.stopped:
             if not (outcome.timed_out and not stop.is_set()):
@@ -1433,6 +2138,19 @@ def _run_batches(
                 f"Harbor ran no trial of {report.job_name} although it was not stopped; relaunching"
                 " would loop. See the batch's Harbor log next to its job directory."
             )
+        if infra_streak >= spec.limits.max_infra_batches and _runnable(
+            units, journal.state(), journal.session_id
+        ):
+            message = (
+                f"{infra_streak} consecutive batches ended only in infrastructure failures"
+                f" (last: {report.job_name}, statuses {dict(report.statuses)}): something"
+                " systemic is down (the container engine, a model server, the provider). Nothing"
+                " more is launched; fix it and continue with `cb resume`."
+                " limits.max_infra_batches sets the limit."
+            )
+            events.emit("run.infra_halt", job=report.job_name, consecutive_batches=infra_streak)
+            say(message)
+            return message
         if no_progress >= limit:
             events.emit(
                 "run.aborted",
@@ -1510,7 +2228,7 @@ def _gate(
     cost_model: CostModel | None,
 ) -> tuple[Any, dict[str, str], dict[str, Decimal]]:
     """Pass the budget gate for the paid units of ``batch``; returns (permit, keys, caps)."""
-    paid_units = [u for u in batch.units if spec.condition(u.condition).paid]
+    paid_units = [u for u in batch.units if spec.condition(u.condition).reserved]
     if not paid_units:
         return None, {}, {}
     model, missing = _cost_model(spec, cost_model)
@@ -1575,6 +2293,112 @@ def _gate(
     return permit, keys, caps
 
 
+def _gateway_gate(
+    spec: ExperimentSpec,
+    batch: BatchPlan,
+    manifest: dict[str, Any],
+    *,
+    paths: RunPaths,
+    events: EventLog,
+    ledger: Ledger | None,
+    cost_model: CostModel | None,
+    report: GatewayReport | None,
+) -> None:
+    """The experiment-level check for the ``gateway`` units of a batch (nothing is reserved).
+
+    The gateway reserves every request itself on the same ledger, so the runner reserves nothing
+    per trial.  What it still checks, read-only, right before the batch: a ledger was given and
+    holds an authorization for this experiment with headroom for the batch's upper estimate, and
+    the attested gateway has that much room under its own ceiling.
+    """
+    units = [u for u in batch.units if spec.condition(u.condition).effective_route == "gateway"]
+    if not units:
+        return
+    model, missing = _cost_model(spec, cost_model)
+    reasons: list[str] = []
+    upper = Decimal(0)
+    if {u.condition for u in units} & set(missing):
+        reasons.append("no cost estimate for a gateway condition")
+    else:
+        upper = sum((model.upper(u.condition) for u in units), Decimal(0))
+    if ledger is None:
+        reasons.append(
+            "no budget ledger was given; a gateway batch needs the ledger and an authorization"
+        )
+    elif not reasons:
+        decision = check_spend(ledger, experiment=spec.name, amount=upper)
+        if not decision.allowed:
+            reasons.extend(decision.reasons)
+    if report is None:
+        reasons.append("the gateway was not checked (no attestation)")
+    elif not reasons and report.available_under_ceiling_usd < upper:
+        reasons.append(
+            f"the gateway has {report.available_under_ceiling_usd} USD left under its ceiling;"
+            f" the batch's upper estimate is {upper} USD"
+        )
+    if reasons:
+        _close(paths, manifest, "refused", refusal=reasons)
+        events.emit("budget.refused", job=manifest["job_name"], reasons=reasons)
+        raise SpendNotAuthorized(spec.name, upper, reasons)
+    assert report is not None
+    manifest["gateway"] = {
+        "base_url": report.attestation.base_url,
+        "session": report.attestation.session,
+        "experiment": report.attestation.experiment,
+        "ledger": report.attestation.ledger,
+        "available_under_ceiling_usd": str(report.available_under_ceiling_usd),
+        "upper_estimate_usd": str(upper),
+        "per_session_cap_usd": None
+        if report.per_session_cap_usd is None
+        else str(report.per_session_cap_usd),
+        "status": dict(report.status),
+        "warnings": list(report.warnings),
+    }
+    write_json_atomic(paths.batch_manifest(manifest["job_name"]), manifest)
+
+
+def _gateway_sessions(
+    spec: ExperimentSpec, manifest: Mapping[str, Any], checks: RouteChecks, events: EventLog
+) -> dict[str, Mapping[str, Any]] | None:
+    """The gateway's per-session records (status document 10.1) after a batch, by session key.
+
+    ``None`` when the batch had no gateway conditions or the status cannot be read: a trial is
+    then classified from its exception and the request log alone.  The sessions that were refused
+    for their own cap are marked ``refused_for_cap`` there.
+    """
+    if not _batch_has_gateway(manifest) or spec.routes.gateway_config is None:
+        return None
+    try:
+        document = _gateway_client(checks).status(Path(spec.routes.gateway_config))
+    except RoutePreflightError as exc:
+        events.emit("gateway.status_unreadable", error=str(exc))
+        return None
+    sessions = document.get("sessions")
+    return {str(k): v for k, v in sessions.items()} if isinstance(sessions, Mapping) else None
+
+
+def _batch_has_gateway(manifest: Mapping[str, Any]) -> bool:
+    return any(
+        (agent or {}).get("route") == "gateway" for agent in (manifest.get("agents") or {}).values()
+    )
+
+
+def _gateway_rows(
+    spec: ExperimentSpec, manifest: Mapping[str, Any], checks: RouteChecks, events: EventLog
+) -> list[dict[str, Any]] | None:
+    """The gateway's request log, when this batch had gateway conditions (else ``None``)."""
+    if not _batch_has_gateway(manifest):
+        return None
+    config = spec.routes.gateway_config
+    if config is None:
+        return None
+    try:
+        return _gateway_client(checks).request_log(Path(config))
+    except RoutePreflightError as exc:
+        events.emit("gateway.log_unreadable", error=str(exc))
+        return None
+
+
 def _paid_batch_problems(
     spec: ExperimentSpec,
     batch: BatchPlan,
@@ -1591,6 +2415,8 @@ def _paid_batch_problems(
             " for a paid batch holds the experiment key: "
             + "; ".join(sorted({ref.describe() for ref in refs}))
         )
+    if not any(spec.condition(c).reserved for c in batch.conditions):
+        return problems  # gateway conditions only: no env file, the token comes from the gateway
     if spec.secrets_env_file is None:
         problems.append("a paid batch needs secrets_env_file")
         return problems
@@ -1601,7 +2427,7 @@ def _paid_batch_problems(
         return problems
     for condition_id in batch.conditions:
         condition = spec.condition(condition_id)
-        if condition.paid and condition.api_key_name not in defined:
+        if condition.reserved and condition.api_key_name not in defined:
             problems.append(
                 f"condition {condition.id!r} selects its key with api_key_name"
                 f" {condition.api_key_name!r}, which {spec.secrets_env_file} does not define"
@@ -1629,6 +2455,9 @@ def _launch_batch(
     launcher: Launcher,
     stop: threading.Event,
     say: Callable[[str], None],
+    checks: RouteChecks,
+    gateway_report: GatewayReport | None,
+    local_records: Mapping[str, Mapping[str, Any]],
 ) -> tuple[BatchReport, JobOutcome | None]:
     seq = (_batch_seqs(paths) or [0])[-1] + 1
     job_name = _job_name(spec, seq)
@@ -1643,6 +2472,17 @@ def _launch_batch(
             _close(paths, manifest, "refused", refusal=reasons)
             events.emit("batch.refused", job=job_name, reasons=reasons)
             raise PaidBatchRefusedError(f"paid batch {job_name} refused: " + "; ".join(reasons))
+    # Read-only first, so that a refusal here can never leave a reservation behind.
+    _gateway_gate(
+        spec,
+        batch,
+        manifest,
+        paths=paths,
+        events=events,
+        ledger=ledger,
+        cost_model=cost_model,
+        report=gateway_report,
+    )
     permit, keys, caps = _gate(
         spec,
         batch,
@@ -1659,6 +2499,18 @@ def _launch_batch(
     )
     manifest["agents"] = agents
     manifest["harbor_config"] = harbor_config(job)
+    manifest["routes"] = {
+        c: {
+            "route": spec.condition(c).effective_route,
+            "model": spec.condition(c).model,
+            "model_kind": spec.condition(c).model_kind,
+            "base_url": spec.condition(c).base_url,
+        }
+        for c in batch.conditions
+    }
+    manifest["local_models"] = {
+        c: dict(local_records[c]) for c in batch.conditions if c in local_records
+    }
     write_json_atomic(paths.batch_manifest(job_name), manifest)
     for unit in batch.units:
         journal.claim(unit.unit_id)
@@ -1679,20 +2531,22 @@ def _launch_batch(
             tasks=len(batch.tasks),
             conditions=list(batch.conditions),
             concurrency=n,
-            paid=permit is not None,
+            paid=permit is not None or gateway_report is not None,
         )
         say(
             f"batch {job_name}: {len(batch.tasks)} task(s) x {len(batch.conditions)} condition(s), -n {n}"
         )
         # A paid job also gets the permit and the ledger: run_job checks itself that the
         # permit reserves exactly this job's paid trials (allow_paid alone launches nothing).
-        budget = {"permit": permit, "ledger": ledger} if permit is not None else {}
+        budget: dict[str, Any] = {"permit": permit, "ledger": ledger} if permit is not None else {}
+        if gateway_report is not None:
+            budget["gateway"] = gateway_report.attestation
         outcome = launcher(
             job,
             tmp_dir=tmp,
             stop_event=stop,
             timeout_s=spec.batch_timeout_s,
-            allow_paid=permit is not None,
+            allow_paid=permit is not None or gateway_report is not None,
             **budget,
         )
     except BaseException as exc:  # reconcile what exists, then propagate
@@ -1706,6 +2560,8 @@ def _launch_batch(
         journal=journal,
         events=events,
         ledger=ledger,
+        gateway_rows=_gateway_rows(spec, manifest, checks, events),
+        gateway_sessions=_gateway_sessions(spec, manifest, checks, events),
     )
     outcome_info: dict[str, Any] = {"statuses": dict(result.statuses)}
     if outcome is not None:
@@ -1727,6 +2583,10 @@ def _launch_batch(
         outcome_info["extra_spends"] = dict(result.extra_spends)
     if result.duplicates:
         outcome_info["duplicates"] = list(result.duplicates)
+    if result.budget_stops:
+        outcome_info["budget_stops"] = list(result.budget_stops)
+    if result.waits:
+        outcome_info["retry_waits_s"] = dict(result.waits)
     _close(paths, manifest, "blocked" if result.unattributed else "closed", outcome=outcome_info)
     shutil.rmtree(tmp, ignore_errors=True)
     events.emit(
@@ -1758,6 +2618,8 @@ def _launch_batch(
         completed=len(result.completed),
         retried=len(result.failed),
         orphans_removed=tuple(outcome.sweep.removed) if outcome else (),
+        budget_stops=tuple(result.budget_stops),
+        attribution_failures=tuple(result.unattributed_gateway),
     )
     return report, outcome
 
@@ -1773,6 +2635,7 @@ def _recover_batch(
     units: Mapping[str, Unit],
     sweeper: Sweeper,
     orphan_wait_s: float,
+    checks: RouteChecks,
 ) -> BatchReport:
     job_name = manifest["job_name"]
     if not wait_job_unlocked(paths.jobs, job_name, timeout_s=orphan_wait_s):
@@ -1799,6 +2662,8 @@ def _recover_batch(
         journal=journal,
         events=events,
         ledger=ledger,
+        gateway_rows=_gateway_rows(spec, manifest, checks, events),
+        gateway_sessions=_gateway_sessions(spec, manifest, checks, events),
     )
     info: dict[str, Any] = {
         "statuses": dict(result.statuses),
@@ -1840,6 +2705,8 @@ def _recover_batch(
         retried=len(result.failed),
         orphans_removed=tuple(sweep.removed),
         recovered=True,
+        budget_stops=tuple(result.budget_stops),
+        attribution_failures=tuple(result.unattributed_gateway),
     )
 
 
@@ -1870,10 +2737,17 @@ def status(run_dir: str | Path) -> RunStatus:
             item["reward"] for item in rows if item.get("valid") and item.get("reward") is not None
         ]
         by_condition[condition.id] = {
+            "route": condition.effective_route,
+            "model_kind": condition.model_kind,
             "done": len(rows),
             "valid": sum(1 for item in rows if item.get("valid")),
             "graded_error": sum(1 for item in rows if item.get("status") == "GRADED_ERROR"),
             "final_failures": sum(1 for item in rows if item.get("final_failure")),
+            "unresolved_infra": sum(1 for item in rows if item.get("status") == "unresolved-infra"),
+            "trial_cap_exceeded": sum(1 for item in rows if item.get("trial_cap_exceeded")),
+            "artifact_collection_failed": sum(
+                1 for item in rows if item.get("artifact_collection_failed")
+            ),
             "suspect_rate_limit": sum(1 for item in rows if item.get("suspect_rate_limit")),
             "mean_reward_over_valid": (sum(valid) / len(valid)) if valid else None,
             "n_valid_rewards": len(valid),

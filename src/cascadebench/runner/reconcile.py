@@ -7,18 +7,28 @@ that is no longer outstanding is not settled again.
 
 For every unit of the batch the trial attributed to it decides:
 
-==========================  ===================================================
-trial status                journal transition
-==========================  ===================================================
-``VALID``, ``GRADED_ERROR``  ``complete`` (the accepted record)
-``INFRA_ERROR``, ``DAMAGED``  ``fail(retryable)`` while the retry policy allows,
-                            else ``complete`` with ``final_failure = true``
+===========================  ==================================================
+trial status                 journal transition
+===========================  ==================================================
+``VALID``, ``GRADED_ERROR``,  ``complete`` (the accepted record; a trial-cap
+``TRIAL_CAP_EXCEEDED``        trial gets reward 0 from the runner)
+``INFRA_ERROR``, ``DAMAGED``  ``fail(retryable)`` while the retry policy allows
+                             (with the time before which it must not run again,
+                             for outage-class failures), else ``complete`` with
+                             ``final_failure = true`` and status
+                             ``unresolved-infra``
+``BUDGET_STOP``              ``fail(retryable)`` as ``BUDGET`` (never counted,
+                             never retried by itself) and the run stops
 ``CANCELLED``, ``KILLED``    free unit: ``fail(retryable)`` (interruption) up to
-                            ``max_interruptions``, else final; paid unit: a
-                            paid failure (its agent may have run), re-run only
-                            within ``max_paid_reruns``, else final
-no trial at all             ``fail(retryable)`` as ``NOT_STARTED`` (never counted)
-==========================  ===================================================
+                             ``max_interruptions``, else final; paid unit: a
+                             paid failure (its agent may have run), re-run only
+                             within ``max_paid_reruns``, else final
+no trial at all              ``fail(retryable)`` as ``NOT_STARTED`` (never
+                             counted)
+===========================  ==================================================
+
+Which trial is which status is decided by the table of ``docs/ERROR_POLICY.md``
+(:mod:`cascadebench.harbor.outcomes`).
 
 Every paid failure of a paid unit (``INTERRUPTED`` and ``RETRY`` records) counts
 against ``retry.max_paid_reruns``.
@@ -50,11 +60,14 @@ trials of a completed unit are never planned.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
+import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
@@ -62,38 +75,82 @@ from typing import Any, Final
 from cascadebench.budget import CostSource, Ledger, LedgerView, Reservation, Spend
 from cascadebench.checkpoint import RunJournal, UnitState, read_journal
 from cascadebench.eventlog import EventLog
-from cascadebench.harbor import TrialRecord, TrialStatus, is_free_agent
+from cascadebench.harbor import TrialRecord, TrialStatus, is_free_agent, kwarg_text
+from cascadebench.harbor.outcomes import ACCOUNT_ERROR_CODES, TRIAL_CAP_CODES, rule
+from cascadebench.harbor.trials import read_session_id
+from cascadebench.runner.gateway_client import (
+    SessionSummary,
+    summarize_session,
+    trial_session_key,
+)
 from cascadebench.runner.planning import Unit
-from cascadebench.runner.spec import ExperimentSpec, RetryPolicy
+from cascadebench.runner.science import (
+    ScienceRecord,
+    read_science,
+    science_fields,
+    task_declares_science,
+    task_metadata,
+    task_role,
+)
+from cascadebench.runner.spec import ConditionSpec, ExperimentSpec, RetryPolicy
 
 __all__ = [
     "PROGRESS_STATUSES",
+    "UNRESOLVED_INFRA",
     "ReconcileResult",
     "Resolution",
     "attribute_trials",
     "decide",
     "failure_counts",
+    "is_not_started",
     "reconcile_batch",
+    "retry_not_before",
     "unit_summary",
 ]
 
+#: The ``status`` of a results row whose unit ran out of infrastructure retries.
+UNRESOLVED_INFRA: Final = "unresolved-infra"
+
 #: Trial statuses that mean "the trial ran to its end and produced a result" (for the
 #: no-progress rule): anything but CANCELLED, KILLED and "never started".
-PROGRESS_STATUSES: Final = frozenset({"VALID", "GRADED_ERROR", "INFRA_ERROR", "DAMAGED"})
+PROGRESS_STATUSES: Final = frozenset(
+    {
+        "VALID",
+        "GRADED_ERROR",
+        "TRIAL_CAP_EXCEEDED",
+        "ARTIFACT_COLLECTION_FAILED",
+        "INFRA_ERROR",
+        "DAMAGED",
+    }
+)
 
 RETRY: Final = "RETRY"
 INTERRUPTED: Final = "INTERRUPTED"
 NOT_STARTED: Final = "NOT_STARTED"
+BUDGET: Final = "BUDGET"
+#: The kind of a trial nobody can classify safely: like ``BUDGET`` it never counts, is never
+#: retried by the policy and stops the run, the unit staying pending until a person decides.
+HUMAN: Final = "HUMAN"
+_UNTIL: Final = re.compile(r"\buntil=(\S+)")
 
 # When several trials claim one unit (it should never happen), the best is kept.
 _PREFERENCE: Final = {
     TrialStatus.VALID: 0,
     TrialStatus.GRADED_ERROR: 0,
+    TrialStatus.TRIAL_CAP_EXCEEDED: 0,
+    TrialStatus.ARTIFACT_COLLECTION_FAILED: 0,
     TrialStatus.INFRA_ERROR: 1,
+    TrialStatus.BUDGET_STOP: 1,
+    TrialStatus.NEEDS_HUMAN: 1,
     TrialStatus.DAMAGED: 2,
     TrialStatus.CANCELLED: 3,
     TrialStatus.KILLED: 4,
 }
+
+
+def utcnow() -> datetime:
+    """The current UTC time (a function so tests can replace it)."""
+    return datetime.now(UTC)
 
 
 @dataclass
@@ -112,6 +169,13 @@ class ReconcileResult:
     discarded: list[str] = field(default_factory=list)  # trial names discarded by a human
     # ledger unit -> amount, for duplicate and discarded trials (booked now or earlier)
     extra_spends: dict[str, str] = field(default_factory=dict)
+    # trials the gateway refused (or the provider has no credit for): the run must stop
+    budget_stops: list[dict[str, Any]] = field(default_factory=list)
+    # unit id -> seconds an outage-class retry waits before it may run again
+    waits: dict[str, float] = field(default_factory=dict)
+    # gateway trials that spent tokens but cannot be found in the gateway's log by their session
+    # key (or share it with another trial): their cost and cap cannot be told apart; the run stops
+    unattributed_gateway: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -141,8 +205,49 @@ def failure_counts(journal_path: Path) -> dict[str, Counter[str]]:
     return counts
 
 
+def is_not_started(record: Any) -> bool:
+    """Whether a unit is ``failed`` in the journal only because its batch never started a trial
+    for it (the error text starts with ``NOT_STARTED:``).
+
+    Such a unit has not failed at anything: no trial ran, nothing is counted against it, and a
+    ``resume`` runs it again.  A status report counts it as *not started*, not as *failed*.
+    """
+    error = getattr(record, "error", None)
+    return (
+        getattr(record, "state", None) is UnitState.FAILED
+        and isinstance(error, str)
+        and error.startswith(f"{NOT_STARTED}:")
+    )
+
+
+def retry_not_before(record: Any) -> datetime | None:
+    """When a unit that failed with a waiting retry may run again (``None``: whenever).
+
+    Read from the unit's journal record: the ``RETRY`` error text carries ``until=<UTC time>``,
+    written by :func:`reconcile_batch`, so the wait survives any number of crashes.
+    """
+    error = getattr(record, "error", None)
+    if getattr(record, "state", None) is not UnitState.FAILED or not isinstance(error, str):
+        return None
+    if not error.startswith(f"{RETRY}:"):
+        return None
+    match = _UNTIL.search(error)
+    if match is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _norm(path: str | None) -> str | None:
     return None if path is None else os.path.normpath(path)
+
+
+def _kwarg_text(value: Any) -> str:
+    """A recorded kwarg as comparable text (structured values as sorted compact JSON)."""
+    return kwarg_text(value)
 
 
 def attribute_trials(
@@ -171,7 +276,7 @@ def attribute_trials(
     unattributed: list[TrialRecord] = []
     for trial in trials:
         digest = by_path.get(_norm(trial.task_path)) or by_harbor.get(trial.task_digest or "")
-        recorded = {key: str(value) for key, value in trial.agent_kwargs.items()}
+        recorded = {key: _kwarg_text(value) for key, value in trial.agent_kwargs.items()}
         candidates = [
             condition
             for condition, agent in agents.items()
@@ -181,7 +286,7 @@ def attribute_trials(
             exact = [
                 condition
                 for condition in candidates
-                if {str(k): str(v) for k, v in agents[condition]["kwargs"].items()} == recorded
+                if _manifest_kwargs(agents[condition]) == recorded
             ]
             candidates = (
                 exact
@@ -191,7 +296,7 @@ def attribute_trials(
                     for condition in candidates
                     if all(
                         recorded.get(key) == value
-                        for key, value in agents[condition]["kwargs"].items()
+                        for key, value in _manifest_kwargs(agents[condition]).items()
                     )
                 ]
             )
@@ -201,6 +306,12 @@ def attribute_trials(
         else:
             assigned.setdefault(unit_id, []).append(trial)
     return assigned, unattributed
+
+
+def _manifest_kwargs(agent: Mapping[str, Any]) -> dict[str, str]:
+    """The kwargs a batch manifest recorded for one agent entry, as comparable text."""
+    merged = {**dict(agent.get("kwargs") or {}), **dict(agent.get("json_kwargs") or {})}
+    return {str(key): _kwarg_text(value) for key, value in merged.items()}
 
 
 def _choose(trials: list[TrialRecord]) -> tuple[TrialRecord, list[TrialRecord]]:
@@ -222,12 +333,18 @@ def decide(
     previous: Counter[str],
     *,
     paid: bool = False,
+    retryable: bool = True,
 ) -> tuple[str, str | None]:
     """Apply the retry policy.
 
     Returns ``("complete", None)`` for an accepted outcome,
     ``("final", None)`` for a final failure, or ``("fail", kind)`` with kind
-    ``RETRY``, ``INTERRUPTED`` or ``NOT_STARTED``.
+    ``RETRY``, ``INTERRUPTED``, ``NOT_STARTED``, ``BUDGET`` (a spending bound stopped the
+    trial) or ``HUMAN`` (nobody can classify it safely): neither is counted or retried by this
+    policy, and the run stops.
+
+    ``retryable=False`` is for an infrastructure failure that a retry cannot fix (a rejected
+    credential, a malformed request, a missing model): it is final at once.
 
     For a ``paid`` unit every earlier ``RETRY`` and ``INTERRUPTED`` record is a
     paid failure (a trial that may have spent money without a result), and the
@@ -240,12 +357,20 @@ def decide(
         return "fail", NOT_STARTED
     if status.accepted:
         return "complete", None
+    if status is TrialStatus.BUDGET_STOP:
+        return "fail", BUDGET
+    if status is TrialStatus.NEEDS_HUMAN:
+        return "fail", HUMAN
     paid_rerun_left = previous[RETRY] + previous[INTERRUPTED] < policy.max_paid_reruns
     if status in (TrialStatus.INFRA_ERROR, TrialStatus.DAMAGED):
-        counted = status.value in policy.statuses and (
-            status is not TrialStatus.INFRA_ERROR
-            or policy.exception_types is None
-            or exception_type in policy.exception_types
+        counted = (
+            retryable
+            and status.value in policy.statuses
+            and (
+                status is not TrialStatus.INFRA_ERROR
+                or policy.exception_types is None
+                or exception_type in policy.exception_types
+            )
         )
         if counted and previous[RETRY] + 1 < policy.max_attempts and (not paid or paid_rerun_left):
             return "fail", RETRY
@@ -266,8 +391,38 @@ def unit_summary(
     job_name: str,
     status: TrialStatus | None,
     final_failure: bool,
+    condition: ConditionSpec | None = None,
+    infra_failures: int = 0,
+    trial_attempts: int | None = None,
+    local_record: Mapping[str, Any] | None = None,
+    gateway: SessionSummary | None = None,
+    science: ScienceRecord | None = None,
+    gateway_session: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The tidy record of a unit's accepted (or final) trial; one line of ``results.jsonl``."""
+    """The tidy record of a unit's accepted (or final) trial; one line of ``results.jsonl``.
+
+    Besides the trial's own numbers it records how the unit was classified (``outcome_class``,
+    ``outcome_key``), the route and model of its condition (``route``, ``model``,
+    ``model_kind``: local and API results must never be pooled by accident), how many of its
+    attempts ended in infrastructure failures (``infra_failures`` of ``trial_attempts``), and,
+    for a local condition, the reproducibility record of the model that ran.  A unit that ran out
+    of infrastructure retries has the status ``unresolved-infra`` (the trial's own status is
+    kept in ``trial_status``) and is never dropped.  A trial that reached the gateway's
+    per-trial cap gets reward 0 from the runner (``reward_source = "runner"``) and the flag
+    ``trial_cap_exceeded``.  ``science`` is what the verifier's ``science_metrics.json`` held
+    (:mod:`cascadebench.runner.science`): the diagnostic metrics with ``null`` kept as ``null``,
+    the per-artifact components, and a recorded problem when a file that should be there is not
+    usable.  ``task_metadata`` carries the task's difficulty factors and ``role`` says whether it
+    is a correction or a control.
+    """
+    unresolved = bool(
+        final_failure
+        and status in (TrialStatus.INFRA_ERROR, TrialStatus.DAMAGED)
+        and trial is not None
+    )
+    capped = status is TrialStatus.TRIAL_CAP_EXCEEDED
+    collection_failed = status is TrialStatus.ARTIFACT_COLLECTION_FAILED
+    scored_by_runner = capped or collection_failed  # no verifier reward: the runner records 0
     record: dict[str, Any] = {
         "experiment": unit.experiment,
         "unit_id": unit.unit_id,
@@ -277,12 +432,33 @@ def unit_summary(
         "harbor_task_digest": (trial.task_digest if trial else None) or unit.task.harbor_digest,
         "condition": unit.condition,
         "attempt": unit.attempt,
-        "status": status.value if status is not None else "NOT_STARTED",
-        "valid": bool(trial and trial.reward_valid),
+        "status": UNRESOLVED_INFRA
+        if unresolved
+        else (status.value if status is not None else "NOT_STARTED"),
+        "trial_status": status.value if status is not None else "NOT_STARTED",
+        "valid": scored_by_runner or bool(trial and trial.reward_valid),
         "final_failure": final_failure,
         "job": job_name,
         "trial": trial.trial_name if trial else None,
+        "route": condition.effective_route if condition else None,
+        "model": condition.model if condition else None,
+        "model_kind": condition.model_kind if condition else None,
+        "outcome_class": trial.outcome_class if trial else None,
+        "outcome_key": trial.outcome_key if trial else None,
+        "infra_failures": infra_failures + (1 if status is not None and unresolved else 0),
+        "trial_attempts": trial_attempts,
+        "trial_cap_exceeded": capped,
+        "artifact_collection_failed": collection_failed,
+        "suspect_outage": bool(trial and trial.suspect_outage),
     }
+    if local_record is not None:
+        record["reproducibility"] = dict(local_record)
+    metadata = task_metadata(unit.task.path)
+    record["task_metadata"] = metadata
+    record["role"] = task_role(metadata)
+    if science is None:
+        science = ScienceRecord("not-read")
+    record.update(science_fields(science))
     fields = (
         "reward",
         "exception_type",
@@ -294,11 +470,38 @@ def unit_summary(
         "agent_version",
         "duration_s",
         "agent_execution_s",
+        "environment_setup_s",
+        "agent_setup_s",
+        "verifier_s",
     )
     for name in fields:
         record[name] = getattr(trial, name) if trial else None
     record["rewards"] = dict(trial.rewards) if trial else {}
     record["cost_usd"] = None if trial is None or trial.cost_usd is None else str(trial.cost_usd)
+    if scored_by_runner:
+        record["reward"] = 0.0
+        record["rewards"] = {"reward": 0.0}
+        record["reward_source"] = "runner"
+    if collection_failed and trial is not None:
+        record["artifact_collection_error"] = trial.outcome_detail
+    if gateway is not None:
+        # Attributed by session key (a trial's summarisation and continuation calls included).  A
+        # trial that spent tokens but has no line in the log cannot be priced by the gateway.
+        tokens = trial.n_input_tokens if trial is not None else None
+        record["gateway_session_key"] = gateway.key
+        record["gateway_attributed"] = gateway.known or not tokens
+    if gateway is not None and gateway.known:
+        # The gateway's own booking is the cost of a gateway trial, not LiteLLM's estimate.
+        record["harbor_cost_usd"] = record["cost_usd"]
+        record["cost_usd"] = str(gateway.booked_usd)
+        record["cost_source"] = "gateway_log"
+        record["gateway_requests"] = gateway.n_requests
+        record["gateway_refusals"] = list(gateway.refusals)
+    if gateway_session is not None:
+        # The ledger's own figures for the trial's session (docs/GATEWAY.md 10.1).
+        record["gateway_ledger_spent_usd"] = gateway_session.get("spent_usd")
+        record["gateway_cap_usd"] = gateway_session.get("cap_usd")
+        record["gateway_committed_usd"] = gateway_session.get("committed_usd")
     record["started_at"] = trial.started_at if trial else None
     record["finished_at"] = trial.finished_at if trial else None
     return record
@@ -449,6 +652,77 @@ def _book_extra(
     return True
 
 
+def _with_row(trial: TrialRecord, key: str, code: str | None) -> TrialRecord:
+    row = rule(key)
+    return dataclasses.replace(
+        trial,
+        status=TrialStatus(row.status),
+        outcome_key=row.key,
+        outcome_class=row.outcome.value,
+        retryable=False,
+        wait=False,
+        gateway_code=code,
+    )
+
+
+def refine_with_gateway(
+    trial: TrialRecord,
+    summary: SessionSummary | None,
+    session: Mapping[str, Any] | None = None,
+) -> TrialRecord:
+    """Ask the gateway what happened to a trial whose exception does not say it all.
+
+    Every final refusal of the gateway reaches Harbor as an ``AuthenticationError``, which a
+    credential problem produces too, and the provider's own account error (spend limit, empty
+    balance, rejected key) reaches it as the provider's ``AuthenticationError`` or
+    ``BadRequestError``; the gateway's request log (``summary``, the lines of the trial's session
+    key) and its per-session record (``session``, from the status document) say which it was.
+
+    * A final refusal other than the per-trial cap, or the provider account error, makes the trial
+      a budget stop (``BUDGET_STOP``): the run stops and the unit stays pending.  It wins over a
+      cap refusal of the same trial (fail closed: whatever else the gateway said, a person looks).
+    * The per-trial cap (``session_cap_exceeded``) alone makes it an agent-caused
+      ``TRIAL_CAP_EXCEEDED``.  A trial whose exception said "cap" is believed only if the gateway's
+      own records agree (a log line or the session record for *its* key): when they are there and
+      do not show it, the refusal may have been charged to another session, and the trial is a
+      budget stop instead.
+    * Without any record the trial keeps the status its exception message gave it.
+    """
+    if trial.status not in (
+        TrialStatus.INFRA_ERROR,
+        TrialStatus.BUDGET_STOP,
+        TrialStatus.TRIAL_CAP_EXCEEDED,
+    ):
+        return trial
+    known = summary is not None and summary.known
+    final = list(summary.final_refusals) if known and summary is not None else []
+    stops = [code for code in final if code not in TRIAL_CAP_CODES]
+    capped = any(code in TRIAL_CAP_CODES for code in final) or bool(
+        session is not None and session.get("refused_for_cap")
+    )
+    if stops:
+        code = stops[0]
+        key = "budget.provider_account" if code in ACCOUNT_ERROR_CODES else "budget.gateway_refused"
+        return trial if trial.outcome_key == key else _with_row(trial, key, code)
+    if trial.status is TrialStatus.TRIAL_CAP_EXCEEDED:
+        if capped or not (known or session is not None):
+            return trial
+        return _with_row(trial, "budget.gateway_refused", trial.gateway_code)
+    if capped:
+        return _with_row(trial, "agent.trial_cap", sorted(TRIAL_CAP_CODES)[0])
+    return trial
+
+
+def _shared_session_keys(trials: Sequence[TrialRecord]) -> set[str]:
+    """Session keys that more than one trial of a batch recorded (they cannot be told apart)."""
+    seen: Counter[str] = Counter()
+    for trial in trials:
+        key = trial_session_key(read_session_id(trial.trial_dir))
+        if key is not None:
+            seen[key] += 1
+    return {key for key, count in seen.items() if count > 1}
+
+
 def reconcile_batch(
     *,
     manifest: Mapping[str, Any],
@@ -459,11 +733,21 @@ def reconcile_batch(
     events: EventLog,
     ledger: Ledger | None,
     resolution: Resolution | None = None,
+    gateway_rows: Sequence[Mapping[str, Any]] | None = None,
+    clock: Callable[[], datetime] | None = None,
+    gateway_sessions: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ReconcileResult:
     """Record the outcome of every unit of one batch; see the module docstring.
 
     ``resolution`` (from ``resolve_blocked`` only) carries a human's decisions
-    for trials that cannot be attributed automatically.
+    for trials that cannot be attributed automatically.  ``gateway_rows`` are the parsed lines
+    of the gateway's request log and ``gateway_sessions`` its per-session records (the status
+    document's ``sessions``, by session key); ``None``: not available.  Trials of ``gateway``
+    conditions are matched to both by **session key** (never by ``client_session``: a trial's
+    summarisation and continuation calls carry other client sessions), which classifies a refusal
+    and gives the trial's real cost.  Two trials of one batch with the same session key cannot be
+    told apart and get no attribution.
+    ``clock`` replaces :func:`utcnow` (the time before which a waiting retry may not run).
     """
     job_name = manifest["job_name"]
     result = ReconcileResult(job_name=job_name)
@@ -513,6 +797,9 @@ def reconcile_batch(
                 "reconcile.damaged", job=job_name, trial=trial.trial_name, problem=trial.problem
             )
     previous = failure_counts(journal.path)
+    shared_keys = _shared_session_keys(trials) if spec.gateway_conditions else set()
+    for key in sorted(shared_keys):
+        events.emit("gateway.session_collision", job=job_name, session_key=key)
     paid = manifest.get("paid") or {}
     ledger_units: Mapping[str, str] = paid.get("units", {})
     marker = f"[{job_name}]"
@@ -549,18 +836,97 @@ def reconcile_batch(
         else:
             if not (record.state is UnitState.RUNNING and record.session == journal.session_id):
                 journal.claim(unit_id)  # interrupted claim of an earlier invocation
+            condition = spec.condition(unit.condition)
+            gateway_summary: SessionSummary | None = None
+            gateway_session: Mapping[str, Any] | None = None
+            if condition.effective_route == "gateway" and chosen is not None:
+                key = trial_session_key(read_session_id(chosen.trial_dir))
+                if key is not None and key not in shared_keys:
+                    if gateway_rows is not None:
+                        gateway_summary = summarize_session(gateway_rows, key)
+                    if gateway_sessions is not None:
+                        gateway_session = gateway_sessions.get(key)
+                elif gateway_rows is not None:
+                    gateway_summary = summarize_session(gateway_rows, None)
+                if (
+                    gateway_summary is not None
+                    and not gateway_summary.known
+                    and chosen.n_input_tokens
+                    and chosen.status.value != "CANCELLED"
+                ):
+                    # It made model calls (through the gateway, by construction) and the gateway's
+                    # log has none under its key: the session id did not arrive, or it is shared.
+                    failure = {
+                        "unit": unit.label,
+                        "unit_id": unit_id,
+                        "trial": chosen.trial_name,
+                        "session_key": key,
+                        "reason": "shared session key" if key in shared_keys else "no log line",
+                    }
+                    result.unattributed_gateway.append(failure)
+                    events.emit("gateway.unattributed_trial", job=job_name, **failure)
+                refined = refine_with_gateway(chosen, gateway_summary, gateway_session)
+                if refined is not chosen:
+                    events.emit(
+                        "reconcile.gateway_refusal",
+                        job=job_name,
+                        unit=unit.label,
+                        trial=chosen.trial_name,
+                        was=chosen.outcome_key,
+                        now=refined.outcome_key,
+                        code=refined.gateway_code,
+                    )
+                chosen = refined
             status = chosen.status if chosen else None
             result.statuses[status.value if status else NOT_STARTED] += 1
+            counts = previous.get(unit_id, Counter())
             action, kind = decide(
                 status,
                 chosen.exception_type if chosen else None,
                 spec.retry,
-                previous.get(unit_id, Counter()),
-                paid=spec.condition(unit.condition).paid,
+                counts,
+                paid=condition.paid,
+                retryable=chosen.retryable if chosen else True,
             )
             if action in ("complete", "final"):
+                science = None
+                if chosen is not None and status is not None and status.accepted:
+                    science = (
+                        ScienceRecord("not-run")
+                        if status
+                        in (TrialStatus.TRIAL_CAP_EXCEEDED, TrialStatus.ARTIFACT_COLLECTION_FAILED)
+                        else read_science(
+                            chosen.trial_dir,
+                            declared=task_declares_science(str(unit.task.path)),
+                            harbor_reward=chosen.reward,
+                        )
+                    )
+                    if science.problem:
+                        events.emit(
+                            "reconcile.science_problem",
+                            unit=unit.label,
+                            trial=chosen.trial_name,
+                            file=science.status,
+                            problem=science.problem,
+                        )
                 summary = unit_summary(
-                    unit, chosen, job_name=job_name, status=status, final_failure=action == "final"
+                    unit,
+                    chosen,
+                    job_name=job_name,
+                    status=status,
+                    final_failure=action == "final",
+                    condition=condition,
+                    infra_failures=counts[RETRY],
+                    # trials that actually ran (a claim that launched nothing is not an attempt)
+                    trial_attempts=counts[RETRY]
+                    + counts[INTERRUPTED]
+                    + counts[BUDGET]
+                    + counts[HUMAN]
+                    + 1,
+                    local_record=(manifest.get("local_models") or {}).get(unit.condition),
+                    gateway=gateway_summary,
+                    science=science,
+                    gateway_session=gateway_session,
                 )
                 journal.complete(unit_id, summary)
                 result.completed[unit_id] = summary["status"]
@@ -581,8 +947,28 @@ def reconcile_batch(
                     else "no trial directory"
                 )
                 where = f"{chosen.trial_name} " if chosen else ""
-                journal.fail(unit_id, f"{kind}: {detail} {where}{marker}", retryable=True)
+                wait_s = 0.0
+                if kind == RETRY and chosen is not None and chosen.wait:
+                    wait_s = spec.retry.backoff_seconds(counts[RETRY] + 1)
+                until = ""
+                if wait_s > 0:
+                    moment = (clock or utcnow)() + timedelta(seconds=wait_s)
+                    until = f"until={moment.strftime('%Y-%m-%dT%H:%M:%S.%fZ')} "
+                    result.waits[unit_id] = wait_s
+                journal.fail(unit_id, f"{kind}: {detail} {where}{until}{marker}", retryable=True)
                 result.failed[unit_id] = str(kind)
+                if kind in (BUDGET, HUMAN) and chosen is not None:
+                    result.budget_stops.append(
+                        {
+                            "unit": unit.label,
+                            "unit_id": unit_id,
+                            "trial": chosen.trial_name,
+                            "key": chosen.outcome_key,
+                            "code": chosen.gateway_code,
+                            "exception_type": chosen.exception_type,
+                            "detail": chosen.outcome_detail,
+                        }
+                    )
                 events.emit(
                     "unit.retry",
                     unit=unit.label,

@@ -26,6 +26,10 @@ __all__ = [
     "find_runner",
     "flock_holders",
     "format_status",
+    "journal_stops",
+    "parse_pairs",
+    "plan_unit_list",
+    "planned_units",
     "read_results",
     "render_analysis",
 ]
@@ -159,12 +163,25 @@ def format_status(status: RunStatus, runner: RunnerProcess) -> str:
             lines.append(f"  {job}: no process holds it; `cb resume` recovers it")
     lines.append("by condition:")
     for condition, row in status.by_condition.items():
+        kind = f", {row['model_kind']} model" if row.get("model_kind") else ""
         lines.append(
-            f"  {condition}: done {row['done']}, valid {row['valid']},"
+            f"  {condition} [{row.get('route', '?')}{kind}]: done {row['done']},"
+            f" valid {row['valid']},"
             f" mean reward over valid {_fmt_mean(row['mean_reward_over_valid'])}"
             f" (n={row['n_valid_rewards']}), graded errors {row['graded_error']},"
-            f" final failures {row['final_failures']}, suspect rate limit"
+            f" final failures {row['final_failures']},"
+            f" unresolved infra {row.get('unresolved_infra', 0)}, suspect rate limit"
             f" {row['suspect_rate_limit']}"
+            + (
+                f", trial cap exceeded {row['trial_cap_exceeded']}"
+                if row.get("trial_cap_exceeded")
+                else ""
+            )
+            + (
+                f", artifact collection failed {row['artifact_collection_failed']}"
+                if row.get("artifact_collection_failed")
+                else ""
+            )
         )
     lines.append(
         "damaged trials: " + (", ".join(status.damaged_trials) if status.damaged_trials else "none")
@@ -200,6 +217,56 @@ def read_results(run_dir: Path) -> tuple[list[dict[str, Any]], str]:
     return records, hashlib.sha256(raw).hexdigest()
 
 
+def planned_units(run_dir: Path) -> dict[str, int]:
+    """Planned units per condition, from ``plan.json`` (empty when it is missing)."""
+    try:
+        plan = json.loads((run_dir / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    counts: dict[str, int] = {}
+    for unit in plan.get("units", []):
+        counts[str(unit.get("condition"))] = counts.get(str(unit.get("condition")), 0) + 1
+    return counts
+
+
+def plan_unit_list(run_dir: Path) -> list[dict[str, Any]] | None:
+    """Every planned unit of ``plan.json`` (``None`` when the plan is missing or unreadable).
+
+    Each unit has ``unit_id``, ``task_id``, ``condition``, ``attempt``, ``state`` and
+    ``in_results``; the pair-level analysis uses them for exact planned attempts per cell.
+    """
+    try:
+        plan = json.loads((run_dir / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    units = plan.get("units") if isinstance(plan, dict) else None
+    if not isinstance(units, list):
+        return None
+    return [unit for unit in units if isinstance(unit, dict)]
+
+
+def journal_stops(run_dir: Path) -> dict[str, str] | None:
+    """Units the run stopped on, from its journal: unit id -> ``BUDGET`` or ``HUMAN``.
+
+    A unit counts when it is currently failed with a recorded error that starts with the kind
+    (docs/ERROR_POLICY.md: a gateway refusal, or an error nobody can classify safely).  ``None``
+    when the journal is missing or cannot be replayed (the counts are then unknown, not zero).
+    """
+    from cascadebench.checkpoint import UnitState, replay_journal
+
+    try:
+        state = replay_journal(run_dir / "journal.jsonl", lock_timeout=2.0)
+    except Exception:
+        return None
+    stops: dict[str, str] = {}
+    for unit_id, record in state.units.items():
+        if record.state is UnitState.FAILED and record.error:
+            for kind in ("BUDGET", "HUMAN"):
+                if record.error.startswith(f"{kind}:"):
+                    stops[unit_id] = kind
+    return stops
+
+
 def analysis_seed(spec_hash: str) -> int:
     """The default seed of ``cb analyze``: derived from the run's spec hash."""
     from cascadebench.seeds import derive_seed
@@ -232,14 +299,66 @@ def _p(value: Any) -> str:
     return f"{value:.4g}"
 
 
-def render_analysis(document: Mapping[str, Any]) -> str:
-    """A readable summary of the JSON document ``cb analyze`` writes."""
-    report = document["report"]
+def render_analysis(document: Mapping[str, Any], *, show_infrastructure: bool = False) -> str:
+    """A readable summary of the JSON document ``cb analyze`` writes.
+
+    A run whose conditions have one model kind prints one report; with both kinds, one report
+    per kind (they are never pooled).  ``show_infrastructure`` adds the table of infrastructure
+    failures, and every sensitivity analysis the document holds is printed side by side with its
+    primary analysis.
+    """
+    from cascadebench.cli.sensitivity import (
+        render_groups,
+        render_infrastructure,
+        render_sensitivity,
+    )
+
     rng = document["rng"]
+    groups = document.get("groups") or [{"model_kind": None, "report": document["report"]}]
     lines = [
         f"experiment {document['experiment']}: {document['n_records']} result records"
         f" ({'complete' if document['complete'] else 'INCOMPLETE'} run)",
         f"seed {rng['seed']} ({rng['derivation']})",
+    ]
+    pair_report = document.get("pair_report")
+    if pair_report:
+        # Only a run with matched pairs (or --prereg) gets this line and the report below.
+        from cascadebench.cli.pairrender import render_header_line
+
+        lines.append(render_header_line(document["preregistration"]))
+    kinds = {k: v for k, v in (document.get("model_kinds") or {}).items() if v}
+    if kinds:
+        lines.append("model kinds: " + ", ".join(f"{c} = {k}" for c, k in kinds.items()))
+    grouping = render_groups(groups)
+    if grouping:
+        lines.append(grouping)
+    for group in groups:
+        if len(groups) > 1:
+            lines.append("")
+            lines.append(f"== model kind: {group['model_kind']} ==")
+        lines.extend(_render_report(group["report"]))
+        if group.get("sensitivity"):
+            lines.append("")
+            lines.append(render_sensitivity(group["sensitivity"]))
+    if show_infrastructure and document.get("infrastructure"):
+        lines.append("")
+        lines.append(render_infrastructure(document["infrastructure"]))
+    science = document.get("science")
+    if science and science.get("by_condition"):
+        from cascadebench.cli.metrics import render_science
+
+        lines.append("")
+        lines.append(render_science(science))
+    if pair_report:
+        from cascadebench.cli.pairrender import render_pair_report
+
+        lines.append("")
+        lines.append(render_pair_report(document["preregistration"], pair_report))
+    return "\n".join(lines)
+
+
+def _render_report(report: Mapping[str, Any]) -> list[str]:
+    lines = [
         f"invalid-trial policy: {report['invalid_policy'] or 'none needed'};"
         f" unpaired tasks: {report['unpaired_policy']}; confidence {report['confidence']}",
         "",
@@ -269,7 +388,7 @@ def render_analysis(document: Mapping[str, Any]) -> str:
         lines.append("")
         lines.append("notes:")
         lines.extend(f"  - {note}" for note in report["notes"])
-    return "\n".join(lines)
+    return lines
 
 
 def utc_now_text() -> str:

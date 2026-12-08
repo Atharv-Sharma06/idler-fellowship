@@ -129,9 +129,16 @@ def code_text(tree: ast.Module) -> list[str]:
 
 
 def test_the_package_has_the_expected_modules() -> None:
+    # Why this list is pinned: every rule test of this file is parametrised over the package's
+    # ``*.py`` files (``MODULES``), so a new module is checked automatically (no network or
+    # credential words, no float, no file I/O in pure modules, full annotations, frozen
+    # dataclasses, documented exports).  The pin adds nothing technical: it makes adding a module
+    # a deliberate act that a person reviews, because the package is the money gate.  The gateway
+    # review (docs/reviews/gateway_review.md) added ``ceiling.py`` here, with its own tests.
     assert MODULE_IDS == [
         "__init__.py",
         "accounting.py",
+        "ceiling.py",
         "chain.py",
         "entries.py",
         "errors.py",
@@ -291,6 +298,7 @@ def test_no_field_or_signature_is_annotated_as_float() -> None:
     """Nothing in the package is typed as float: money fields and parameters are Decimal."""
     for module_name in (
         "accounting",
+        "ceiling",
         "chain",
         "entries",
         "estimator",

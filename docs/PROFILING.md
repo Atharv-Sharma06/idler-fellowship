@@ -220,7 +220,7 @@ Prerequisites: a quiet window (no other agent running Docker work, no benchmark 
 Desktop running, free disk (each pf-io trial writes 1 GiB and deletes it).
 
 ```bash
-cd /home/atharv/projects/CascadeBench && source scripts/env.sh
+cd <repo> && source scripts/env.sh
 scripts/profile_concurrency.sh
 ```
 

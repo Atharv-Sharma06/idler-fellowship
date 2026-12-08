@@ -247,3 +247,144 @@ def test_doctor_command_exit_code(cli, monkeypatch) -> None:
         doctor_module, "run_checks", lambda *a, **k: [doctor_module.Check("x", "warn", "meh")]
     )
     assert cli("doctor", "--json").exit_code == 0
+
+
+# ------------------------------------------------------ paths that cannot be looked at (item 1)
+
+
+def _deep_tree(top: Path, levels: int) -> None:
+    """Directories nested past the operating system's path limit (4096 bytes on Linux).
+
+    Built with directory file descriptors, so no path longer than the limit is ever given to the
+    kernel; ``shutil.rmtree`` (which also walks by file descriptors) removes it again.
+    """
+    name = "d" * 60
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for _ in range(levels):
+            os.mkdir(name, dir_fd=fd)
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
+
+
+@pytest.fixture
+def too_deep(repo: Path) -> Path:
+    """A repository whose ``.scratch`` holds one ordinary trial and a tree nested past the limit."""
+    jobs = repo / ".scratch" / "run" / "jobs"
+    _trial(jobs, "cli-deep-b0001", "hello-smoke__DeepOne")
+    top = repo / ".scratch" / "run" / "deep"
+    top.mkdir()
+    _deep_tree(top, 80)
+    return repo
+
+
+def _no_projects(argv, timeout):
+    """A Docker that answers every listing with nothing."""
+    return 0, "", ""
+
+
+def _leftovers_of(repo: Path, tmp_path: Path) -> LeftoverScan:
+    return cleanup_module.scan_leftovers(
+        repo,
+        [repo / ".scratch"],
+        runner=_no_projects,
+        cmdlines=[],
+        environ={"TMPDIR": str(tmp_path / "no-such-tmp")},
+    )
+
+
+def test_a_tree_nested_past_the_path_limit_is_counted_and_the_walk_goes_on(too_deep: Path) -> None:
+    index = build_trial_index([too_deep / ".scratch"])  # raised OSError (File name too long)
+    assert "hello-smoke__deepone" in index.by_lower_name  # the rest of the tree was still walked
+    assert index.uninspected.count == 1
+    assert "File name too long" in index.uninspected.examples[0]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search every directory")
+def test_a_directory_the_user_may_not_search_is_counted_not_a_crash(repo: Path) -> None:
+    jobs = repo / ".scratch" / "run" / "jobs"
+    _trial(jobs, "cli-lock-b0001", "hello-smoke__LockOne")
+    locked = repo / ".scratch" / "run" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0o000)
+    try:
+        index = build_trial_index([repo / ".scratch"])
+    finally:
+        locked.chmod(0o755)
+    assert "hello-smoke__lockone" in index.by_lower_name
+    assert index.uninspected.count == 1
+    assert "Permission denied" in index.uninspected.examples[0]
+
+
+def test_a_path_that_vanished_is_not_counted_as_uninspected(repo: Path) -> None:
+    skipped = cleanup_module.Uninspected()
+    skipped.note(repo / "gone", FileNotFoundError(2, "No such file or directory"))
+    skipped.note(repo / "also-gone", NotADirectoryError(20, "Not a directory"))
+    assert skipped.count == 0 and not skipped
+    skipped.note(repo / "x", PermissionError(13, "Permission denied"))
+    skipped.note(repo / "x", PermissionError(13, "Permission denied"))  # one path, counted once
+    assert skipped.count == 1
+
+
+def test_scan_and_doctor_report_the_skipped_paths_and_never_say_clean(
+    too_deep: Path, tmp_path: Path
+) -> None:
+    scan = _leftovers_of(too_deep, tmp_path)
+    assert scan.uninspected >= 1 and scan.projects == ()
+    assert any("File name too long" in item for item in scan.uninspected_examples)
+    checks = {c.name: c for c in doctor_module._leftover_checks(scan)}
+    for name in ("harbor.orphans", "harbor.temp_dirs"):
+        assert checks[name].status == "warn", checks[name]  # not `ok`: the scan was incomplete
+        assert "could not be inspected" in checks[name].message
+        assert "INCOMPLETE" in checks[name].message
+    assert checks["harbor.uninspected"].status == "warn"
+    assert "could not be inspected" in checks["harbor.uninspected"].message
+    # Nothing skipped: the checks keep the text they always had.
+    clean = {c.name: c for c in doctor_module._leftover_checks(LeftoverScan((), ()))}
+    assert clean["harbor.orphans"].status == "ok" and "harbor.uninspected" not in clean
+    assert clean["harbor.orphans"].message.startswith("no orphaned Compose project;")
+    assert clean["harbor.temp_dirs"].message == "no stale Harbor temp dir of this project"
+
+
+def test_cb_doctor_survives_a_tree_nested_past_the_path_limit(
+    cli, monkeypatch: pytest.MonkeyPatch, too_deep: Path, tmp_path: Path
+) -> None:
+    real_checks = doctor_module.run_checks
+    monkeypatch.setattr(
+        doctor_module,
+        "run_checks",
+        lambda settings, **kwargs: real_checks(
+            settings,
+            environ=GOOD_ENV,
+            runner=_fake_docker(True),
+            scan=lambda: _leftovers_of(too_deep, tmp_path),
+            **kwargs,
+        ),
+    )
+    result = cli("doctor")  # the CLI fixture lets an exception escape: the old code raised OSError
+    assert "could not be inspected" in result.output
+    assert "harbor.uninspected" in result.output
+    assert result.exit_code == 0, result.output  # a warning, not a failure
+    as_json = cli("doctor", "--json")
+    assert as_json.exit_code == 0
+    assert "harbor.uninspected" in as_json.output
+
+
+def test_cb_cleanup_says_it_could_not_look_everywhere(cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    scan = LeftoverScan(
+        (),
+        (),
+        uninspected=2,
+        uninspected_examples=("/x/y: File name too long", "/z: Permission denied"),
+    )
+    monkeypatch.setattr(cleanup_module, "scan_leftovers", lambda *a, **k: scan)
+    result = cli("cleanup", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "2 paths could not be inspected (/x/y: File name too long; /z: Permission denied)" in (
+        result.output
+    )
+    assert "nothing to remove among the paths that could be inspected" in result.output
+    assert "nothing to remove\n" not in result.output  # not a bare "clean"

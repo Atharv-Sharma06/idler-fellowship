@@ -207,9 +207,12 @@ cb generate verify generated/toy/manifest.json --out-root generated/toy     # re
 cb generate crosscheck --family example-only --seed 20261205 --indices 0-2  # same bytes under Python 3.11 and 3.14
 ```
 
-The only family today is a toy marked `EXAMPLE ONLY - NOT A BENCHMARK TASK`. The real
-families come from the research design. The first real environment must pass
-`cb validate` (and an independent review) before any more are generated.
+`cb generate families` lists the registered families: the toy marked `EXAMPLE ONLY - NOT A
+BENCHMARK TASK`, the anchor `fertilizer` (`fertilizer-measurements`, a calibration row),
+`pipeline` (`fertilizer-pipeline`, frozen) and `c1d1` (`cascade-c1d1`, the first engine cell,
+under construction). The research design is in `docs/ENGINE_DESIGN.md` and `docs/EXPANSION_PLAN.md`.
+A family must pass `cb validate` and an independent review before more are generated from its
+design; see `docs/VALIDATION.md`.
 
 ## 11. Experiments, checkpoints and recovery
 
@@ -324,3 +327,7 @@ quantization and runtime with any local results.
 | `docs/harbor/` | Harbor 0.28.0 ground truth: tasks, jobs, agents |
 | `docs/research/` | benchmark rigor, evaluation statistics, API costs |
 | `docs/reviews/` | independent adversarial reviews and their resolutions |
+| `docs/INDEX.md` | one line for every file in `docs/`: what it is, who it is for, its status |
+| `docs/METHODOLOGY.md` | the benchmark's method, with what is built, reviewed and planned |
+| `docs/THREATS_TO_VALIDITY.md` | threats to validity and limitations, and what each result type can support |
+| `docs/REPRODUCIBILITY.md` | how to reproduce the work, and what is deterministic, secret or hardware-dependent |

@@ -26,18 +26,27 @@ process lifecycle"):
 * **The exit code is recorded, never trusted**: :class:`JobOutcome` carries the
   trial records read from disk (:func:`~cascadebench.harbor.trials.load_trials`).
 
-Paid jobs (any agent but ``oracle`` and ``nop``) are refused
-(:class:`PaidJobRefusedError`) unless the caller passes ``allow_paid=True``
-**and** the budget ``permit`` and ``ledger`` of an open reservation for exactly
-this job's paid trials (one ledger unit per paid trial, every one still open,
-the reservation's note naming the job; checked with
-:func:`cascadebench.budget.require_job_reservation` right before launch).
-``allow_paid=True`` alone launches nothing.  Paid jobs are also refused when a
-task or the overlay interpolates variables of Harbor's environment
-(:mod:`cascadebench.harbor.hostenv`), and only the allow-listed variables of the
-env file reach Harbor (:attr:`JobSpec.env_file_names`).  Settling the
-reservation afterwards is the caller's job.  Free jobs are unaffected by all of
-this.
+Paid jobs (routes ``direct`` and ``gateway``, see :mod:`cascadebench.harbor.routes`) are
+refused (:class:`PaidJobRefusedError`) unless the caller passes ``allow_paid=True`` and the
+proof their route needs:
+
+* ``direct`` agents: the budget ``permit`` and ``ledger`` of an open reservation for exactly
+  this job's ``direct`` trials (one ledger unit per trial, every one still open, the
+  reservation's note naming the job; checked with
+  :func:`cascadebench.budget.require_job_reservation` right before launch).
+* ``gateway`` agents: a :class:`GatewayAttestation`, the runner's proof that the
+  spend-bounding gateway is up, not halted, and tied to this ledger and experiment.  The
+  gateway reserves per request itself, so no per-trial reservation exists; the per-run token
+  is read from the attestation's token file (mode 0600) at launch and put into Harbor's
+  environment under the agent's key name.
+
+``allow_paid=True`` alone launches nothing.  Paid jobs are also refused when a task or the
+overlay interpolates variables of Harbor's environment (:mod:`cascadebench.harbor.hostenv`),
+and only the allow-listed variables of the env file reach Harbor
+(:attr:`JobSpec.env_file_names`).  Settling the reservation afterwards is the caller's job.
+``local`` jobs cost nothing: they need no permit, no ledger and no env file; Harbor's
+environment gets only the literal dummy key of the agent's spec.  ``free`` jobs are
+unaffected by all of this.
 """
 
 from __future__ import annotations
@@ -72,6 +81,7 @@ _LOG = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_STOP_GRACE_S",
+    "GatewayAttestation",
     "JobLockedError",
     "JobOutcome",
     "PaidJobRefusedError",
@@ -96,8 +106,58 @@ class JobLockedError(RuntimeError):
 
 
 class PaidJobRefusedError(PermissionError):
-    """A job with a paid agent was started without ``allow_paid=True`` and a valid budget
-    permit for exactly its paid trials, or on a task that reads Harbor's environment."""
+    """A job with a paid agent was started without ``allow_paid=True`` and the proof its route
+    needs (a budget permit for exactly its ``direct`` trials, a gateway attestation for its
+    ``gateway`` trials), or on a task that reads Harbor's environment."""
+
+
+@dataclass(frozen=True)
+class GatewayAttestation:
+    """The runner's proof that a spend-bounding gateway can take this job's requests.
+
+    Made by the runner right before a batch (``cascadebench.runner.gateway_client``): the
+    gateway at ``base_url`` answered its status check, is not halted, serves ``experiment`` on
+    ``ledger``, and has room under its ceiling for the batch.  :func:`run_job` refuses a
+    ``gateway`` job without one (or with an old one, or one for another URL), reads the
+    per-run token from ``token_file`` and hands it to Harbor under the agent's key name.  The
+    token itself is never held here.
+    """
+
+    base_url: str
+    experiment: str
+    ledger: str
+    session: str
+    token_file: Path
+    checked_at: datetime
+    available_under_ceiling_usd: str
+    max_age_s: float = 900.0
+
+    def fresh(self, now: datetime | None = None) -> bool:
+        """Whether the check is young enough to launch on (``max_age_s`` seconds)."""
+        moment = now or datetime.now(UTC)
+        return 0 <= (moment - self.checked_at).total_seconds() <= self.max_age_s
+
+
+def read_gateway_token(token_file: Path) -> str:
+    """The gateway's per-run token, read from its file (which must be private to the owner).
+
+    Raises:
+        PaidJobRefusedError: The file is missing, empty, multi-line, or readable by others.
+    """
+    try:
+        mode = token_file.stat().st_mode & 0o777
+        text = token_file.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise PaidJobRefusedError(
+            f"cannot read the gateway token file {token_file}: {exc}"
+        ) from exc
+    if mode & 0o077:
+        raise PaidJobRefusedError(
+            f"the gateway token file {token_file} is readable by others (mode {mode:o}); refusing"
+        )
+    if not text or "\n" in text or len(text) < 8:
+        raise PaidJobRefusedError(f"the gateway token file {token_file} does not hold one token")
+    return text
 
 
 @dataclass(frozen=True)
@@ -292,36 +352,67 @@ def _stop(proc: subprocess.Popen[bytes], grace_s: float, *, interrupt: bool = Tr
     return True
 
 
-def _check_paid_job(spec: JobSpec, permit: SpendPermit | None, ledger: Ledger | None) -> None:
-    """Everything a paid job must satisfy before anything is created or started."""
-    if spec.env_file is None:  # JobSpec already refuses this; never launch on a guess
-        raise PaidJobRefusedError(f"job {spec.job_name} is paid but has no env_file")
-    secrets = parse_env_file(spec.env_file)
-    for agent in spec.agents:
-        # The selected key must come from the experiment's env file.  Otherwise Harbor would
-        # take whatever else the child environment holds under that name (HOME, PATH,
-        # DOCKER_HOST, ...) and send it to the provider as the key.
-        if agent.paid and agent.api_key_name not in secrets:
-            raise EnvFileError(
-                f"agent {agent.name!r} selects its key with api_key_name"
-                f" {agent.api_key_name!r}, which the env file {spec.env_file} does not define"
-            )
-    missing = sorted(name for name in spec.env_allow if name not in secrets)
-    if missing:
-        raise EnvFileError(
-            f"env_allow names {missing}, which the env file {spec.env_file} does not define"
+def _check_gateway_job(spec: JobSpec, gateway: GatewayAttestation | None) -> None:
+    """The proof a ``gateway`` job needs: a fresh attestation for the agents' URL."""
+    if not isinstance(gateway, GatewayAttestation):
+        raise PaidJobRefusedError(
+            f"job {spec.job_name} has a gateway agent; allow_paid=True is not enough: pass the"
+            " GatewayAttestation of a running, not halted gateway (the experiment runner makes"
+            " one right before every batch)"
         )
+    if not gateway.fresh():
+        raise PaidJobRefusedError(
+            f"job {spec.job_name}: the gateway attestation is older than {gateway.max_age_s:g} s"
+        )
+    for agent in spec.gateway_agents:
+        if agent.base_url is None or agent.base_url.rstrip("/") != gateway.base_url.rstrip("/"):
+            raise PaidJobRefusedError(
+                f"job {spec.job_name}: agent {agent.name!r} points at {agent.base_url!r}, but the"
+                f" attested gateway is {gateway.base_url!r}"
+            )
+    read_gateway_token(gateway.token_file)  # refuses an unreadable or world-readable token file
+
+
+def _check_paid_job(
+    spec: JobSpec,
+    permit: SpendPermit | None,
+    ledger: Ledger | None,
+    gateway: GatewayAttestation | None = None,
+) -> None:
+    """Everything a paid job must satisfy before anything is created or started."""
     refs = [
         ref
         for task in spec.task_paths
         for ref in find_host_interpolation(task, extra_compose=spec.extra_compose)
     ]
+    if spec.reserved_agents:
+        if spec.env_file is None:  # JobSpec already refuses this; never launch on a guess
+            raise PaidJobRefusedError(f"job {spec.job_name} is paid but has no env_file")
+        secrets = parse_env_file(spec.env_file)
+        for agent in spec.reserved_agents:
+            # The selected key must come from the experiment's env file.  Otherwise Harbor would
+            # take whatever else the child environment holds under that name (HOME, PATH,
+            # DOCKER_HOST, ...) and send it to the provider as the key.
+            if agent.api_key_name not in secrets:
+                raise EnvFileError(
+                    f"agent {agent.name!r} selects its key with api_key_name"
+                    f" {agent.api_key_name!r}, which the env file {spec.env_file} does not define"
+                )
+        missing = sorted(name for name in spec.env_allow if name not in secrets)
+        if missing:
+            raise EnvFileError(
+                f"env_allow names {missing}, which the env file {spec.env_file} does not define"
+            )
     if refs:
         raise PaidJobRefusedError(
             f"job {spec.job_name} is paid and its tasks read variables of Harbor's environment"
-            " (which holds the experiment key): "
+            " (which holds the experiment key or the gateway token): "
             + "; ".join(sorted({ref.describe() for ref in refs}))
         )
+    if spec.gateway_agents:
+        _check_gateway_job(spec, gateway)
+    if not spec.reserved_agents:
+        return
     if permit is None or ledger is None:
         raise PaidJobRefusedError(
             f"job {spec.job_name} has a paid agent; allow_paid=True is not enough: pass the"
@@ -356,6 +447,7 @@ def run_job(
     parent_env: dict[str, str] | None = None,
     permit: SpendPermit | None = None,
     ledger: Ledger | None = None,
+    gateway: GatewayAttestation | None = None,
 ) -> JobOutcome:
     """Run ``spec`` with Harbor and return what happened.
 
@@ -377,11 +469,13 @@ def run_job(
         poll_s: How often the process and ``stop_event`` are checked.
         parent_env: Where ``HOME``/``PATH``/``LANG``/``TERM``/``DOCKER_*`` are
             taken from (default ``os.environ``).
-        permit: For a paid job, the budget gate's permit: it must reserve
-            exactly one ledger unit per paid trial of the job
+        permit: For a job with ``direct`` agents, the budget gate's permit: it must
+            reserve exactly one ledger unit per ``direct`` trial of the job
             (:attr:`JobSpec.n_paid_trials`), all still open, and its
-            reservation's note must name the job.  Ignored for free jobs.
-        ledger: The ledger that holds ``permit``'s reservation (paid jobs).
+            reservation's note must name the job.  Ignored otherwise.
+        ledger: The ledger that holds ``permit``'s reservation (``direct`` agents).
+        gateway: For a job with ``gateway`` agents, the :class:`GatewayAttestation` of the
+            gateway they point at.  Ignored otherwise.
 
     Raises:
         PaidJobRefusedError: A paid job without ``allow_paid``, without a
@@ -407,7 +501,8 @@ def run_job(
         if extra is not None and not extra.is_file():
             raise FileNotFoundError(f"file not found: {extra}")
     if spec.paid:
-        _check_paid_job(spec, permit, ledger)
+        _check_paid_job(spec, permit, ledger, gateway)
+    harbor_config(spec)  # the last look at the document: every route rule, before anything starts
 
     paths = job_paths(spec.jobs_dir, spec.job_name)
     tmp = Path(tmp_dir).absolute()
@@ -416,12 +511,18 @@ def run_job(
     if any(cwd.iterdir()):
         raise FileExistsError(f"Harbor's working directory must be empty: {cwd}")
     bin_path = str(harbor_bin) if harbor_bin is not None else resolve_harbor_bin()
+    extra_env = dict(spec.local_env)
+    if spec.gateway_agents:
+        assert gateway is not None  # _check_paid_job refused the job otherwise
+        token = read_gateway_token(gateway.token_file)
+        extra_env.update(dict.fromkeys(spec.gateway_key_names, token))
     env = build_child_env(
         tmp_dir=tmp,
-        env_file=spec.env_file if spec.paid else None,
+        env_file=spec.env_file if spec.reserved_agents else None,
         parent_env=parent_env,
         extra_path=Path(bin_path).parent,
-        env_allow=spec.env_file_names if spec.paid else (),
+        env_allow=spec.env_file_names if spec.reserved_agents else (),
+        extra_env=extra_env,
     )
     log = Path(log_path) if log_path is not None else paths["log"]
     log.parent.mkdir(parents=True, exist_ok=True)

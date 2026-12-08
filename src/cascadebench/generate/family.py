@@ -40,6 +40,13 @@ A family implements :class:`TaskFamily`:
     ``False`` (the default) forbids files in ``environment/`` other than the
     Dockerfile, which keeps per-task data out of Docker build contexts
     (docs/harbor/tasks.md 4.3).
+``seed_group``
+    ``1`` (the default): every index has its own instance seed.  A family of
+    matched groups (a correction task and its no-correction control at indices
+    ``2k`` and ``2k + 1``) sets the group size: indices ``i // seed_group`` share
+    one seed, so the members share their dataset and their public/held-out
+    split, and ``sample_params`` derives the member's role from
+    ``index % seed_group``.
 
 Family code must not read the clock, the environment, the file system or the
 network; the framework renders under :func:`~cascadebench.generate.guards.purity_guard`.
@@ -75,6 +82,7 @@ __all__ = [
     "get_family",
     "known_families",
     "register_family",
+    "seed_group_of",
     "validate_family",
 ]
 
@@ -122,6 +130,8 @@ class TaskFamily(Protocol):
     params_model: type[BaseModel]
     pure_module: str | None
     build_context_files: bool
+    #: Instances ``index // seed_group`` share one instance seed (default 1: no sharing).
+    seed_group: int
 
     def sample_params(self, index: int, rng: DeterministicRNG) -> BaseModel: ...
 
@@ -143,6 +153,11 @@ class FamilyBase:
     params_model: ClassVar[type[BaseModel]]
     pure_module: ClassVar[str | None] = None
     build_context_files: ClassVar[bool] = False
+    #: ``index // seed_group`` selects the instance seed.  A family of matched groups (a
+    #: task and its control) sets this to the group size so the members share one dataset
+    #: and one split; ``sample_params`` then derives the member's role from
+    #: ``index % seed_group`` (see :func:`cascadebench.generate._pure.instance_seed`).
+    seed_group: ClassVar[int] = 1
 
     def sample_params(self, index: int, rng: DeterministicRNG) -> BaseModel:
         """Default: every instance uses the parameter model's defaults."""
@@ -233,7 +248,20 @@ def validate_family(family: object) -> TaskFamily:
         if not hasattr(family, attribute):
             raise FamilyError(f"{type(family).__name__} has no attribute {attribute!r}"
                               f" (FamilyBase provides the default {default!r})")  # fmt: skip
+    seed_group_of(family)  # raises FamilyError when present and invalid
     return family  # type: ignore[return-value]
+
+
+def seed_group_of(family: object) -> int:
+    """The family's ``seed_group`` (1 when it does not define one), validated.
+
+    Raises:
+        FamilyError: if the attribute is not an int >= 1.
+    """
+    try:
+        return _pure.require_seed_group(getattr(family, "seed_group", 1))
+    except _pure.GenerationError as exc:
+        raise FamilyError(f"{type(family).__name__}: {exc}") from exc
 
 
 def _hash_files(paths: Sequence[Path]) -> str:

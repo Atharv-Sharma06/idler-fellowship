@@ -115,6 +115,12 @@ def _profiling_main() -> Callable[..., int]:
     return main
 
 
+def _gateway_main() -> Callable[..., int]:
+    from cascadebench.gateway.cli import main
+
+    return main
+
+
 _passthrough(
     app,
     "diagnose",
@@ -159,6 +165,24 @@ for _name, _summary in (
 ):
     _passthrough(profile_app, _name, "cascadebench.profiling", _profiling_main, (_name,), _summary)
 app.add_typer(profile_app, name="profile")
+
+gateway_app = typer.Typer(
+    help="The spend-bounding gateway (cascadebench.gateway, docs/GATEWAY.md): serve, verify,"
+    " status, recover, estimate. Each subcommand passes its options through unchanged; use"
+    " `cb gateway SUBCOMMAND --help`. Only `serve` and `verify` read the provider key, only `serve`"
+    " contacts the provider, and none of them records a grant or an authorization.",
+    no_args_is_help=True,
+    rich_markup_mode=None,
+)
+for _name, _summary in (
+    ("serve", "Run the gateway for a paid Terminus-2 pilot (blocks until stopped)."),
+    ("verify", "Preflight: can the gateway start safely? (no network)"),
+    ("status", "Budget, gateway liveness and request-log summary (read-only)."),
+    ("recover", "Book the reservations a dead gateway session left open as spent."),
+    ("estimate", "Price a pilot plan and say whether it fits the ceiling (read-only)."),
+):
+    _passthrough(gateway_app, _name, "cascadebench.gateway", _gateway_main, (_name,), _summary)
+app.add_typer(gateway_app, name="gateway")
 
 
 # --------------------------------------------------------------------------- doctor
@@ -494,11 +518,17 @@ def _paid_rails(
         spec, settings=settings, run_dir=run_dir, concurrency=concurrency, ledger=ledger
     )
     echo(planned.render())
+    if planned.gateway_problems:
+        raise Refused(
+            "gateway setup: "
+            + "; ".join(planned.gateway_problems)
+            + ". Nothing was launched or written."
+        )
     if not planned.gate.startswith("would pass"):
         raise Refused(f"budget gate: {planned.gate}. Nothing was launched or written.")
-    echo(
-        f"\nThis launches PAID trials of {spec.name!r}; reserved upper estimate {planned.upper_total} USD."
-    )
+    # The wording depends on the route (only a `direct` condition reserves its upper estimate; the
+    # runner reserves nothing on the gateway route); what must be typed does not.
+    echo(f"\n{planned.paid_notice()}")
     confirm_typed(spec.name, what="the experiment name", yes_i_am_the_user=yes_i_am_the_user)
 
 
@@ -528,6 +558,8 @@ def _run_errors(func: Callable[[], Any]) -> Any:
     from cascadebench.budget import BudgetError, SpendNotAuthorized
     from cascadebench.harbor import EnvFileError
     from cascadebench.runner import (
+        GatewaySetupError,
+        RoutePreflightError,
         RunLockedError,
         RunnerError,
         SnapshotError,
@@ -539,8 +571,12 @@ def _run_errors(func: Callable[[], Any]) -> Any:
         return func()
     except SpendNotAuthorized as exc:
         raise Refused(f"budget gate: {exc}") from exc
+    except GatewaySetupError as exc:
+        raise Refused(f"gateway setup: {exc}") from exc
     except RunLockedError as exc:
         raise CliError(f"{exc}; see `cb status` and `cb stop`") from exc
+    except RoutePreflightError as exc:
+        raise CliError(f"{exc}. Nothing was launched.") from exc
     except (RunnerError, SnapshotError, TaskSetError, SpecError, EnvFileError, BudgetError) as exc:
         raise CliError(f"{type(exc).__name__}: {exc}") from exc
 
@@ -782,7 +818,8 @@ def analyze(
     invalid_policy: Annotated[
         str | None,
         typer.Option(
-            help="exclude or count_as_zero for unusable trials; required when there are any."
+            help="exclude or count_as_zero for unusable trials; required when there are any"
+            " (unless the sensitivity report is on, which then uses exclude as the primary)."
         ),
     ] = None,
     unpaired: Annotated[
@@ -792,8 +829,13 @@ def analyze(
         str, typer.Option(help="holm, bh or by (p-value adjustment over the pairs).")
     ] = "holm",
     confidence: Annotated[
-        float, typer.Option(min=0.5, max=0.9999, help="Interval confidence level.")
-    ] = 0.95,
+        float | None,
+        typer.Option(
+            min=0.5,
+            max=0.9999,
+            help="Interval confidence level (default 0.95; with --prereg, the preregistration's).",
+        ),
+    ] = None,
     seed: Annotated[
         int | None,
         typer.Option(
@@ -807,20 +849,72 @@ def analyze(
     allow_incomplete: Annotated[
         bool, typer.Option("--allow-incomplete", help="Analyse a run that is not complete.")
     ] = False,
+    sensitivity: Annotated[
+        bool | None,
+        typer.Option(
+            "--sensitivity/--no-sensitivity",
+            help="Also analyse the same data with unresolved infrastructure failures counted as"
+            " failures, side by side with the primary analysis (unusable trials left out). On by"
+            " default whenever a unit ended as unresolved-infra.",
+        ),
+    ] = None,
+    allow_mixed_model_kinds: Annotated[
+        bool,
+        typer.Option(
+            "--allow-mixed-model-kinds",
+            help="Allow a pair that compares a local-model condition with an API condition (they"
+            " are different experimental conditions and are otherwise kept apart).",
+        ),
+    ] = False,
+    prereg_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--prereg",
+            help="Preregistration file (TOML, strict schema, see configs/prereg/pilot-v1.toml):"
+            " its numbers replace the defaults of the pair-level analysis, its SHA-256 is printed"
+            " and the claim rules of docs/METRICS.md section 11.5 are evaluated. Without it the"
+            " report says it is exploratory and prints no claim check.",
+        ),
+    ] = None,
+    min_valid_attempts: Annotated[
+        int | None,
+        typer.Option(
+            "--min-valid-attempts",
+            min=1,
+            help="A (pair, arm) cell is analysable with at least this many valid attempts"
+            " (default 2; with --prereg, the preregistration's number).",
+        ),
+    ] = None,
 ) -> None:
     """Analyse a run with cascadebench.stats.evaluation_report: per-condition means with
-    task-clustered intervals and paired comparisons, using a seeded numpy Generator."""
+    task-clustered intervals and paired comparisons, using a seeded numpy Generator. Results
+    are grouped by model kind (local and API are never compared in one pair unless asked), and
+    unresolved infrastructure failures get their own table and a sensitivity analysis. When the
+    tasks carry matched pairs (or with --prereg) it also prints the pair-level report: results
+    per arm, the 2 x 2 pair profile, the failure classes and, with a preregistration, the
+    claim checks."""
     import numpy as np
 
     from cascadebench import runner
+    from cascadebench.cli.metrics import aggregate_science
+    from cascadebench.cli.pairreport import build_pair_report
     from cascadebench.cli.runs import (
         ANALYSIS_FORMAT,
         SEED_NAMESPACE,
         analysis_seed,
+        journal_stops,
         parse_pairs,
+        plan_unit_list,
+        planned_units,
         read_results,
         render_analysis,
         utc_now_text,
+    )
+    from cascadebench.cli.sensitivity import (
+        ModelKindError,
+        group_by_model_kind,
+        infrastructure_summary,
+        sensitivity_report,
     )
     from cascadebench.harbor import harbor_version
     from cascadebench.runner.layout import read_json
@@ -835,6 +929,34 @@ def analyze(
     if adjustment not in ("holm", "bh", "by"):
         raise CliError("--adjustment must be holm, bh or by", EXIT_USAGE)
     pairs = parse_pairs(pair or [])
+    prereg = None
+    if prereg_file is not None:
+        import dataclasses
+
+        from cascadebench.cli.prereg import PreregError, load_prereg
+
+        try:
+            prereg = load_prereg(input_path(prereg_file, settings))
+        except PreregError as exc:
+            raise CliError(str(exc), EXIT_USAGE) from exc
+        prereg = dataclasses.replace(prereg, source=str(prereg_file))
+        # The preregistration's numbers are the numbers of the whole analysis: a different value
+        # given on the command line is a conflict, never a silent override either way.
+        for flag, given, frozen in (
+            ("--confidence", confidence, prereg.confidence),
+            ("--invalid-policy", invalid_policy, prereg.primary_invalid_policy),
+            ("--min-valid-attempts", min_valid_attempts, prereg.min_valid_attempts),
+        ):
+            if given is not None and given != frozen:
+                raise CliError(
+                    f"{flag} {given} contradicts the preregistration ({frozen}); change neither"
+                    " the file after the freeze nor the flag, or drop the flag",
+                    EXIT_USAGE,
+                )
+        confidence = prereg.confidence
+        invalid_policy = prereg.primary_invalid_policy
+    if confidence is None:
+        confidence = 0.95
     spec = runner.ExperimentSpec.model_validate(read_json(directory / "spec.json"))
     current = runner.status(directory)
     if not current.complete and not allow_incomplete:
@@ -845,25 +967,71 @@ def analyze(
     records, digest = read_results(directory)
     if not records:
         raise CliError(f"{directory / 'results.jsonl'} holds no results yet")
+    kinds = {c.id: c.model_kind for c in spec.conditions}
+    try:
+        groups = group_by_model_kind(kinds, pairs, allow_mixed=allow_mixed_model_kinds)
+    except ModelKindError as exc:
+        raise Refused(str(exc)) from exc
+    infra = infrastructure_summary(records, planned_units(directory))
+    has_unresolved = any(row["unresolved_infra"] for row in infra.values())
+    want_sensitivity = has_unresolved if sensitivity is None else sensitivity
+    policy = invalid_policy
+    if policy is None and want_sensitivity:
+        policy = "exclude"  # the primary analysis; stated in the output, shown beside count_as_zero
     if seed is None:
         used_seed = analysis_seed(current.spec_hash)
         derivation = f"cascadebench.seeds.derive_seed(int(spec_hash, 16), {', '.join(repr(s) for s in SEED_NAMESPACE)})"
     else:
         used_seed = seed
         derivation = "given with --seed"
-    try:
-        report = evaluation_report(
-            records,
-            pairs,
+
+    def analyse(
+        group_records: list[dict[str, Any]], group_pairs: list[Any], pol: str | None
+    ) -> Any:
+        return evaluation_report(
+            group_records,
+            group_pairs,
             rng=np.random.default_rng(used_seed),
-            invalid_policy=invalid_policy,  # type: ignore[arg-type]
+            invalid_policy=pol,  # type: ignore[arg-type]
             unpaired=unpaired,  # type: ignore[arg-type]
             expected_attempts=spec.attempts,
             confidence=confidence,
             adjustment=adjustment,  # type: ignore[arg-type]
         )
+
+    group_documents: list[dict[str, Any]] = []
+    try:
+        for group in groups:
+            members = set(group["conditions"])
+            group_records = [r for r in records if r.get("condition") in members]
+            own = {c for c in members if kinds.get(c) is not None}
+            if not group_records or (
+                own and not any(r.get("condition") in own for r in group_records)
+            ):
+                continue  # no result of this model kind (only baselines): nothing to analyse
+            report = analyse(group_records, group["pairs"], policy)
+            entry: dict[str, Any] = {
+                "model_kind": group["model_kind"],
+                "conditions": list(group["conditions"]),
+                "pairs": [list(p) for p in group["pairs"]],
+                "report": report.to_dict(),
+            }
+            if want_sensitivity:
+                entry["sensitivity"] = sensitivity_report(
+                    lambda pol, rows=group_records, ps=group["pairs"]: analyse(
+                        rows, ps, pol
+                    ).to_dict(),
+                    {k: v for k, v in infra.items() if k in members},
+                )
+            group_documents.append(entry)
     except (ValueError, TypeError) as exc:
         raise CliError(f"{type(exc).__name__}: {exc}") from exc
+    if not group_documents:
+        raise CliError(
+            "no model condition has a result yet (only baseline conditions such as oracle and nop"
+            f" have rows in {directory / 'results.jsonl'}): nothing to analyse; wait for the run"
+            " (`cb status`) or pass --allow-incomplete when it has produced model rows"
+        )
     document = {
         "format": ANALYSIS_FORMAT,
         "generated_at": utc_now_text(),
@@ -876,20 +1044,53 @@ def analyze(
         "n_records": len(records),
         "attempts_planned": spec.attempts,
         "pairs": [list(p) for p in pairs],
+        "model_kinds": kinds,
         "rng": {
             "generator": "numpy.random.default_rng (PCG64)",
             "seed": used_seed,
             "derivation": derivation,
         },
         "harbor_version": harbor_version(),
-        "report": report.to_dict(),
+        "invalid_policy": policy,
+        "report": group_documents[0]["report"],
+        "groups": group_documents,
+        "infrastructure": infra,
+        "science": aggregate_science(
+            records,
+            {
+                c.id: {"route": c.effective_route, "model_kind": c.model_kind}
+                for c in spec.conditions
+            },
+            confidence=confidence,
+        ),
     }
+    # The pair-level report (docs/METRICS.md section 11): only for runs whose tasks carry matched
+    # pairs, or with --prereg; every other run keeps exactly the document it always had.
+    preregistration, pair_report = build_pair_report(
+        records,
+        conditions={
+            c.id: {"route": c.effective_route, "model_kind": c.model_kind, "agent": c.agent}
+            for c in spec.conditions
+        },
+        attempts_planned=spec.attempts,
+        plan_units=plan_unit_list(directory),
+        unit_stops=journal_stops(directory),
+        prereg=prereg,
+        min_valid_attempts=min_valid_attempts,
+        confidence=confidence,
+        named_pairs=pairs,
+        seed=used_seed,
+        science=document["science"],
+    )
+    if pair_report is not None:
+        document["preregistration"] = preregistration
+        document["pair_report"] = pair_report
     target = output_path(out) if out is not None else directory / "analysis.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     tmp.replace(target)
-    echo(render_analysis(document))
+    echo(render_analysis(document, show_infrastructure=True))
     echo(f"\nwrote {target}")
 
 
@@ -954,9 +1155,20 @@ def cleanup(
         echo(f"temp dirs kept (in use or too young): {len(kept_dirs)}")
     foreign = sum(1 for p in scan.projects if p.verdict == "foreign")
     echo(f"not this project's (never touched): {foreign} Compose project(s)")
+    if scan.uninspected:
+        from cascadebench.cli.cleanup import uninspected_text
+
+        echo(
+            f"{uninspected_text(scan.uninspected, scan.uninspected_examples)}: leftovers below"
+            " them, if any, were not looked for"
+        )
     if dry_run or (not projects and not temp_dirs):
         if not projects and not temp_dirs:
-            echo("nothing to remove")
+            echo(
+                "nothing to remove among the paths that could be inspected"
+                if scan.uninspected
+                else "nothing to remove"
+            )
         raise typer.Exit(EXIT_OK)
     if not yes:
         if not stdin_is_tty():

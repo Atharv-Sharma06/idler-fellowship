@@ -1,0 +1,79 @@
+# Zero-cost end-to-end experiment with the LOCAL model: oracle and nop against Terminus-2 on the
+# Qwen3.6-35B-A3B alias that runs on this workstation's GPU (route "local").
+#
+#   scripts/local_llm/relay.sh start                  # the relay on 127.0.0.1:11435 (WSL loopback)
+#   cb run configs/experiments/local-pilot-smoke.toml --dry-run
+#   cb run configs/experiments/local-pilot-smoke.toml --concurrency 2
+#   cb analyze <run dir> --pair oracle:nop --pair local-qwen:nop
+#   scripts/local_llm/relay.sh stop
+#   /mnt/c/Users/athar/AppData/Local/Programs/Ollama/ollama.exe stop cb-qwen36-35b-a3b-q4km-c64k
+#
+# Nothing here can spend money: the local route accepts only an http endpoint on the WSL
+# loopback, a model alias on the allow-list, a literal dummy key and the relay's port; the runner
+# also refuses to start unless the model server answers, and records which model build ran (Ollama
+# version, digest, quantization, context, GPU, VRAM) in the manifest and in every result row.
+#
+# This is a PLUMBING check, not a measurement: two tasks, K = 2, a quantized local model. Its
+# numbers say nothing about any API model, and local and API results are never pooled (the rows
+# carry model_kind = "local").
+#
+# The two tasks are a correction task and its matched no-correction control of the anchor family
+# (`fertilizer-measurements` 1.2.0, framework 1.1.0), generated into the git-ignored scratch
+# directory. Generate them first, with exactly this command (the names below follow from the
+# family version, the seed and the framework version; if a version changes, the names change,
+# `cb run --dry-run` says which path is missing and `cb generate generate` prints the new names):
+#   cb generate generate --family fertilizer --seed-name smoke --seed 20261209 --public \
+#       --indices 0-1 --out .scratch/smoke-gen          (docs/GENERATION.md)
+# Paths are relative to this file. Concurrency is not set here: use --concurrency.
+
+name = "local-pilot-smoke"
+description = "Plumbing check: oracle, nop and local Qwen (Terminus-2) on a fertilizer pair, K = 2."
+tasks = [
+  "../../.scratch/smoke-gen/tasks/fertilizer-0-de424b1b",
+  "../../.scratch/smoke-gen/tasks/fertilizer-1-de424b1b",
+]
+attempts = 2      # K: attempts per (task, condition)
+batch_size = 8    # blocks (one task at one attempt index, all conditions) per Harbor job
+
+# The errored-trial policy (docs/ERROR_POLICY.md), stated so it can be preregistered.
+[retry]
+max_attempts = 3                       # attempts per unit that may end in an infrastructure failure
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10                 # re-runs after Ctrl-C, cb stop or a crash
+backoff = "exponential"                # waits before a retry of a rate-limit / outage failure
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+# [routes]                             # the allow-lists (these are the defaults)
+# local_ports = [11435]                # the relay's loopback port
+# gateway_port = 18435                 # the paid gateway's port; never a local port
+# [routes.local_aliases]               # alias = context tokens it is configured with
+# "cb-qwen36-35b-a3b-q4km-c64k" = 65536
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"
+
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_name = "CB_LOCAL_DUMMY"        # the variable Harbor selects; its value is the literal below
+api_key_value = "dummy"                # nothing secret: the local server ignores it
+kwargs = { max_turns = "30" }          # bounds a runaway loop; the task's agent timeout also applies
+
+[conditions.sampling]                  # explicit, nothing is left to a default
+temperature = 1.0                      # the vendor's setting for thinking mode
+max_tokens = 8192                      # reply limit per model call
+seed = "unseeded"                      # attempts must differ; a fixed seed repeats on a deterministic server
+
+[conditions.model_info]                # what Terminus-2 needs to manage the context
+max_input_tokens = 57344               # 65,536 (configured context) - 8,192 reserved for the reply
+max_output_tokens = 8192

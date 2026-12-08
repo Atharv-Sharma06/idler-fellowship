@@ -28,20 +28,20 @@ helper scripts in `.scratch/cli/` (`e2e.sh`, `kill_run.sh`, `stop_run.sh`, `veri
 
 ```text
 $ cb doctor
-OK    settings                 repository /home/atharv/projects/CascadeBench; concurrency.trials = 4; jobs directory /home/atharv/projects/CascadeBench/jobs
-OK    python                   Python 3.13.18 at /home/atharv/projects/CascadeBench/.venv/bin/python
+OK    settings                 repository <repo>; concurrency.trials = 4; jobs directory <repo>/jobs
+OK    python                   Python 3.13.18 at <repo>/.venv/bin/python
 OK    docker                   Docker Engine 29.9.2 is reachable
 OK    docker.compose           Docker Compose 5.6.1
 OK    harbor.version           Harbor 0.28.0 (pinned 0.28.0)
-OK    harbor.bin               /home/atharv/projects/CascadeBench/.venv/bin/harbor
+OK    harbor.bin               <repo>/.venv/bin/harbor
 OK    env.HARBOR_TELEMETRY     HARBOR_TELEMETRY=0
 OK    env.LITELLM_LOCAL_MODEL_COST_MAP LITELLM_LOCAL_MODEL_COST_MAP=True
-OK    env.CASCADEBENCH_ROOT    /home/atharv/projects/CascadeBench
+OK    env.CASCADEBENCH_ROOT    <repo>
 OK    credentials.experiment   no experiment key variable in this shell
 OK    credentials.developer    no credential-like variable in this shell
-OK    disk.repository          /home/atharv/projects/CascadeBench: 911.7 GiB free
+OK    disk.repository          <repo>: 911.7 GiB free
 OK    disk.tmp                 /tmp: 15.5 GiB free
-OK    disk.tmpdir              /home/atharv/projects/CascadeBench/.scratch/cli/tmp: 911.7 GiB free
+OK    disk.tmpdir              <repo>/.scratch/cli/tmp: 911.7 GiB free
 OK    harbor.orphans           no orphaned Compose project; 0 in use by running jobs; 0 not this project's
 OK    harbor.temp_dirs         no stale Harbor temp dir of this project
 
@@ -53,7 +53,7 @@ $ cb diagnose --quiet
 ```
 
 The first `cb doctor` of the session (before step 2) reported one warning: four "stale Harbor
-temp dirs" under `.scratch/cli/tmp/pytest-of-atharv/...`. They were the fake Harbor temp
+temp dirs" under `.scratch/cli/tmp/pytest-of-<user>/...`. They were the fake Harbor temp
 directories that `tests/cli` creates as fixtures (the tests had run with `TMPDIR` there); the
 detector was right to list them. They were deleted, and every later `cb doctor` was clean.
 
@@ -94,7 +94,7 @@ exits 2 (incomplete), as the policy requires.
 ```text
 $ cb run configs/experiments/smoke-free.toml --dry-run --concurrency 2 --name cli-smoke-free --run-dir .scratch/cli/runs/full
 experiment cli-smoke-free  (spec 3a01887fe27b)
-run directory /home/atharv/projects/CascadeBench/.scratch/cli/runs/full
+run directory <repo>/.scratch/cli/runs/full
 units: 16 total, 0 done, 16 runnable; concurrency 2; free
 tasks:
   hello-smoke  f30507c2a1a17d9e  (cascadebench/hello-smoke)
@@ -107,7 +107,7 @@ batches (2):
   cli-smoke-free-b0002: 4 task(s) x 2 condition(s) = 8 trial(s), -n 2
     harbor run -c .../runs/full/jobs/cli-smoke-free-b0002.harbor-config.json --job-name cli-smoke-free-b0002 -o .../runs/full/jobs -n 2 -k 1 -y --quiet
 
-dry run: nothing was launched or written (run directory would be /home/atharv/projects/CascadeBench/.scratch/cli/runs/full)
+dry run: nothing was launched or written (run directory would be <repo>/.scratch/cli/runs/full)
 [exit 0, 0 s]
 
 $ ls .scratch/cli/runs
@@ -121,7 +121,7 @@ $ cb run configs/experiments/smoke-free.toml --concurrency 2 --name cli-smoke-fr
 [19:59:32] run complete: {'pending': 0, 'running': 0, 'done': 16, 'failed': 0}
   batch cli-smoke-free-b0001: 8 unit(s); VALID 8; completed 8, retried 0
   batch cli-smoke-free-b0002: 8 unit(s); VALID 8; completed 8, retried 0
-run directory /home/atharv/projects/CascadeBench/.scratch/cli/runs/full
+run directory <repo>/.scratch/cli/runs/full
 units: done 16, failed 0, pending 0, running 0
 complete: every unit has its accepted result
 [exit 0, 129 s]
@@ -154,7 +154,7 @@ cb pid 1110286
 trial results on disk before the kill: 2
 trial directories before the kill: 4
 harbor processes before the kill:
-1110467 1110286 /home/atharv/projects/CascadeBench/.venv/bin/python .../harbor run -c ...
+1110467 1110286 <repo>/.venv/bin/python .../harbor run -c ...
 $ kill -9 1110286   # SIGKILL the cb process (Harbor gets SIGINT through its parent-death signal)
 cb exit status: 137
 --- compose containers right after the kill:
@@ -246,7 +246,7 @@ notes:
   - 'oracle' vs 'nop': every per-task difference is the same; the t interval has zero width and is not informative (see the sign-flip test); cite the Agresti-Min interval [0.1677, 1.0000] (from the first analysed attempt of each task (degenerate fallback, section 2.4)) instead
   - p_adjusted uses 'holm' over the 1 requested pair(s); intervals are not adjusted for multiplicity
 
-wrote /home/atharv/projects/CascadeBench/.scratch/cli/e2e/analysis-full.json
+wrote <repo>/.scratch/cli/e2e/analysis-full.json
 [exit 0, 1 s]
 ```
 
@@ -328,13 +328,13 @@ had results, then resumed:
 ```text
 $ cb stop .scratch/cli/runs/stopped
 sent SIGINT to runner pid 1139478
-runner exited; continue with: cb resume /home/atharv/projects/CascadeBench/.scratch/cli/runs/stopped
+runner exited; continue with: cb resume <repo>/.scratch/cli/runs/stopped
 [exit 0]
 cb run exit status: 4
 --- output of the stopped cb run:
 [20:03:33] batch cli-smoke-stop-b0001: 4 task(s) x 2 condition(s), -n 2
 [20:03:49] batch cli-smoke-stop-b0001 done: {'VALID': 2, 'CANCELLED': 2, 'NOT_STARTED': 4}
-INCOMPLETE (stop requested); continue with: cb resume /home/atharv/projects/CascadeBench/.scratch/cli/runs/stopped
+INCOMPLETE (stop requested); continue with: cb resume <repo>/.scratch/cli/runs/stopped
 $ cb resume .scratch/cli/runs/stopped --concurrency 2
 [20:04:53] batch cli-smoke-stop-b0002 done: {'VALID': 8}
 [20:05:45] batch cli-smoke-stop-b0003 done: {'VALID': 6}

@@ -499,6 +499,20 @@ def test_spec_hash_is_unchanged_for_specs_written_before_the_new_fields(
     spec = free_spec(tasks)
     old = spec.model_dump(mode="json")
     del old["limits"], old["env_allow"], old["retry"]["max_paid_reruns"]
+    # fields that were added later are not part of an old document (and stay out of the hash)
+    del old["routes"]
+    for name in ("backoff", "backoff_initial_s", "backoff_factor", "backoff_max_s"):
+        del old["retry"][name]
+    for condition in old["conditions"]:
+        for name in (
+            "route",
+            "base_url",
+            "api_key_value",
+            "sampling",
+            "model_info",
+            "record_terminal_session",
+        ):
+            del condition[name]
     assert spec_hash(spec) == sha256_bytes(canonical_json(old))
     assert ExperimentSpec.model_validate(old) == spec  # an old spec.json still loads
     assert spec_hash(free_spec(tasks, limits=RunLimits(halt_factor="7"))) == spec_hash(spec)

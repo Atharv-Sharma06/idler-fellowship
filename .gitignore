@@ -21,9 +21,11 @@ build/
 dist/
 
 # --- gateway run state: per-run bearer token and per-request usage (never commit) ---
-# The real budget ledger lives in /ledger/ (an audit record that may be committed after
-# a run); the gateway keeps its run directory next to it.
-/ledger/gateway/
+# The real budget ledger lives in /ledger/ and holds the owner's name and approval texts, and the
+# repository is public: the whole directory is ignored so that `git add -A` cannot publish it.
+# Publishing it (or only its head) is a deliberate owner decision, done with `git add -f` after the
+# run. The gateway keeps its run directory (bearer token, per-request usage) inside it.
+/ledger/*
 *.token
 
 # --- machine-local overrides ---

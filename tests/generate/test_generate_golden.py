@@ -119,7 +119,7 @@ SOLVE_0 = (
 
 
 def test_versions_are_the_pinned_ones() -> None:
-    assert _pure.FRAMEWORK_VERSION == "1.0.0"
+    assert _pure.FRAMEWORK_VERSION == "1.1.0"
     assert ExampleToyFamily.version == "1.0.0"
     assert ExampleToyFamily.name == "example-toy [EXAMPLE ONLY - NOT A BENCHMARK TASK]"
     assert example_toy_core.SLUG == "example-only"

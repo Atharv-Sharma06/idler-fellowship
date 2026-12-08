@@ -1,0 +1,89 @@
+# =============================================================================
+#  TEMPLATE - PAID PILOT THROUGH THE SPEND-BOUNDING GATEWAY - DO NOT RUN AS IS
+# =============================================================================
+#
+# A template for a paid Terminus-2 pilot (route "gateway"): the agent runs on the host and calls the
+# model only through the local gateway (docs/GATEWAY.md), which holds the real key, reserves every
+# request's worst case on the ledger before forwarding it, and refuses what it cannot afford. The
+# runner reserves nothing per trial for these conditions (the gateway reserves per request); it
+# reads the gateway's own status document (schema version 1) before every batch and starts only if
+# the gateway is running for this ledger and experiment, `ready`, not halted, has a per-trial cap and
+# has room under its ceiling for the batch.
+#
+# THIS FILE CANNOT SPEND ANYTHING: `cb run` and `cb budget estimate` refuse it while any
+# <<FILL: ...>> placeholder is left (exit 3), and even a filled-in copy is refused without
+# `--ledger` and an authorization that only the budget owner records:
+#
+#   cb run COPY.toml --dry-run                       # "budget gate: WOULD REFUSE: no ledger given"
+#   cb run COPY.toml                                 # exit 3, nothing written or launched
+#   cb run COPY.toml --dry-run --ledger <ledger>     # WOULD REFUSE until an authorization exists
+#
+# Preconditions (docs/GATEWAY.md sections 7 and 13): a dedicated key and workspace spend limit, a
+# gateway configuration with `cb gateway verify --config ...` printing READY, the gateway serving
+# on the port below, the budget owner's authorization for THIS experiment name, and the gateway's
+# `estimate` on the plan below saying OK (`cb run COPY --dry-run` prints the verdict and every flag;
+# a real run is refused for NOT_FEASIBLE and for an AT_RISK whose flags are not listed under
+# `accepted_estimate_flags`, which only the budget owner may fill in, in writing, knowingly).
+# The gateway configuration must set per_session_cap_usd (the per-trial cost cap: a trial that
+# reaches it is a failed trial, any other refusal stops the run), must not set
+# halt_on_account_error = false, and should set max_uncertain_spend_usd; it must allow the model
+# below and a max_output_tokens of at least the max_tokens below. The agent options that make the
+# cap per trial (session_id_headers) and bound every request (llm_call_kwargs.max_tokens) are set
+# by the runner from this file and cannot be changed here; `session_id` must not be set.
+# The aggregate ceiling of the paid pilot is 17 USD (docs/RESEARCH_SPECIFICATION.md section 10).
+
+name = "<<FILL: experiment name, e.g. pilot-gw-1; the ledger authorization and the gateway's experiment must use the same name>>"
+description = "<<FILL: one sentence: what this pilot measures>>"
+tasks = [
+  "<<FILL: task directory, relative to this file, e.g. ../../generated/ROOT/tasks/INSTANCE>>",
+]
+attempts = "<<FILL: K, attempts per (task, condition): an integer without quotes, e.g. 2>>"
+batch_size = 8
+# concurrency: not set here; keep it under the provider rate-limit bound AND the gateway's
+# max_concurrent x per_request_cap_usd within the remaining ceiling (`gateway estimate`).
+
+# The errored-trial policy (docs/ERROR_POLICY.md): preregister it. A trial the gateway refuses is a
+# budget stop (never retried); the per-trial cap of the gateway makes a trial a failed trial.
+[retry]
+max_attempts = 3
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+max_paid_reruns = 1                    # a paid unit is re-run at most once after a paid failure
+backoff = "exponential"
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+[routes]
+gateway_port = 18435                   # the one loopback port a gateway condition may use
+gateway_config = "<<FILL: the gateway's own TOML, relative to this file, e.g. ../gateway/pilot-gw-1.toml>>"
+gateway_plan = "<<FILL: the plan the gateway's `estimate` reads (docs/GATEWAY.md section 9), relative to this file, e.g. ../gateway/pilot-gw-1-plan.toml; its condition ids, models and max_tokens must match the conditions below>>"
+# accepted_estimate_flags = []         # the budget owner's written acceptance of an AT_RISK verdict, flag by flag
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"
+
+[[conditions]]
+id = "opus-gw"
+agent = "terminus-2"
+route = "gateway"
+model = "anthropic/<<FILL: a model id priced in configs/pricing.toml and listed in the gateway's models, e.g. claude-opus-5-5>>"
+base_url = "http://127.0.0.1:18435"
+api_key_name = "CB_GATEWAY_TOKEN"      # the variable Harbor selects; its value is the gateway's per-run token,
+                                       # read by the launcher from the gateway's token file (never from a file here)
+kwargs = { max_turns = "<<FILL: turn limit as a quoted string, e.g. 40>>", enable_summarize = "false" }
+
+[conditions.sampling]
+temperature = "<<FILL: explicit sampling temperature as a number, e.g. 0.5>>"
+max_tokens = "<<FILL: max_tokens per model call as an integer, within the gateway's max_output_tokens, e.g. 4096>>"
+seed = "unseeded"                      # the provider API has no seed
+
+[conditions.cost]                      # per-trial estimate for the plan, the authorization check and the halting rule
+expected_usd = "<<FILL: expected USD per trial, quoted decimal>>"
+upper_usd = "<<FILL: upper USD per trial, quoted decimal; the batch needs room for it under the gateway's ceiling>>"
+assumption = "<<FILL: where these numbers come from (a `gateway estimate` of the plan, pilot data, or the stated assumption)>>"

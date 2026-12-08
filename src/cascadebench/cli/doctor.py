@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from cascadebench.cli.cleanup import DEFAULT_MIN_AGE_S, LeftoverScan, scan_leftovers
+from cascadebench.cli.cleanup import (
+    DEFAULT_MIN_AGE_S,
+    LeftoverScan,
+    scan_leftovers,
+    uninspected_text,
+)
 
 if TYPE_CHECKING:
     from cascadebench.config import Settings
@@ -142,12 +147,29 @@ def _disk(name: str, path: Path, fail_gib: float, warn_gib: float) -> Check:
 
 def _leftover_checks(scan: LeftoverScan) -> list[Check]:
     if scan.docker_error is not None:
-        return [Check("harbor.orphans", "warn", f"not checked: {scan.docker_error}")]
+        checks = [Check("harbor.orphans", "warn", f"not checked: {scan.docker_error}")]
+        if scan.uninspected:
+            checks.append(
+                Check(
+                    "harbor.uninspected",
+                    "warn",
+                    uninspected_text(scan.uninspected, scan.uninspected_examples),
+                )
+            )
+        return checks
     orphans = scan.removable_projects()
     in_use = [p for p in scan.projects if p.verdict in ("in-use", "too-young")]
     unmatched = [p for p in scan.projects if p.verdict == "unmatched"]
     foreign = [p for p in scan.projects if p.verdict == "foreign"]
     tail = f"; {len(in_use)} in use by running jobs; {len(foreign)} not this project's"
+    # With skipped paths "nothing found" is not "clean": the checks say so and are not `ok`.
+    partial = (
+        f"; INCOMPLETE: {uninspected_text(scan.uninspected)}, see harbor.uninspected"
+        if scan.uninspected
+        else ""
+    )
+    clean = "warn" if scan.uninspected else "ok"
+    found = " found" if scan.uninspected else ""
     checks = []
     if orphans or unmatched:
         names = ", ".join(p.project.name for p in [*orphans, *unmatched][:6])
@@ -156,23 +178,42 @@ def _leftover_checks(scan: LeftoverScan) -> list[Check]:
                 "harbor.orphans",
                 "warn",
                 f"{len(orphans)} orphaned and {len(unmatched)} unmatched Compose project(s) of this"
-                f" project ({names}){tail}. Inspect with `cb cleanup --dry-run`.",
+                f" project ({names}){tail}{partial}. Inspect with `cb cleanup --dry-run`.",
             )
         )
     else:
-        checks.append(Check("harbor.orphans", "ok", f"no orphaned Compose project{tail}"))
+        checks.append(
+            Check("harbor.orphans", clean, f"no orphaned Compose project{found}{tail}{partial}")
+        )
     stale = scan.stale_temp_dirs
     if stale:
         checks.append(
             Check(
                 "harbor.temp_dirs",
                 "warn",
-                f"{len(stale)} stale Harbor temp dir(s), e.g. {stale[0].path}; see"
+                f"{len(stale)} stale Harbor temp dir(s), e.g. {stale[0].path}{partial}; see"
                 " `cb cleanup --dry-run`",
             )
         )
     else:
-        checks.append(Check("harbor.temp_dirs", "ok", "no stale Harbor temp dir of this project"))
+        checks.append(
+            Check(
+                "harbor.temp_dirs",
+                clean,
+                f"no stale Harbor temp dir of this project{found}{partial}",
+            )
+        )
+    if scan.uninspected:
+        checks.append(
+            Check(
+                "harbor.uninspected",
+                "warn",
+                uninspected_text(scan.uninspected, scan.uninspected_examples)
+                + ". Orphans or stale temp dirs below them, if any, were not looked for; the"
+                " usual cause is a directory nested past the path limit or one that is not"
+                " searchable (the paths above are the first of them).",
+            )
+        )
     return checks
 
 

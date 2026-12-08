@@ -27,7 +27,13 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from cascadebench.generate import _pure
-from cascadebench.generate.family import FamilyError, TaskFamily, TaskFiles, validate_family
+from cascadebench.generate.family import (
+    FamilyError,
+    TaskFamily,
+    TaskFiles,
+    seed_group_of,
+    validate_family,
+)
 from cascadebench.generate.guards import purity_guard
 from cascadebench.seeds import DeterministicRNG
 
@@ -193,7 +199,9 @@ def identify(
 ) -> InstanceIdentity:
     """Compute an instance's identity without rendering it."""
     validate_family(family)
-    seed = _pure.instance_seed(master_seed.value, family.name, family.version, index)
+    seed = _pure.instance_seed(
+        master_seed.value, family.name, family.version, index, seed_group_of(family)
+    )
     return identity_from_seed(family, master_seed.name, index, seed, config)
 
 

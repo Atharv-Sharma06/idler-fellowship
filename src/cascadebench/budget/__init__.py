@@ -18,6 +18,11 @@ Modules
     :func:`require_authorization`, which every paid code path must call first,
     and :func:`record_authorization`, the only way an approval enters the
     ledger (and only ever on the user's explicit instruction).
+``ceiling``
+    The rules behind :meth:`Ledger.reserve_under_ceiling`: a reservation that
+    also respects an absolute ceiling over the whole ledger and limits on
+    groups of units (for example one trial), decided in the ledger's own
+    critical section, with refusals that say whether waiting could help.
 ``estimator``
     Per-trial cost estimates from pilot observations, or from stated token
     assumptions that are labelled as assumptions.
@@ -74,6 +79,14 @@ from cascadebench.budget.accounting import (
     UnitBalance,
     VerificationReport,
     verify_ledger,
+)
+from cascadebench.budget.ceiling import (
+    DenialKind,
+    GroupDenial,
+    GroupLimit,
+    GroupTotals,
+    ReservationDenied,
+    group_totals,
 )
 from cascadebench.budget.chain import EMPTY_HEAD, Head
 from cascadebench.budget.entries import (
@@ -179,6 +192,7 @@ __all__ = [
     "CostBounds",
     "CostModel",
     "CostSource",
+    "DenialKind",
     "Entry",
     "EntryBody",
     "EntryKind",
@@ -187,7 +201,10 @@ __all__ = [
     "ExperimentBalance",
     "GateDecision",
     "Grant",
+    "GroupDenial",
     "GroupEstimate",
+    "GroupLimit",
+    "GroupTotals",
     "HaltDecision",
     "HaltingRule",
     "Head",
@@ -212,6 +229,7 @@ __all__ = [
     "RateCard",
     "Release",
     "Reservation",
+    "ReservationDenied",
     "SchedulerError",
     "Spend",
     "SpendNotAuthorized",
@@ -233,6 +251,7 @@ __all__ = [
     "estimate_from_usages",
     "estimate_plan",
     "group_into_blocks",
+    "group_totals",
     "load_price_table",
     "loads_exact",
     "money_str",

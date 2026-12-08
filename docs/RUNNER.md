@@ -14,6 +14,11 @@ below point there.
 | `cascadebench.harbor` | One Harbor job, run safely and read back honestly. Knows nothing about experiments. | `JobSpec`, `AgentSpec`, `run_job`, `JobOutcome`, `load_trials`, `TrialRecord`, `TrialStatus`, `find_orphan_projects`, `sweep_job_orphans`, `build_child_env`, `find_host_interpolation` |
 | `cascadebench.runner` | An experiment: tasks x conditions x attempts, as a sequence of Harbor jobs, with a journal, a budget gate and tidy outputs. | `load_spec`, `ExperimentSpec`, `plan`, `run`, `resume`, `status`, `resolve_blocked` (4.1), `request_stop`, `lock_owner` (5.4) |
 
+Two modules of the harbor layer are the single place for two rules: `cascadebench.harbor.routes`
+(which agent may run on which route, and what a route's endpoint, model and key must look like;
+section 7) and `cascadebench.harbor.outcomes` (the table that classifies every way a trial can end;
+`docs/ERROR_POLICY.md`).
+
 The runner builds on `cascadebench.checkpoint` (`RunJournal`), `cascadebench.eventlog`
 (`EventLog`), `cascadebench.hashing` (`hash_tree`, `canonical_json`), `cascadebench.config`
 (settings, fingerprint) and `cascadebench.budget` (gate, ledger, estimates).
@@ -50,9 +55,11 @@ The runner builds on `cascadebench.checkpoint` (`RunJournal`), `cascadebench.eve
   thread is interrupted. Never a second SIGINT (that orphans containers, jobs.md 3.8).
 * **An orphan sweep after every job**, by Compose project name and labels (section 1.2).
 * **The exit code is recorded, never trusted** (P1): `JobOutcome.trials` are read from disk.
-* **Paid jobs need a reservation, not a flag.** A job with any agent other than `oracle`/`nop` is
-  refused (`PaidJobRefusedError`) unless the caller passes `allow_paid=True` **and** the budget
-  `permit` and `ledger` of an open reservation for exactly this job's paid trials:
+* **Paid jobs need a reservation (or a gateway attestation), not a flag.** A job with a paid agent
+  (route `direct` or `gateway`, section 7) is refused (`PaidJobRefusedError`) unless the caller passes
+  `allow_paid=True` **and** the proof its route needs. A `gateway` agent needs a `GatewayAttestation`
+  (7.5) and a `local` agent needs nothing (it is not paid). For `direct` agents it is the budget
+  `permit` and `ledger` of an open reservation for exactly this job's `direct` trials:
   `budget.require_job_reservation` checks, right before anything is created, that the permit's
   reservation entry is in that ledger (sequence number and hash, same amounts), that it reserves
   one ledger unit per paid trial of the job (`JobSpec.n_paid_trials`), every one still open, that
@@ -82,21 +89,31 @@ anything still labelled. `harbor cache clean` is never used (unsafe on a shared 
 ### 1.3 Trial classification (`load_trials`)
 
 Raw JSON is parsed with `cascadebench.budget.loads_exact` (dollar amounts are `Decimal`, never
-float) and the stored `reward_valid` flag is used (Harbor's models recompute it, P23).
+float) and the stored `reward_valid` flag is used (Harbor's models recompute it, P23). Every trial
+is classified by **the table of `docs/ERROR_POLICY.md`**
+(`cascadebench.harbor.outcomes.OUTCOME_TABLE`), not by Harbor's own error policy: each way a trial can
+end is exactly one of four classes, `agent` (a genuine outcome; the verifier's reward stands),
+`infra` (retried under the experiment's bounded policy, recorded separately, reported), `budget`
+(a spending bound stopped it: never retried, stops the run) and `cancelled`.
 
-| `TrialStatus` | Condition | Accepted as the unit's outcome? |
-| --- | --- | --- |
-| `VALID` | no exception, valid reward | yes |
-| `GRADED_ERROR` | exception whose policy keeps the reward valid (`AgentTimeoutError`, `NonZeroAgentExitCodeError`, ...) | yes: a genuine result |
-| `INFRA_ERROR` | no valid reward (exception or no reward file) | retried per policy, else final |
-| `CANCELLED` | `CancelledError` (SIGINT/SIGTERM) | re-run (interruption) |
-| `KILLED` | trial directory without `result.json` | re-run (interruption) |
-| `DAMAGED` | `result.json` that does not parse or is not a trial result | reported; retried per policy, else final |
+| `TrialStatus` | Class | Condition | Accepted as the unit's outcome? |
+| --- | --- | --- | --- |
+| `VALID` | agent | no exception, valid reward | yes |
+| `GRADED_ERROR` | agent | an agent-caused exception with a valid reward (`AgentTimeoutError`, `NonZeroAgentExitCodeError`, context or output length, a refusal), or any exception recorded after the verifier finished | yes: a genuine result |
+| `TRIAL_CAP_EXCEEDED` | agent | the gateway refused because this trial reached its per-trial cost cap | yes: reward 0 recorded by the runner, flagged |
+| `INFRA_ERROR` | infra | no valid reward, an infrastructure exception, or an exception type the table does not know | retried per policy (waiting first for outage-class failures), else `unresolved-infra` |
+| `DAMAGED` | infra | `result.json` that does not parse or is not a trial result | retried per policy, else `unresolved-infra` |
+| `BUDGET_STOP` | budget | the gateway's final refusal (or the provider has no credit) | no: never retried, the run stops, the unit stays pending |
+| `CANCELLED` | cancelled | `CancelledError` (SIGINT/SIGTERM) | re-run (interruption) |
+| `KILLED` | cancelled | trial directory without `result.json` | re-run (interruption) |
 
-`suspect_rate_limit` is set for a throttling exception type, or for a graded timeout / non-zero
-exit whose agent logs (`agent/*.txt|log`, `exception.txt`) mention 429, 529, rate limits or
-overload (agents.md 10.4). It is a flag for analysis, not a status. `load_trials` never raises on a
-damaged directory; only call it after Harbor has exited (a running trial also lacks `result.json`).
+`TrialRecord` also carries `outcome_key` (the row of the table), `outcome_class`, `retryable`,
+`wait`, `gateway_code` and `suspect_outage`. `suspect_rate_limit` is set for a throttling exception
+type, or for a graded timeout / non-zero exit whose agent logs (`agent/*.txt|log`, `trial.log`,
+`exception.txt`) mention 429, 529, rate limits or overload (agents.md 10.4); `suspect_outage` for a
+graded timeout whose logs show connection trouble. They are flags for analysis, not statuses.
+`load_trials` never raises on a damaged directory; only call it after Harbor has exited (a running
+trial also lacks `result.json`).
 
 ## 2. Running a free validation experiment
 
@@ -316,8 +333,10 @@ goes into a **new** batch (a new Harbor job). Reasons, from jobs.md section 5:
 | Trial status | Journal | Re-run? |
 | --- | --- | --- |
 | `VALID`, `GRADED_ERROR` | `complete` with the tidy record | never |
-| `INFRA_ERROR` in `retry.statuses` (and in `retry.exception_types`, if set) | `fail(retryable)` as `RETRY:` | while the unit has fewer than `max_attempts` such outcomes (paid units: also within `max_paid_reruns`, below); the last one is `complete` with `final_failure = true` |
+| `INFRA_ERROR` in `retry.statuses` (and in `retry.exception_types`, if set) | `fail(retryable)` as `RETRY:` | while the unit has fewer than `max_attempts` such outcomes (paid units: also within `max_paid_reruns`, below), after the backoff for outage-class failures (below); the last one is `complete` with `final_failure = true` and the row status **`unresolved-infra`**. A failure that a retry cannot fix (a rejected credential, a malformed request, a missing model) is final at once |
 | `DAMAGED` in `retry.statuses` | same as above (reported in events and `status()`) | same |
+| `TRIAL_CAP_EXCEEDED` | `complete` (reward 0, flagged) | never |
+| `BUDGET_STOP` | `fail(retryable)` as `BUDGET:` (never counted) | not by the policy: the run stops (5.4), the unit stays pending and is run by the next authorized invocation |
 | `CANCELLED`, `KILLED`, free unit | `fail(retryable)` as `INTERRUPTED:` | yes, up to `max_interruptions` (not counted as attempts) |
 | `CANCELLED`, `KILLED`, paid unit | `fail(retryable)` as `INTERRUPTED:`, a **paid failure** | only within `max_paid_reruns` (below); then `complete` with `final_failure = true` |
 | no trial at all (stopped before it started) | `fail(retryable)` as `NOT_STARTED:` | yes, never counted |
@@ -330,6 +349,13 @@ settled conservatively (the recorded `cost_usd` if any, else the full reservatio
 failures (default 1: one re-run in total), so a paid task that always outlasts the batch timeout
 is paid at most twice, not eleven times (review finding R6). `NOT_STARTED` is never counted: no
 trial directory, nothing ran, the reservation is released. Free units keep `max_interruptions`.
+
+**Backoff** (`[retry]`, `docs/ERROR_POLICY.md` section 3): before the n-th retry of a rate-limit or
+provider/model-server failure the unit waits `backoff_initial_s` (constant) or
+`backoff_initial_s * backoff_factor ** (n - 1)` (exponential), never more than `backoff_max_s`; the
+time is written into the journal record (`until=`), so the wait survives crashes and `cb resume`, the
+other units run meanwhile, and a stop request wakes the sleeping runner. Other infrastructure failures
+are retried at once. Defaults: `max_attempts = 3`, exponential, 30 s, factor 2, at most 300 s.
 
 Failure counts are read back from the journal file, so they survive any number of crashes. Every
 unit ends with exactly one `done` record: the journal refuses a second, different completion,
@@ -372,6 +398,28 @@ ended with exactly one accepted result and no Compose project was left (`tests/r
   cancelled units are free interruptions, or paid failures within `max_paid_reruns`, 5.2).
 * A batch in which Harbor exits non-zero on its own (an aborted job, P7) or runs nothing stops the
   run with `HarborJobAbortedError` after reconciliation, instead of relaunching it in a loop.
+* **Budget stop.** A trial the gateway refused (or whose provider has no credit, or whose account
+  the provider rejected: `provider_account_error`) stops the run after its batch is reconciled:
+  `RunReport.stopped`, `stop_reason` starting `budget stop:` with the refusal codes, the event
+  `run.budget_stop`, the refusing trials in `batches/<job>.json` under `outcome.budget_stops`. A
+  refusal without a readable code, or with a code nobody knows, stops the run as well (fail closed).
+  Nothing is retried and no unit is counted as failed; the units stay pending and `cb resume` runs
+  them once the authorization or the gateway is fixed (`docs/ERROR_POLICY.md` section 6). The one
+  refusal that is not a stop is the trial's own cost cap (`session_cap_exceeded`, 7.5).
+* **Stop for a person.** An error of the artifact collection that the errored-trial table cannot
+  classify safely (an OS error whose errno is neither the agent's nor the host's, an unknown exception
+  type in Harbor's collection code) is neither an agent failure nor an infrastructure failure until
+  somebody decides: the run stops after the batch (`stop_reason` starting `stop for a person:`, the
+  event `run.human_stop`, the errno and path in `outcome.budget_stops`), nothing is retried, excluded
+  or counted, and the unit stays pending (`HUMAN:` in its journal record). A person adds a row to
+  `harbor/outcomes.py` or fixes the task and runs `cb resume` (`docs/ERROR_POLICY.md` section 7).
+* **Route unavailable.** Before every batch the runner asks whether the routes of its conditions are
+  usable: a local condition needs its model server to answer, a gateway condition a running,
+  not-halted gateway for this ledger and experiment. If not, the run stops (`stop_reason` names
+  the problem, event `route.unavailable`) before anything is reserved, claimed or launched.
+* **Infrastructure streak.** After `limits.max_infra_batches` (default 3) consecutive batches in
+  which every trial that produced a result ended in an infrastructure failure, the run stops
+  (event `run.infra_halt`): something systemic is down.
 * **No progress.** A batch in which no trial produced a result (no trial `VALID`, `GRADED_ERROR`,
   `INFRA_ERROR` or `DAMAGED`: everything cancelled, killed or never started, for example a batch
   timeout shorter than the environment build) is a no-progress batch. After
@@ -406,6 +454,17 @@ different run directories share no concurrency budget: Harbor has no cross-proce
 | `cost_usd`, `cost_source` | exact decimal **string**, and where it came from |
 | `agent_version`, `duration_s`, `agent_execution_s`, `started_at`, `finished_at` | provenance and timing (UTC) |
 | `job`, `trial` | where the raw files are |
+| `route`, `model`, `model_kind` | the condition's route (`free`, `direct`, `local`, `gateway`), its model id, and `local`, `api` or `null` (no model): local and API results are never pooled by accident (`cb analyze` groups by kind) |
+| `reproducibility` | local conditions only: the record of the model that ran (7.4) |
+| `trial_status`, `outcome_class`, `outcome_key` | the trial's own status and the class and row of the errored-trial table that decided it (`status` is `unresolved-infra` for a unit that ran out of infrastructure attempts) |
+| `infra_failures`, `trial_attempts`, `suspect_outage` | how many attempts of the unit ended in an infrastructure failure and how many trials were launched; a graded timeout with connection trouble in its logs |
+| `trial_cap_exceeded`, `reward_source` | a trial that reached the gateway's per-trial cost cap: reward 0, `reward_source = "runner"` |
+| `artifact_collection_failed`, `artifact_collection_error` | a trial whose own artifact tree the host could not read back (the agent left a file with mode 000, a path too long): reward 0 recorded by the runner, `valid = true` (a failed trial, never excluded), never retried; the errno and path that decided it (`docs/ERROR_POLICY.md` section 7) |
+| `cost_usd`, `cost_source`, `harbor_cost_usd`, `gateway_requests`, `gateway_refusals` | gateway trials: what the gateway booked for the trial's session key (`cost_source = "gateway_log"`), LiteLLM's own estimate beside it |
+| `gateway_session_key`, `gateway_attributed`, `gateway_ledger_spent_usd`, `gateway_cap_usd`, `gateway_committed_usd` | gateway trials: the key the trial's log lines were found under (7.5), whether they were found (false: the trial spent tokens but the log has no line for its key), and the ledger's own figures for that session from the status document (spent, cap, spent plus reserved) |
+| `environment_setup_s`, `agent_setup_s`, `verifier_s` | phase timings (with `duration_s`, `agent_execution_s`) |
+| `science_file`, `science_problem`, `science_metrics`, `science_components`, `science_reward` | the verifier's `science_metrics.json` (docs/METRICS.md): the metrics object with `null` kept as `null`, the per-artifact components, and a recorded problem (`missing`, `unparsable`, `invalid`, a reward that differs from `reward.txt`) when a file that should be there is not usable; `not-applicable` for a task whose verifier writes none, `not-run` for a trial cap, `not-read` for a trial that is not an accepted result |
+| `task_metadata`, `role` | the task's difficulty factors from `[metadata]` (`correction_required`, `dependency_depth`, `correction_form`, `branches`, `conclusion_changes`, `invalid_records`, `difficulty`, `category`, `matched_pair`; nothing else is copied) and `correction` / `control` |
 
 Analysis must use explicit denominators: units with `valid = false` are not zero-reward trials
 (P2), and planned units without a row are absent, not missing at random. `results.jsonl` holds
@@ -423,35 +482,75 @@ finished units only, so the run directory also carries the plan, `plan.json` (re
 
 A block (one task at one attempt, all conditions) is **unbalanced** when some conditions have an
 accepted result (`done`) and others a final failure (`final_failure`) or no result at all
-(`missing`, with the journal state: `pending`, `running`, `failed`), for example after a budget
+(`missing`, with the journal state: `pending`, `running`, `failed`, or `not_started` for a unit whose batch never started a trial for it), for example after a budget
 refusal of a retry or a stop. Unbalanced blocks are listed in `plan.json`, in
 `RunReport.unbalanced_blocks`, in `status().unbalanced_blocks` with one note each
 (`unbalanced block alpha/a0: result for oracle; no result for opus (failed)`), in the run's echo
 and in the event `run.unbalanced`, so a paired analysis never pairs over an incomplete block
 silently. While a run is still going, a block awaiting a retry is listed too (`missing`).
 
-`status(run_dir)` gives counts per journal state and status, per-condition means over valid
+`status(run_dir)` gives counts per journal state (`pending`, `running`, `done`, `failed` and
+`not_started`: a unit the journal records as `failed` with a `NOT_STARTED:` error, because its batch
+never started a trial for it, is counted apart so that `failed` holds only units that really failed;
+`plan.json` keeps the raw journal state) and status, per-condition means over valid
 rewards with their `n`, open and closed batches, damaged trials, unbalanced blocks, and blocked
 batches with the evidence of their unattributed trials (4.1); it reads without locking and writes
 nothing.
 
 Events (`events.jsonl`): `run.start`, `spec.limits_changed`, `snapshot.ready`,
 `snapshot.source_changed`, `journal.registered`, `task.host_interpolation`, `env.ignored`,
-`batch.launch`, `unit.done`, `unit.retry`, `reconcile.damaged`, `reconcile.duplicate`,
+`batch.launch`, `unit.done`, `unit.retry`, `run.backoff`, `route.unavailable`, `run.budget_stop`,
+`run.infra_halt`, `local.record`, `local.record_changed`, `task.not_isolated`,
+`reconcile.gateway_refusal`, `reconcile.science_problem`, `gateway.log_unreadable`,
+`gateway.status_unreadable`, `gateway.session_collision`, `gateway.unattributed_trial`,
+`run.attribution_stop`, `run.human_stop`, `gateway.setup_warning`, `reconcile.damaged`, `reconcile.duplicate`,
 `reconcile.unattributed`, `reconcile.attributed_by_decision`, `reconcile.discarded`,
 `batch.refused`, `budget.refused`, `budget.reserved`, `budget.settled`, `budget.released`,
 `budget.duplicate_booked`, `budget.discard_booked`, `budget.halted`, `batch.end`,
 `batch.timeout`, `recover.harbor_still_running`, `recover.sweep`, `batch.recovered`,
 `batch.resolved`, `run.aborted`, `run.unbalanced`, `run.stop_requested`, `run.end`.
 
-## 7. Paid runs
+## 7. Routes and paid runs
 
-The paid path is implemented and **fail-closed**; no test or development run has ever exercised
-it with a real paid agent.
+Every condition declares **where its model calls go**: its *route* (`route = "..."`; the default is
+`free` for `oracle` and `nop`, `direct` for everything else). The route decides who can spend money
+and which endpoint the calls may reach, and the rules of a route are enforced twice, with the same
+function (`cascadebench.harbor.routes.check_route`): when the spec is loaded and again when a Harbor
+job is built and launched (`AgentSpec`, `JobSpec`, `harbor_config`, `run_job`), which also checks the
+finished Harbor document against the declared routes.
+
+| Route | What it is | Agents | Costs | Needs |
+| --- | --- | --- | --- | --- |
+| `free` | no model is called | `oracle`, `nop` | nothing | nothing |
+| `direct` | an in-container agent talks to the provider itself | any other agent that is not host-side, in practice `claude-code` | money | secrets file, ledger, authorization, permit, per-trial cap (7.1 to 7.3) |
+| `local` | the host-side Terminus-2 against an OpenAI-compatible model server on the WSL loopback | `terminus-2` | nothing | the server answering (7.4) |
+| `gateway` | the host-side Terminus-2 through the local spend-bounding gateway | `terminus-2` | money | ledger, authorization, a running gateway (7.5) |
+
+The allow-list of agents per route lives in one place (`ROUTE_AGENTS`, `HOST_SIDE_AGENTS` in
+`cascadebench.harbor.routes`). A condition whose agent cannot run on its route is refused with a
+message that says why (`claude-code` on `local`: it runs inside the container and would call a
+provider itself; `terminus-2` on `direct`: it makes its model calls from the host and has no
+per-trial spend cap, so use `gateway` or `local`). **There is no way to put a base URL on a
+`direct` or `free` condition** (a loopback address would send a provider key to a local service,
+anything else is never allowed), and no agent option (`api_base`, `base_url`, `llm_kwargs`) can move
+an endpoint. `[routes]` in the spec is the configured allow-list (defaults: the local alias and
+port of this workstation, gateway port 18435, which can never be a local port).
+
+**A provider key never shares a Harbor process with a host-side agent.** The key of a `direct`
+condition is put in the environment of the Harbor process, and the Terminus-2 of a `local` or
+`gateway` condition runs inside that process. So one experiment (and one Harbor job) cannot hold a
+`direct` condition together with a `local` or `gateway` condition: the spec is refused at load and
+`JobSpec` again at launch ("must not share a process"). `free` conditions mix with anything, and
+`local` with `gateway` may share a run (neither has a provider key). For a job without a `direct`
+agent the secrets file is never read at all, so a provider key left in it cannot reach Harbor; for
+`gateway` the only secret is the gateway's per-run token, read from its token file (mode 0600) and
+added under the agent's `api_key_name`.
 
 ### 7.1 What makes a condition paid, and what it must declare
 
-Any agent other than `oracle` and `nop` is paid. A paid condition must set `model` (full id),
+A condition is paid when its route is `direct` or `gateway` (`ConditionSpec.paid`); a `direct`
+condition is the one that needs a per-trial reservation (`ConditionSpec.reserved`). A `direct`
+condition must set `model` (full id),
 `agent_version` (pinned; sent as kwarg `version`), `api_key_name` (the variable in the secrets
 file), and either a `[conditions.cost]` estimate or an entry in the `cost_model` passed to `run`.
 The experiment must set `secrets_env_file`. Agent kwargs whose names look like credentials are
@@ -547,6 +646,9 @@ Use e.g. `CASCADEBENCH_ANTHROPIC_API_KEY` in `.env.experiment` (ignored by `.git
 (expected and upper per trial and in total, labelled ASSUMPTION when they are) and the gate's
 read-only answer; it writes and launches nothing.
 
+Everything in 7.2 describes `direct` conditions. A `gateway` condition has no per-trial
+reservation, cap or secrets file (7.5), and a `local` condition is not paid at all.
+
 ### 7.3 Checklist for the first authorised paid run
 
 From agents.md 11.3, adapted to the runner:
@@ -578,6 +680,171 @@ names given with `--allow` are passed (normally the `api_key_name`), every other
 file is ignored with a warning on stderr that names it, and an `--allow` name the file does not
 define is an error (exit 2).
 
+### 7.4 Local conditions (zero cost)
+
+```toml
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"   # openai/<alias>; the alias must be in [routes] local_aliases
+base_url = "http://127.0.0.1:11435/v1"           # http, host exactly 127.0.0.1, localhost or [::1], an allowed port
+api_key_name = "CB_LOCAL_DUMMY"                  # CB_LOCAL_<NAME>; selected by name, never a real key variable
+api_key_value = "dummy"                          # a literal dummy held in the spec (nothing secret)
+[conditions.sampling]                            # explicit: nothing is left to a default
+temperature = 1.0
+max_tokens = 8192
+seed = "unseeded"                                # or an integer
+[conditions.model_info]                          # without it Terminus-2 assumes a 1,000,000-token context
+max_input_tokens = 57344
+max_output_tokens = 8192
+```
+
+Refused at load and again at launch, each with a test (`tests/harbor/test_harbor_routes.py`,
+`tests/runner/test_runner_routes.py`): a host that is not loopback (including `127.0.0.2`, `0.0.0.0`,
+`LOCALHOST`, a name that merely starts with `localhost`), a scheme other than `http`, user info, a query,
+a missing port, a port outside `[routes] local_ports`, an alias outside `local_aliases`, a model id that
+is not `openai/<alias>`, an agent that is not host-side, a missing `model_info` or `sampling`, costs in
+`model_info` other than 0, `max_input_tokens + max_output_tokens` above the alias's configured context
+(the server silently drops the start of a longer prompt), a value that looks like a credential
+anywhere (a dummy must be a few lower-case words), a key variable that is not `CB_LOCAL_*`,
+`record_terminal_session = true` (the recorder needs network in the isolated container), `cost`,
+`agent_version`, a secrets file. The condition has no ledger, no permit, no cost estimate, no
+`env_allow`; Harbor's environment gets only the dummy key.
+
+**It runs only if the model server answers.** At the start of every invocation, before anything is
+written, the runner asks the server through the condition's own base URL: `/api/version`,
+`/api/show` for the alias (its configured `num_ctx` must be at least the alias's allowed context),
+`/api/tags` (digest), one tiny generation that loads the model, `/api/ps` (the context of the loaded
+instance and the share on the GPU), and `nvidia-smi`. Before **every batch** it asks `/api/version`
+again; if the server is gone the run stops (resumable) without touching the units. The answers are the
+**reproducibility record** (`cascadebench.runner.localmodel`): alias, Ollama version, model digest,
+weights file digest, quantization, parameter size, native context, `num_ctx` configured and loaded,
+the model's default parameters, GPU name, driver and VRAM in use, warm-up timing. It is written into
+the run manifest (`manifest.json`, `local_models`), into every batch manifest and into every
+`results.jsonl` row of a local condition. On `cb resume` a model that is not the one the run started
+with (digest, weights, quantization, size or configured context changed) is **refused** (start a new
+run directory: the two parts must not be pooled); a different Ollama version (the app updates itself)
+is reported and the run goes on.
+
+`cb analyze` groups conditions by `model_kind` (`local`, `api`; `oracle` and `nop` belong to every
+group) and analyses each group on its own; a pair that compares a local with an API condition is
+refused (exit 3) unless `--allow-mixed-model-kinds` is given (`docs/CLI.md`).
+
+### 7.5 Gateway conditions (paid, bounded by the gateway)
+
+```toml
+[routes]
+gateway_port = 18435                       # the one loopback port a gateway condition may use
+gateway_config = "../gateway/pilot-1.toml" # the gateway's own TOML (its token file, status file, request log)
+gateway_plan = "../gateway/pilot-1-plan.toml"  # the plan of the gateway's `estimate` (docs/GATEWAY.md 9)
+# accepted_estimate_flags = ["TRIAL_CAP_TOO_TIGHT"]  # the owner's written acceptance of an AT_RISK, flag by flag
+[[conditions]]
+id = "opus-gw"
+agent = "terminus-2"
+route = "gateway"
+model = "anthropic/claude-opus-5-5"
+base_url = "http://127.0.0.1:18435"        # no path: LiteLLM adds /v1/messages
+api_key_name = "CB_GATEWAY_TOKEN"          # Harbor selects this variable; the launcher fills it with the gateway's per-run token
+[conditions.sampling]
+temperature = 0.5
+max_tokens = 4096                          # LiteLLM would ask for 128,000 and the gateway would refuse
+seed = "unseeded"                          # the provider API has no seed
+[conditions.cost]                          # per-trial estimate: the plan, the authorization check, the halting rule
+expected_usd = "0.40"
+upper_usd = "1.25"
+assumption = "..."
+```
+
+The runner sets `session_id_headers = ["X-Session-ID"]` and `llm_call_kwargs.max_tokens` itself (the
+gateway attributes every request, its cost and any refusal to a trial through the first, and refuses a
+request without the second), sends no per-trial cap flag (Terminus-2 has none; the spend bound is the
+gateway), forces `record_terminal_session = false`, and refuses a `gateway` condition whose port is not
+`[routes] gateway_port`, whose model is not `anthropic/<model>`, that sets a seed or a `session_id` (one
+fixed id would make every trial of the condition one session, with one shared cap), or that has no
+`gateway_config`. It also refuses a task whose name contains `-cont-` or `-summarization-` (the
+gateway would read its trials' session ids as continuations of another trial's).
+
+* **What the gateway's files must say (read when the spec is loaded, through the gateway package).** The
+  configuration named by `gateway_config` must set `per_session_cap_usd` (the per-trial cost cap:
+  without it one trial can use the whole ceiling and a runaway cannot be told from a run that is out
+  of money; docs/GATEWAY.md 5.8 and 13.13), must not set `halt_on_account_error = false` (the provider's
+  spend limit or an empty balance would not stop the run), must allow every condition's model
+  (canonically, by the price table, as the gateway itself decides) and accept its `max_tokens`
+  (`max_output_tokens`). A spec that does not fit is an invalid spec (`cb run`: exit 1, with the reason).
+  The optional `max_uncertain_spend_usd` only gives a warning when it is missing. Of the three things
+  a pilot needs (`per_session_cap_usd`, `session_id_headers`, `llm_call_kwargs.max_tokens`) the first is
+  a property of the gateway and the other two of the condition; the route check requires both of those,
+  and none of them can be switched off from the spec.
+* **The estimate (`gateway_plan`).** `cb run --dry-run` runs the gateway's own `estimate`
+  (`cascadebench.gateway.estimate.evaluate_plan`) on the plan, against the gateway's per-trial cap, the
+  trials still to run and, when `--ledger` is given, what the ledger already holds, and prints its
+  verdict and every flag (`TRIAL_CAP_BELOW_RESERVATION`, `TRIAL_CAP_BELOW_EXPECTED`,
+  `TRIAL_CAP_TOO_TIGHT`, `TRIAL_CAP_BELOW_UPPER`, `TAIL_STARVATION`, ...) under `gateway:`. A plan must
+  describe the experiment (a condition with the same id, the same model, the same `max_tokens`). The
+  plan file's own `trials` and `concurrency` are a draft: the estimate is made for the trials still to
+  run (`cascadebench.runner.estimate_inputs`: the journal's unfinished units, tasks x attempts for a
+  spec that has not started) at the concurrency of the invocation (`--concurrency`, else the spec's,
+  else the settings'), and `cb budget estimate` and the preflight of a real run make it from the same
+  inputs, so the three verdicts are one. On this route the runner reserves nothing: the plan's upper
+  estimate is only the authorization-headroom check, and the confirmation sentence says so. A real
+  run is **refused** (`GatewaySetupError`, `cb run`: exit 3, before anything is written, reserved or
+  launched, and before the owner is asked to confirm) when the plan is missing, does not match, the
+  verdict is `NOT_FEASIBLE` (never accepted), or the verdict is `AT_RISK` with a flag that is not listed
+  in `[routes] accepted_estimate_flags`: the owner accepts a risk knowingly, in writing, in the spec
+  (docs/GATEWAY.md 13.8).
+* **The ledger and the authorization**, exactly like a `direct` condition's gate but **without
+  per-trial reservations**: the gateway reserves every request itself on the same ledger
+  (`Ledger.reserve_under_ceiling`), and a second reservation would count the money twice. Before every
+  batch with gateway units the runner checks, read-only, that a ledger was given, that it holds an
+  authorization for this experiment with headroom for the batch's upper estimate
+  (`budget.check_spend`), and that the gateway has that much room under its own ceiling. Without a
+  ledger or an authorization the batch is refused (`SpendNotAuthorized`, exit 3), nothing launched.
+  `plan` and `cb run --dry-run` show the same answer (`WOULD REFUSE: no ledger given`, `WOULD REFUSE: no
+  authorization is on record ...`).
+* **The gateway preflight is the gateway's own status document** (`cascadebench.runner.gateway_client`;
+  `cascadebench.gateway.status.collect_status`, schema version 1, docs/GATEWAY.md 10.1; the same
+  document as `cb gateway status --json`). It is the single readiness check, before the first batch and
+  before every later one: no network call, no token, no second readiness logic of the runner's own. A
+  batch starts only if the document says `ready`, is not `halted`, is about this experiment, the
+  condition's port and (when given) this ledger, sets a `per_session_cap_usd`, and has room under the
+  ceiling; the token file must be readable by its owner only. **Any other schema version, a missing key
+  or a value of the wrong type is refused** (`gateway not available: its status document has schema
+  version 2 ...`): a status the runner cannot read exactly is a status it cannot trust. The same
+  function is read again after a batch for the per-session records.
+* **The token**: the launcher reads the gateway's per-run token from its token file (which must be
+  readable by the owner only) when it starts Harbor and hands it over under `api_key_name`; the token
+  is never in a spec, a manifest, an event or a log, and no secrets file is involved (a provider key
+  cannot be named: `ANTHROPIC_API_KEY` and friends are forbidden names). A gateway job never reads the
+  secrets file at all, and an experiment cannot hold a `direct` condition together with it (7).
+* **Attribution by session key.** A trial's log lines and its per-session record are found by the
+  gateway's **`session_key`**, never by `client_session`: the key of `<id>`, `<id>-cont-<n>` and
+  `<id>-summarization-<n>-<kind>` is `<id>`, so a trial's summarisation calls are charged to it (its
+  cost, its refusals, its cap). The key of a trial is computed with the gateway's own `session_key`
+  function from the session id Harbor recorded in its `trajectory.json` (`<trial name>__agent`, unique
+  per trial; the spec cannot set `session_id`). Two trials of one batch that recorded the same key cannot
+  be told apart and get no attribution (event `gateway.session_collision`). A trial that spent tokens
+  (it made model calls, and every call goes through the gateway) but has no line in the gateway's log
+  under its key is flagged (`gateway_attributed = false`, Harbor's own cost estimate stays) **and the
+  run stops after that batch** (`gateway attribution stop`, events `gateway.unattributed_trial` and
+  `run.attribution_stop`): the session id did not arrive or is shared, so the trials' costs and caps
+  cannot be told apart and the next batch would spend with no per-trial bound. The results stand and
+  the other units stay pending; `cb resume` continues once the cause is fixed. An unreadable log
+  proves nothing and stops nothing (event `gateway.log_unreadable`).
+* **Refusals are budget stops, the cap is a failure, the cost is the gateway's**:
+  `docs/ERROR_POLICY.md` section 6. In short, with the real texts of the gateway's own code:
+  `session_cap_exceeded` (HTTP 401, the trial hit **its own** cap) is the agent's: reward 0 recorded by
+  the runner, flagged `trial_cap_exceeded`, never retried, the run goes on; `provider_account_error`
+  (the Console spend limit, an empty balance or a rejected key: the trial sees the provider's own
+  error, only the gateway's log says so) and **every other** final refusal stop the run and leave the
+  unit pending; a refusal with no readable code, or with a code nobody knows, stops the run too (fail
+  closed), and never counts as an agent failure. A cap the gateway's own records do not show is not
+  believed. The halting rule (`limits.halt_factor`) applies to the finished gateway trials, comparing
+  the gateway's booking with the conditions' expected cost.
+* Nothing here has been run against a real provider: the gateway route is tested with the gateway's
+  real status document, configuration and estimate on temporary files, a fake gateway client for the
+  control loop, and the refusal texts that the gateway's own code builds.
+
 ## 8. Tests
 
 ```bash
@@ -602,12 +869,41 @@ ruff check src/cascadebench/harbor src/cascadebench/runner tests/harbor tests/ru
   `CASCADEBENCH_TEST_JOB_PREFIX` (default `rt-`, `r1-` for the review's Docker test),
   `CASCADEBENCH_TEST_SCRATCH` (the directory of their run directories) and, for the review test,
   `CASCADEBENCH_TEST_TMPDIR` let concurrent sessions keep their jobs and files apart.
+* Routes and the errored-trial policy (all fast, none contacts a model server, provider or gateway):
+  `tests/harbor/test_harbor_routes.py` (every refusal path of every route, the launcher),
+  `tests/harbor/test_harbor_outcomes.py` (one test per row of the table, every named exception, the
+  documentation), `tests/runner/test_runner_routes.py` (spec refusals at load time, the local route
+  end to end with a fake model server and the reproducibility record, the gateway gate with a fake
+  gateway), `tests/runner/test_runner_infra_policy.py` (every class through the control loop, retry
+  exhaustion, backoff, budget stops, the trial cap, gateway cost),
+  `tests/runner/test_runner_gateway_client.py` (the real status document: attestation, every refusal,
+  schema mismatches, attribution by session key), `tests/runner/test_runner_gateway_setup.py` (the
+  gateway's configuration, plan and estimate: every trial-cap flag, acceptance, session ids),
+  `tests/runner/test_runner_gateway_attribution.py` (provider account error, unknown or missing codes,
+  the cap confirmed or not, collisions), `tests/runner/test_runner_gateway_real_refusals.py` (a real
+  `GatewayServer` on loopback with a stub provider that never leaves the process, called by the real
+  LiteLLM client: the exceptions Harbor would record, the real log and status, the provider's spend
+  limit seen only in the log, the attestation; no key, no network, no money),
+  `tests/runner/test_runner_artifact_collection.py` (an agent that leaves unreadable or too-deep
+  artifacts, a full host disk, an error nobody can classify: the control loop),
+  `tests/runner/test_runner_artifacts_docker.py` (marked `docker`: the same with real Harbor, oracle
+  only, scratch tasks whose reference solution damages the artifact tree), `tests/cli/test_cli_gateway_run.py` (the dry run's verdict and
+  the refusals through `cb run`), `tests/runner/test_runner_science.py`
+  (the verifier's metrics file), `tests/cli/test_cli_sensitivity.py` (model kinds, the sensitivity
+  report, the diagnostics). `tests/runner/test_runner_routes_docker.py` (marked `docker`) runs the new
+  row fields end to end with the real Harbor. The local-model run is not a test (it needs the GPU): it
+  is the on-demand script `.scratch/rt3/e2e_local.py` (7.4).
 * `tests/runner/test_runner_fix3.py`: paid retry limits, no-progress stop, duplicate booking,
   unbalanced blocks and `plan.json`, host-interpolation refusal, the env allow-list, blocked-batch
   resolution, the halting rule, the spec hash, `request_stop` and `lock_owner`.
 
 ## 9. Known limitations
 
+* **The gateway route has never run against a real provider** and the `direct` path never against a
+  real paid agent (project rule). The local route has run with the real model (7.4).
+* A host-side agent on a task whose container has network access is not an isolated run: the runner
+  records `network_isolated` per task in the manifest and warns (`task.not_isolated`); it does not
+  refuse.
 * **The paid path has never run against a real paid agent** (project rule). Unverified: that
   Claude Code honours `--max-budget-usd` from a string kwarg in a real container (Harbor's option
   model accepts it, tested in-process), and every Claude Code behaviour listed in agents.md 12.

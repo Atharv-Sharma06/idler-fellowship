@@ -215,6 +215,7 @@ def build_child_env(
     parent_env: Mapping[str, str] | None = None,
     extra_path: str | os.PathLike[str] | None = None,
     env_allow: Iterable[str] = (),
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return the complete environment for a Harbor process.
 
@@ -231,6 +232,11 @@ def build_child_env(
         env_allow: The names that may pass from ``env_file`` (an allow-list;
             default: none).  Every other variable of the file is ignored and
             named in a logged warning.
+        extra_env: Further variables to add, by name: the literal dummy key of a local
+            route (``CB_LOCAL_*``) and the gateway's per-run token.  Names that the
+            experiment env file may not define (:data:`FORBIDDEN_ENV_FILE_NAMES`, ``DOCKER_*``)
+            and names the launcher sets itself are refused, so this can never become a way
+            to inject a provider key or an endpoint.
 
     Raises:
         EnvFileError: See :func:`parse_env_file`.
@@ -265,6 +271,19 @@ def build_child_env(
                 ", ".join(ignored),
             )
         env.update(selected)
+    for name, value in (extra_env or {}).items():
+        if (
+            not _NAME.fullmatch(name)
+            or name in FORBIDDEN_ENV_FILE_NAMES
+            or name.startswith("DOCKER_")
+            or name in env
+        ):
+            raise EnvFileError(
+                f"{name!r} may not be added to Harbor's environment as an extra variable"
+            )
+        if not isinstance(value, str) or not value or any(ch in value for ch in "\n\r\0"):
+            raise EnvFileError(f"the value of the extra variable {name} must be a one-line string")
+        env[name] = value
     return env
 
 

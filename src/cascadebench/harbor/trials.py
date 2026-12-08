@@ -6,21 +6,26 @@ which recompute ``reward_valid`` from the loading Harbor's policy table,
 jobs.md P23) with :func:`cascadebench.budget.loads_exact`, so a dollar amount is
 a :class:`~decimal.Decimal` from the start and never passes through a float.
 
-Classification (:class:`TrialStatus`), from docs/harbor/jobs.md section 10,
-"Add around it", item 4:
+Classification (:class:`TrialStatus`) follows the table of
+:mod:`cascadebench.harbor.outcomes` (docs/ERROR_POLICY.md): every outcome has one class,
+``agent``, ``infra``, ``budget`` or ``cancelled``.
 
-==============  ===============================================================
-``VALID``       ``result.json`` without an exception, with a valid reward
-``GRADED_ERROR`` an exception whose policy keeps the reward valid
-                (``AgentTimeoutError``, ``NonZeroAgentExitCodeError``, ...): a
-                genuine outcome
-``INFRA_ERROR`` no valid reward (an exception without a valid reward, or no
-                reward at all): infrastructure or verifier failure
-``CANCELLED``   ``exception_type == "CancelledError"`` (SIGINT/SIGTERM)
-``KILLED``      a trial directory without ``result.json`` (SIGKILL, or a trial
-                whose construction failed)
-``DAMAGED``     ``result.json`` that cannot be parsed or is not a trial result
-==============  ===============================================================
+======================  ===========================================================
+``VALID``               ``result.json`` without an exception, with a valid reward
+``GRADED_ERROR``        a recognised agent-caused exception (``AgentTimeoutError``,
+                        ``ContextLengthExceededError``, ...) with a valid reward, or
+                        any exception recorded after the verifier finished
+``TRIAL_CAP_EXCEEDED``  the gateway refused a request because this trial reached its
+                        per-trial cost cap (agent class; the runner records reward 0)
+``INFRA_ERROR``         infrastructure: no valid reward, an infrastructure
+                        exception, or an exception type the table does not know
+``BUDGET_STOP``         the gateway refused (or the provider has no credit): never
+                        retried, never an agent failure, stops the run
+``CANCELLED``           ``exception_type == "CancelledError"`` (SIGINT/SIGTERM)
+``KILLED``              a trial directory without ``result.json`` (SIGKILL, or a
+                        trial whose construction failed)
+``DAMAGED``             ``result.json`` that cannot be parsed or is not a trial result
+======================  ===========================================================
 
 Only call this on a job whose Harbor process has exited: a running trial also
 has no ``result.json`` and would be reported as ``KILLED``.
@@ -41,8 +46,13 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from cascadebench.budget.money import loads_exact
+from cascadebench.harbor.outcomes import (
+    OutcomeClass,
+    classify_outcome,
+)
 
 __all__ = [
+    "OUTAGE_PATTERN",
     "RATE_LIMIT_EXCEPTIONS",
     "RATE_LIMIT_PATTERN",
     "TrialRecord",
@@ -50,12 +60,21 @@ __all__ = [
     "classify_result",
     "load_trial",
     "load_trials",
+    "read_session_id",
 ]
 
 #: Text in agent logs that makes a graded timeout or non-zero exit suspect of being
 #: caused by throttling rather than by the task (agents.md 10.4).
 RATE_LIMIT_PATTERN: Final = re.compile(
     r"\b(?:429|529)\b|rate[ _-]?limit|overloaded|too many requests", re.IGNORECASE
+)
+#: Text in agent and trial logs that shows the model could not be reached (a relay or model
+#: server that died, a provider outage); used to flag graded timeouts that may have been caused
+#: by it (``suspect_outage``).
+OUTAGE_PATTERN: Final = re.compile(
+    r"connection (?:refused|reset|error|aborted)|APIConnectionError|ServiceUnavailable|"
+    r"InternalServerError|\b(?:502|503|504)\b|Read timed out|Remote end closed",
+    re.IGNORECASE,
 )
 #: Exception types that are themselves throttling signals.
 RATE_LIMIT_EXCEPTIONS: Final = frozenset(
@@ -74,7 +93,11 @@ class TrialStatus(StrEnum):
 
     VALID = "VALID"
     GRADED_ERROR = "GRADED_ERROR"
+    TRIAL_CAP_EXCEEDED = "TRIAL_CAP_EXCEEDED"
+    ARTIFACT_COLLECTION_FAILED = "ARTIFACT_COLLECTION_FAILED"
     INFRA_ERROR = "INFRA_ERROR"
+    BUDGET_STOP = "BUDGET_STOP"
+    NEEDS_HUMAN = "NEEDS_HUMAN"
     CANCELLED = "CANCELLED"
     KILLED = "KILLED"
     DAMAGED = "DAMAGED"
@@ -82,7 +105,25 @@ class TrialStatus(StrEnum):
     @property
     def accepted(self) -> bool:
         """Whether a trial with this status is a genuine, final outcome of its unit."""
-        return self in (TrialStatus.VALID, TrialStatus.GRADED_ERROR)
+        return self in (
+            TrialStatus.VALID,
+            TrialStatus.GRADED_ERROR,
+            TrialStatus.TRIAL_CAP_EXCEEDED,
+            TrialStatus.ARTIFACT_COLLECTION_FAILED,
+        )
+
+    @property
+    def outcome_class(self) -> OutcomeClass:
+        """The class of the errored-trial policy this status belongs to."""
+        if self.accepted:
+            return OutcomeClass.AGENT
+        if self in (TrialStatus.INFRA_ERROR, TrialStatus.DAMAGED):
+            return OutcomeClass.INFRA
+        if self is TrialStatus.BUDGET_STOP:
+            return OutcomeClass.BUDGET
+        if self is TrialStatus.NEEDS_HUMAN:
+            return OutcomeClass.HUMAN
+        return OutcomeClass.CANCELLED
 
 
 @dataclass(frozen=True)
@@ -126,6 +167,14 @@ class TrialRecord:
         trial_dir: The trial directory.
         raw_path: Its ``result.json`` (absent for ``KILLED``).
         problem: Why the record is ``DAMAGED`` (or what else was odd).
+        outcome_key: The row of the errored-trial table that classified the trial
+            (``agent.timeout``, ``infra.provider_outage``, ...; ``cascadebench.harbor.outcomes``).
+        outcome_class: Its class (``agent``, ``infra``, ``budget``, ``cancelled``).
+        retryable: For an ``infra`` row: whether a retry can help at all.
+        wait: Whether a retry waits for the backoff first.
+        gateway_code: The gateway's refusal code, when the exception message carries one.
+        suspect_outage: A graded timeout or exit whose logs show that the model could not be
+            reached (it may have been caused by the outage, not by the agent).
     """
 
     job_name: str
@@ -161,6 +210,13 @@ class TrialRecord:
     raw_path: Path
     problem: str | None = None
     extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    outcome_key: str = ""
+    outcome_class: str = ""
+    retryable: bool = True
+    wait: bool = False
+    gateway_code: str | None = None
+    suspect_outage: bool = False
+    outcome_detail: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready dict (Decimal and datetime as strings, paths as text)."""
@@ -197,6 +253,13 @@ class TrialRecord:
             "trial_dir": str(self.trial_dir),
             "raw_path": str(self.raw_path),
             "problem": self.problem,
+            "outcome_key": self.outcome_key,
+            "outcome_class": self.outcome_class,
+            "retryable": self.retryable,
+            "wait": self.wait,
+            "gateway_code": self.gateway_code,
+            "outcome_detail": self.outcome_detail,
+            "suspect_outage": self.suspect_outage,
         }
 
 
@@ -316,8 +379,8 @@ def _headline(rewards: Mapping[str, float]) -> float | None:
     return None
 
 
-def _mentions_rate_limit(trial_dir: Path, extra_text: str | None) -> bool:
-    if extra_text and RATE_LIMIT_PATTERN.search(extra_text):
+def _mentions(trial_dir: Path, extra_text: str | None, pattern: re.Pattern[str]) -> bool:
+    if extra_text and pattern.search(extra_text):
         return True
     candidates: list[Path] = []
     agent_dir = trial_dir / "agent"
@@ -331,13 +394,14 @@ def _mentions_rate_limit(trial_dir: Path, extra_text: str | None) -> bool:
     except OSError:
         pass
     candidates.append(trial_dir / "exception.txt")
+    candidates.append(trial_dir / "trial.log")
     budget = _SCAN_LIMIT_BYTES
     for path in candidates:
         try:
             with path.open("rb") as handle:
                 for raw in handle:
                     budget -= len(raw)
-                    if RATE_LIMIT_PATTERN.search(raw.decode("utf-8", "replace")):
+                    if pattern.search(raw.decode("utf-8", "replace")):
                         return True
                     if budget <= 0:
                         return False
@@ -367,12 +431,8 @@ def classify_result(result: Mapping[str, Any]) -> tuple[TrialStatus, bool, str |
             and clean
             and (exception_type is None or policy.get("has_valid_reward") is True)
         )
-    if exception_type == "CancelledError":
-        return TrialStatus.CANCELLED, False, exception_type
-    if exception_type is not None:
-        status = TrialStatus.GRADED_ERROR if valid else TrialStatus.INFRA_ERROR
-        return status, valid, exception_type
-    return (TrialStatus.VALID if valid else TrialStatus.INFRA_ERROR), valid, None
+    outcome = classify_outcome(result, has_reward=bool(rewards) and clean, reward_valid=valid)
+    return TrialStatus(outcome.status), outcome.valid, exception_type
 
 
 # --------------------------------------------------------------------------- loading
@@ -423,6 +483,8 @@ def _damaged(
         trial_dir=trial_dir,
         raw_path=trial_dir / "result.json",
         problem=problem,
+        outcome_key="infra.damaged_result",
+        outcome_class="infra",
     )
 
 
@@ -496,6 +558,9 @@ def _load_trial(trial_dir: Path, job_name: str) -> TrialRecord:
             trial_dir=trial_dir,
             raw_path=result_path,
             problem="no result.json",
+            outcome_key="cancelled.killed",
+            outcome_class="cancelled",
+            retryable=False,
         )
     result, problem = _read_json(result_path)
     if problem is not None:
@@ -518,13 +583,13 @@ def _load_trial(trial_dir: Path, job_name: str) -> TrialRecord:
     started, finished = _time(result.get("started_at")), _time(result.get("finished_at"))
     phases = {phase: _span(result.get(phase)) for phase in _PHASES}
 
+    outcome = classify_outcome(result, has_reward=bool(rewards), reward_valid=valid)
+    row = outcome.rule
     suspect = exception_type in RATE_LIMIT_EXCEPTIONS
-    if (
-        not suspect
-        and status is TrialStatus.GRADED_ERROR
-        and exception_type in _RATE_LIMIT_SCAN_EXCEPTIONS
-    ):
-        suspect = _mentions_rate_limit(trial_dir, message)
+    outage = False
+    if status is TrialStatus.GRADED_ERROR and exception_type in _RATE_LIMIT_SCAN_EXCEPTIONS:
+        suspect = suspect or _mentions(trial_dir, message, RATE_LIMIT_PATTERN)
+        outage = _mentions(trial_dir, message, OUTAGE_PATTERN)
 
     task_cfg = _dict(_dict(result.get("config")).get("task"))
     return TrialRecord(
@@ -563,6 +628,13 @@ def _load_trial(trial_dir: Path, job_name: str) -> TrialRecord:
         suspect_rate_limit=suspect,
         trial_dir=trial_dir,
         raw_path=result_path,
+        outcome_key=row.key,
+        outcome_class=row.outcome.value,
+        retryable=row.retryable,
+        wait=row.wait,
+        gateway_code=outcome.gateway_code,
+        suspect_outage=outage,
+        outcome_detail=outcome.detail,
     )
 
 
@@ -593,6 +665,19 @@ def load_trials(job_dir: str | Path) -> list[TrialRecord]:
     return [
         load_trial(child, job_name=directory.name) for child in children if _is_trial_dir(child)
     ]
+
+
+def read_session_id(trial_dir: str | Path) -> str | None:
+    """The trial's Terminus-2 session id (``agent/trajectory.json``), or ``None``.
+
+    With ``session_id_headers`` set, every request of the trial carries it as ``X-Session-ID``,
+    and the gateway's request log records it as ``client_session`` (docs/GATEWAY.md 4).
+    """
+    document, problem = _read_json(Path(trial_dir) / "agent" / "trajectory.json")
+    if problem is not None:
+        return None
+    value = _dict(document).get("session_id")
+    return value if isinstance(value, str) and value else None
 
 
 def dumps_record(record: TrialRecord) -> str:

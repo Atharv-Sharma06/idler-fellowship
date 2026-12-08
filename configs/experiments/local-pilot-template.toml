@@ -1,0 +1,77 @@
+# =============================================================================
+#  TEMPLATE - LOCAL-MODEL PILOT (zero cost) - DO NOT RUN AS IS
+# =============================================================================
+#
+# A template for the real pilot with the LOCAL model: Terminus-2 against the Qwen3.6-35B-A3B alias
+# on this workstation's GPU (route "local"), next to the free oracle and nop baselines. Nothing here
+# can spend money, but it can take hours of GPU time, so the task set and K are decisions to make.
+# `cb run` refuses the file while any <<FILL: ...>> placeholder is left (exit 3).
+#
+# To use it:
+#   1. Copy it (e.g. to configs/experiments/local-pilot-1.toml) and replace every <<FILL: ...>>.
+#      Integers are written without quotes (attempts = 2, not attempts = "2").
+#   2. scripts/local_llm/relay.sh start
+#   3. cb run configs/experiments/local-pilot-1.toml --dry-run --concurrency 2
+#   4. cb run configs/experiments/local-pilot-1.toml --concurrency 2
+#   5. cb analyze <run dir> --pair oracle:nop --pair local-qwen:nop     (local results stand alone)
+#   6. scripts/local_llm/relay.sh stop; ollama stop cb-qwen36-35b-a3b-q4km-c64k
+#
+# The runner starts only if the relay answers, records which model build ran (Ollama version,
+# digest, quantization, context, GPU, VRAM) in the manifest and in every result row, and refuses to
+# continue a run if the model changed. Results of a local model are never pooled with an API
+# model's: `cb analyze` groups by model kind. See docs/RUNNER.md section 7 and docs/ERROR_POLICY.md.
+
+name = "<<FILL: experiment name, e.g. local-pilot-1>>"
+description = "<<FILL: one sentence: what this local pilot measures>>"
+tasks = [
+  "<<FILL: task directory, relative to this file, e.g. ../../generated/ROOT/tasks/INSTANCE>>",
+]
+attempts = "<<FILL: K, attempts per (task, condition): an integer without quotes, e.g. 3>>"
+batch_size = 8
+# concurrency: not set here. Use --concurrency (the local server has one slot, so 2 trials queue).
+# batch_timeout_s = 7200.0
+
+# The errored-trial policy (docs/ERROR_POLICY.md): preregister it with the rest of the design.
+[retry]
+max_attempts = 3                       # attempts per unit that may end in an infrastructure failure
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+backoff = "exponential"                # waits before a retry of a rate-limit / outage failure
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+# [limits]                             # operational, not part of the spec hash
+# max_infra_batches = 3                # stop after this many batches that ended only in infra failures
+
+# [routes]                             # allow-lists (these are the defaults)
+# local_ports = [11435]
+# [routes.local_aliases]
+# "cb-qwen36-35b-a3b-q4km-c64k" = 65536
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"
+
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_name = "CB_LOCAL_DUMMY"
+api_key_value = "dummy"
+kwargs = { max_turns = "<<FILL: turn limit as a quoted string, e.g. 40>>" }
+
+[conditions.sampling]
+temperature = "<<FILL: explicit sampling temperature as a number, e.g. 1.0>>"
+max_tokens = 8192
+seed = "unseeded"                     # attempts must differ; or an integer for a reproducible repeat
+
+[conditions.model_info]
+max_input_tokens = 57344              # 65,536 (configured context) - 8,192 reserved for the reply
+max_output_tokens = 8192

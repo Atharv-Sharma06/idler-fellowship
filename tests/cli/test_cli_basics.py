@@ -28,6 +28,7 @@ COMMANDS = [
     ["budget", "authorize"],
     ["generate"],
     ["profile"],
+    ["gateway"],
 ]
 
 
@@ -47,6 +48,11 @@ def test_every_command_has_help(cli, command: list[str]) -> None:
         (["profile", "sweep"], "python -m cascadebench.profiling sweep"),
         (["profile", "recommend"], "--results-dir"),
         (["profile", "rate-limit"], "--rpm"),
+        (["gateway", "serve"], "python -m cascadebench.gateway serve"),
+        (["gateway", "verify"], "python -m cascadebench.gateway verify"),
+        (["gateway", "status"], "--config"),
+        (["gateway", "recover"], "python -m cascadebench.gateway recover"),
+        (["gateway", "estimate"], "--plan"),
     ],
 )
 def test_pass_through_commands_show_the_wrapped_help(cli, command: list[str], marker: str) -> None:
@@ -59,7 +65,7 @@ def test_top_level_help_lists_every_command(cli) -> None:
     result = cli("--help")
     assert result.exit_code == 0
     for name in ("doctor", "diagnose", "validate", "generate", "run", "resume", "status", "stop",
-                 "analyze", "budget", "profile", "cleanup"):  # fmt: skip
+                 "analyze", "budget", "profile", "gateway", "cleanup"):  # fmt: skip
         assert name in result.output
 
 
@@ -82,6 +88,18 @@ def test_pass_through_exit_codes_are_kept(cli) -> None:
         "--output-tokens-per-min", "2400",
     )  # fmt: skip
     assert result.exit_code == 0, result.output
+
+
+def test_gateway_pass_through_keeps_the_gateways_own_exit_codes(cli, tmp_path: Path) -> None:
+    # argparse usage errors (the configuration is required) exit 2 before anything is read
+    for command in ("serve", "verify", "status", "recover"):
+        assert cli("gateway", command).exit_code == 2
+    assert cli("gateway", "estimate").exit_code == 2  # --plan is required
+    assert cli("gateway", "no-such-command").exit_code == 2
+    # a configuration that does not exist is refused with the gateway's own message, not a traceback
+    result = cli("gateway", "status", "--config", str(tmp_path / "missing.toml"))
+    assert result.exit_code == 1
+    assert "cannot read the gateway configuration" in result.output  # handled, not a traceback
 
 
 def test_missing_paths_are_errors_not_tracebacks(cli, tmp_path: Path) -> None:

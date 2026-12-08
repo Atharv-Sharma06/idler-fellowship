@@ -34,7 +34,7 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,7 +42,7 @@ from typing import Any, Final
 
 from cascadebench.config import Settings, fingerprint_payload, settings_fingerprint
 from cascadebench.eventlog import to_jsonable
-from cascadebench.harbor import harbor_version
+from cascadebench.harbor import harbor_version, task_network_isolated
 from cascadebench.runner.snapshot import TaskSnapshot
 from cascadebench.runner.spec import ExperimentSpec, spec_hash
 
@@ -309,8 +309,15 @@ def build_manifest(
     snapshots: Sequence[TaskSnapshot],
     overlay: Path | None,
     overlay_sha256: str | None,
+    local_models: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The run manifest: spec hash, settings fingerprint, Harbor version, task digests, git, hardware."""
+    """The run manifest: spec hash, settings fingerprint, Harbor version, task digests, git, hardware.
+
+    ``routes`` records, for every condition, its route, model, model kind (``local`` or ``api``,
+    so the two are never pooled by accident) and endpoint; ``local_models`` the reproducibility
+    record of each local model captured when the run started (alias, Ollama version, digest,
+    quantization, parameter size, configured and loaded context, GPU, driver, VRAM in use).
+    """
     return {
         "format": MANIFEST_FORMAT,
         "experiment": spec.name,
@@ -329,10 +336,22 @@ def build_manifest(
                 "harbor_digest": snap.harbor_digest,
                 "source": str(snap.source),
                 "snapshot": str(snap.path),
+                "network_isolated": task_network_isolated(snap.path, overlay or spec.extra_compose),
             }
             for snap in snapshots
         ],
         "conditions": [condition.model_dump(mode="json") for condition in spec.conditions],
+        "routes": {
+            condition.id: {
+                "route": condition.effective_route,
+                "model": condition.model,
+                "model_kind": condition.model_kind,
+                "base_url": condition.base_url,
+            }
+            for condition in spec.conditions
+        },
+        "route_policy": spec.routes.model_dump(mode="json"),
+        "local_models": {key: dict(value) for key, value in (local_models or {}).items()},
         "extra_compose": None
         if overlay is None
         else {"snapshot": str(overlay), "sha256": overlay_sha256},

@@ -137,7 +137,9 @@ def test_infra_error_becomes_final_after_max_attempts(
     row = next(
         r for r in _results(run_dir) if r["task_id"] == "alpha" and r["condition"] == "oracle"
     )
-    assert row["status"] == "INFRA_ERROR" and row["final_failure"] is True and row["valid"] is False
+    assert row["status"] == "unresolved-infra" and row["trial_status"] == "INFRA_ERROR"
+    assert row["final_failure"] is True and row["valid"] is False
+    assert row["outcome_class"] == "infra" and row["infra_failures"] == 3
     assert len(fake.calls) == 3  # three attempts, no fourth
     assert status(run_dir).by_condition["oracle"]["final_failures"] == 1
 

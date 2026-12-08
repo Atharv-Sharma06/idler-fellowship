@@ -54,7 +54,7 @@ def test_manifest_records_what_the_spec_asks_for(work: Path) -> None:
     assert int(record.instance_seed) > 0
     assert len(record.tree_digest) == 64 and record.harbor_digest.startswith("sha256:")
     assert record.controls.keys() == {"wrong.sh"} and record.controls_digest
-    assert len(record.generator_code_hash) == 64 and record.framework_version == "1.0.0"
+    assert len(record.generator_code_hash) == 64 and record.framework_version == "1.1.0"
     assert manifest.framework_code_hash and manifest.view == "full"
     assert [r.index for r in manifest.instances] != [] and not record.used
 

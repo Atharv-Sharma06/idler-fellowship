@@ -56,14 +56,34 @@ def write_trial(
     cost: str | None = None,
     cost_source: str | None = None,
     harbor_digest: str = "sha256:" + "0" * 64,
+    exception_message: str | None = None,
+    graded: bool = False,
+    session_id: str | None = None,
+    json_kwargs: dict[str, Any] | None = None,
+    base_url: str | None = None,
+    science: dict[str, Any] | str | None = None,
+    tokens: int | None = None,
+    exception_traceback: str = "",
 ) -> Path:
-    """Write one trial directory the way Harbor would leave it for ``status``."""
+    """Write one trial directory the way Harbor would leave it for ``status``.
+
+    ``status`` is one of the names below, or ``EXC:<ExceptionType>`` for a trial that recorded
+    that exception (``exception_message`` is its text); ``graded`` says the verifier still wrote
+    a valid reward (an agent-caused exception).  ``session_id`` writes the trajectory of the trial
+    (how a gateway log line is matched to it) and ``science`` writes its verifier output: a dict
+    is the content of ``science_metrics.json``, the string ``"garbage"`` an unparsable file.
+    ``tokens`` is the number of input tokens Harbor recorded for the agent (a trial that spent
+    money has some); ``exception_traceback`` the traceback Harbor recorded with the exception, and
+    ``{trial}`` in ``exception_message`` becomes the trial's own (generated) name.
+    """
     name = f"{task_path.name[:32]}__{secrets.token_hex(4)[:7]}"
     trial = job_dir / name
     trial.mkdir(parents=True)
-    agent_block: dict[str, Any] = {"name": agent, "kwargs": dict(kwargs)}
+    agent_block: dict[str, Any] = {"name": agent, "kwargs": {**kwargs, **(json_kwargs or {})}}
     if model is not None:
         agent_block["model_name"] = model
+    if base_url is not None:
+        agent_block["base_url"] = base_url
     lock = {
         "schema_version": 2,
         "task": {"name": task_path.name, "digest": harbor_digest, "path": str(task_path)},
@@ -95,20 +115,24 @@ def write_trial(
         "INFRA_ERROR": "RuntimeError",
         "CANCELLED": "CancelledError",
     }
-    exception = exceptions[status]
-    valid = status in ("VALID", "GRADED_ERROR")
+    exception = status[4:] if status.startswith("EXC:") else exceptions[status]
+    valid = status in ("VALID", "GRADED_ERROR") or (status.startswith("EXC:") and graded)
     result["exception_info"] = (
         None
         if exception is None
         else {
             "exception_type": exception,
-            "exception_message": f"fake {exception}",
-            "exception_traceback": "",
+            "exception_message": (exception_message or f"fake {exception}").replace(
+                "{trial}", name
+            ),
+            "exception_traceback": exception_traceback,
             "occurred_at": datetime.now(UTC).isoformat(),
         }
     )
     result["verifier_result"] = {"rewards": {"reward": reward}} if valid else None
     result["reward_valid"] = valid
+    if tokens is not None:
+        result["agent_result"]["n_input_tokens"] = tokens
     if cost is not None:
         result["agent_result"]["cost_usd"] = "__COST__"
     if cost_source is not None:
@@ -117,6 +141,13 @@ def write_trial(
     if cost is not None:
         text = text.replace('"__COST__"', cost)
     (trial / "result.json").write_text(text)
+    if session_id is not None:
+        (trial / "agent").mkdir()
+        (trial / "agent" / "trajectory.json").write_text(json.dumps({"session_id": session_id}))
+    if science is not None:
+        (trial / "verifier").mkdir()
+        content = science if isinstance(science, str) else json.dumps(science)
+        (trial / "verifier" / "science_metrics.json").write_text(content)
     return trial
 
 
@@ -176,6 +207,8 @@ class FakeHarbor:
                     agent=agent.name,
                     model=agent.model,
                     kwargs=dict(agent.kwargs),
+                    json_kwargs=dict(agent.json_kwargs),
+                    base_url=agent.base_url,
                     status=decision,
                     reward=extra.pop("reward", reward),
                     **extra,

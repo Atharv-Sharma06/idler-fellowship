@@ -5,7 +5,8 @@ pointing at the project's ``src`` directory and a JSON request on stdin::
 
     {"module": "<family pure module>", "family": ..., "family_version": ...,
      "slug": ..., "build_context_files": false, "org": ..., "canary": "..." | null,
-     "held_out_fraction": 0.0, "master_seed": "<decimal>", "indices": [0, 1, 2]}
+     "held_out_fraction": 0.0, "master_seed": "<decimal>", "indices": [0, 1, 2],
+     "seed_group": 1}   (optional; the family's seed_group, default 1)
 
 It prints, as JSON, the interpreter version and per index the instance seed,
 name, split, parameters, both digests, the controls digest and the SHA-256 of
@@ -38,9 +39,10 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
     version = request["family_version"]
     canary = request["canary"]
     master = int(request["master_seed"])
+    group = int(request.get("seed_group", 1))
     results = []
     for index in request["indices"]:
-        seed = _pure.instance_seed(master, family, version, index)
+        seed = _pure.instance_seed(master, family, version, index, group)
         name = _pure.instance_name(request["slug"], index, seed)
         held_out = _pure.is_held_out(seed, request["held_out_fraction"])
         params = core.sample_params(index, DeterministicRNG(seed, "params"))

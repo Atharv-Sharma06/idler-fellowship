@@ -2,7 +2,7 @@
 
 The framework that turns a *task family* into Harbor tasks that are byte-for-byte reproducible from `(family, family version, master seed, index)`, immutable once used, recorded in a tamper-evident manifest, split into public and held-out sets, and safe from the Harbor and Docker pitfalls found on this workstation (`docs/harbor/tasks.md`).
 
-**Status (2026-12-05).** The framework is design-agnostic. The research benchmark's task families, their parameters and metrics have not been specified yet, so none exist. The only family shipped is a toy, `example-toy [EXAMPLE ONLY - NOT A BENCHMARK TASK]`, whose sole purpose is to exercise the framework. Never run a real agent on its instances or report results from them.
+**Status (updated 2026-12-08).** The framework is design-agnostic. Four families are registered (`cb generate families`): the toy `example-toy [EXAMPLE ONLY - NOT A BENCHMARK TASK]`, whose sole purpose is to exercise the framework (never run a real agent on its instances or report results from them), the anchor `fertilizer-measurements` (1.2.0, a calibration row, `docs/FIRST_ENVIRONMENT.md`), `fertilizer-pipeline` (1.0.0, frozen, `docs/PIPELINE_ENVIRONMENT.md`) and `cascade-c1d1`, the first cell of the engine that will produce the benchmark's 24 cells as thin families (`docs/ENGINE_DESIGN.md`); that cell is under construction and not validated. Framework version: 1.1.0 (the isolation overlay gained resource limits).
 
 Code: `src/cascadebench/generate/`. Tests: `tests/generate/`.
 
@@ -60,7 +60,7 @@ python -m cascadebench.generate mtimes generated/toy-demo/tasks     # after a co
 
 | What | How |
 | --- | --- |
-| instance seed | `derive_seed(master_seed, family_name, family_version, index)` (`cascadebench.seeds`, SHA-256, identical on every platform and Python version) |
+| instance seed | `derive_seed(master_seed, family_name, family_version, index // seed_group)` (`cascadebench.seeds`, SHA-256, identical on every platform and Python version); `seed_group` is a family attribute, default 1 (every index has its own seed) |
 | name | `<slug>-<index>-<8 hex>`, the hex being `derive_seed(instance_seed, "cascadebench.generate.instance-name", bits=32)` |
 | split | `held-out` if `derive_seed(instance_seed, "cascadebench.generate.split") < floor(f * 2**64)`, else `public` |
 | parameters | `family.sample_params(index, DeterministicRNG(instance_seed, "params"))` |
@@ -68,6 +68,8 @@ python -m cascadebench.generate mtimes generated/toy-demo/tasks     # after a co
 | negative controls | `family.negative_controls(params, DeterministicRNG(instance_seed, "render"))`, a fresh generator on the render stream, so a control can recompute what the task contains |
 
 Together with the `GenerationConfig` (organisation, canary policy, held-out fraction) and the framework version, that fixes every byte. The master seed's *label* is not part of the identity.
+
+**Matched groups (`seed_group`).** A family whose instances come in matched groups, such as a correction task and its no-correction control at indices `2k` and `2k + 1`, sets `seed_group = 2`. The members of a group then share one instance seed, so they share their dataset (derived from the master seed, not from a constant in public source), their random streams, and their public/held-out split: a pair can never straddle the two sets, which would let the public member leak the held-out one. Names stay distinct because they contain the index. `sample_params(index, rng)` derives the member's role from `index % seed_group`. The default of 1 leaves every seed, name and golden value unchanged.
 
 **Names are Harbor-safe.** At most 32 characters (Harbor truncates a trial's prefix at 32, `harbor/models/trial/config.py:606`, which could merge two tasks), lower case (Docker lower-cases Compose project names), no underscore (Harbor's separator is `__`), no dot, no doubled or trailing hyphen. Uniqueness within a root is checked, not assumed.
 
@@ -104,6 +106,7 @@ A family implements the `TaskFamily` protocol (`cascadebench.generate.family`); 
 | `source_files()` | Files hashed into the manifest's generator code hash. Default: the class's module. |
 | `pure_module` | Optional standard-library-only module (see below). |
 | `build_context_files` | `False` by default: nothing but `environment/Dockerfile` may live in `environment/`. |
+| `seed_group` | `1` by default; the group size of matched instances that share one instance seed and one split (section 2). |
 
 **What `render` returns.** `TaskSpec` is everything in task.toml except the identity: `description`, `keywords`, `metadata`, `artifacts`, `[agent]`, `[verifier]`, `[environment]`, `[solution]`. The files may only be `instruction.md`, `README.md`, and files under `environment/`, `tests/`, `solution/`. Required: `instruction.md`, executable `tests/test.sh` and `solution/solve.sh` with shebangs, and `environment/Dockerfile` unless `environment.docker_image` is set. The framework writes `task.toml` and `.gitignore` itself.
 
@@ -137,7 +140,7 @@ class WidgetFamily(PureCoreFamily):
     pure_module = "mypkg.families.widgets_core"
 ```
 
-Only such a family can be run under other interpreters by the cross-interpreter check (section 10). `families/example_toy_core.py` and `families/example_toy.py` are a complete example. Register a family with `register_family(WidgetFamily)` (or add it to `families.BUILTIN_FAMILIES`) so that `get_family` and `verify_manifest` find it.
+Only such a family can be run under other interpreters by the cross-interpreter check (section 10). `families/example_toy_core.py` and `families/example_toy.py` are a complete example. The benchmark's own families are written differently: one engine (`generate/engine/`) with scenario and correction plug-ins, and one thin family per cell made by `families/cells.py` (`cascade-c1d1` has `seed_group = 3`: correction, control, clean); see [ENGINE.md](ENGINE.md). Register a family with `register_family(WidgetFamily)` (or add it to `families.BUILTIN_FAMILIES`) so that `get_family` and `verify_manifest` find it.
 
 **Negative controls.** Give each instance at least two (the validation settings default to `min_negative_controls = 2`): a plausible wrong answer and a partial or malformed one. `cascadebench.validation` swaps each in as `solution/solve.sh` of a scratch copy and requires a reward below full.
 
@@ -286,5 +289,5 @@ These belong to the research design, which has not been provided:
 5. **Canary policy**: confirm the text and GUID above (shared with `cascadebench.validation`), and whether README files and negative controls should carry it.
 6. **Organisation** in `[task].name` (default `cascadebench`).
 7. **Agent user**: the house style runs the agent as root, so `harbor lint --select ALL` and validation gate T01a report `root-agent`; a non-root user needs a `RUN useradd` layer, which makes the image depend on its build date.
-8. **Network**: every task is `network_mode = "public"` because nothing else runs on this kernel; whether a hermetic `network_mode: none` overlay should be allowed for families is open.
+8. **Network**: every task is `network_mode = "public"` because nothing else runs on this kernel. Families with a build context write the framework's one isolation overlay (`_ISOLATED_COMPOSE`: `network_mode: none` since framework version 1.0.0, plus process, file-size and swap limits since 1.1.0; see `docs/ISOLATION.md`); a family may write no other Compose text, and a task that uses it must have `memory_mb = 1024`.
 9. **Publication**: which manifests are committed (only `public_manifest` views are safe when a held-out split exists), and when held-out sets are revealed.
