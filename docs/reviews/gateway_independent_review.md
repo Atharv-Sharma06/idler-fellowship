@@ -45,6 +45,14 @@ non-budget problem (R2-F4) is settled.**
   refuses if the assistant tries to confirm for the owner (I03). That is not true, and the guide
   must say only what is true.
 
+**Status after the fixes (added 2026-12-08, commit 501c62c).** The verdict above describes the
+pre-fix tree. All twelve findings were then addressed: I01, I02, I04 to I08, R2-F1, R2-F3 and R2-F4
+in code, each with a test that fails on the pre-fix tree; I03 and R2-F2 in the documents. The
+candidate tests of this review lost their expected-failure marks, and the gateway's mutation tool
+now has 136 breakages (134 killed, two documented equivalents). Conditions 1 and 2 are properties of
+the design, not defects: the provider's behaviour (every provider fact the fixes rely on is
+documented, not measured, so the canary is their first real test) and the Console spend limit.
+
 ## Failure modes considered
 
 Price arithmetic (units, rounding, per-million rates, cache-write lifetimes, the Haiku long-prompt
@@ -239,7 +247,7 @@ defaults; consider an allow-list. The gateway accepts `temperature` and the othe
 ## What held (verified)
 
 The new tests are in `tests/review/test_review_gateway_indep2_{accounting,ledger,controls,mutants}.py`.
-On the pre-fix worktree, `PYTHONPATH=/home/atharv/cb-prefix/src python -m pytest
+On the pre-fix worktree, `PYTHONPATH=<pre-fix worktree>/src python -m pytest
 tests/review/test_review_gateway_indep2_*.py` gives `87 passed, 4 xfailed in 12.08s`. On the
 working tree late in the fixer's work, together with the three Codex files, the result was
 `1 failed, 131 passed, 4 xfailed`. The one failure is the Codex wording test of I03, which waits for

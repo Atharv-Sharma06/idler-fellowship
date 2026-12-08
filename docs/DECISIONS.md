@@ -77,8 +77,9 @@ silently.
 Nothing about the real provider has been tested; the fake provider cannot show these. They are listed so the
 canary and the owner do not meet them by surprise. (1) **Sampling parameters.** The Claude 5.5 models reject a
 non-default `temperature`, `top_p` or `top_k` (Opus 5.5 rejects any value); the route rule required an explicit
-temperature and the template suggested 0.5, which would have failed every trial at no cost. Being fixed:
-`temperature = "provider-default"` (not sent). (2) **Adaptive thinking** is on by default, its tokens are billed as
+temperature and the template suggested 0.5, which would have failed every trial at no cost. Fixed on
+2026-12-08 (D-16): `temperature = "provider-default"` (not sent) is the form of a paid condition, and the template
+says so; this is documented API behaviour, not measured, so the canary is its first real test. (2) **Adaptive thinking** is on by default, its tokens are billed as
 output and count against `max_tokens`, and the default effort differs by model; the cost estimate based on the
 local token profile can therefore be too low, and a trial can be cut off at `max_tokens`. The canary measures it.
 (3) **Usage fields and the token count** may differ from what the gateway assumes; it halts on an unknown usage
