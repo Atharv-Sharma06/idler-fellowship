@@ -46,9 +46,10 @@ extending the code); **reviewers**; **readers** (outsiders who want the method a
 
 | File | What it is | For | Status | git |
 | --- | --- | --- | --- | --- |
-| [VALIDATION.md](VALIDATION.md) | the acceptance-gate framework: 75-gate catalogue, verdicts, policies, acceptance matrix | everyone | current; rows 5, 13 and 14 of the matrix predate the reviews now in `reviews/` | T |
+| [VALIDATION.md](VALIDATION.md) | the acceptance-gate framework: 75-gate catalogue, verdicts, policies, acceptance matrix, the benchmark card (B06 to B09) | everyone | current (updated 2026-12-08 with the four benchmark gates and the gates review answers) | T |
+| [CHANGELOG.md](CHANGELOG.md) | versions of the framework and every family, in the `## <unit> <version>` form the B07 gate parses | everyone | current (2026-12-08); written from `git log` and the documents | U |
 | [THREATS_TO_VALIDITY.md](THREATS_TO_VALIDITY.md) | threats to construct, internal, external and statistical validity, operational risks, what each result can support | readers, owner | new 2026-12-08; AI-written, not reviewed | U |
-| [validation/README.md](validation/README.md) | index of validation reports and the smoke task's fixes | builders | stale: lists only the smoke and shakedown reports, not the newest | T |
+| [validation/README.md](validation/README.md) | index of validation reports, the environment fingerprint and the smoke task's fixes | builders | current (2026-12-08) | T |
 | [validation/gates2_review.md](validation/gates2_review.md) | review of the gate work left uncommitted on 2026-12-07 (16 findings) | reviewers | historical | U |
 | [validation/hello-smoke.md](validation/hello-smoke.md) (+ `.json`) | gate report of the smoke task 1.1.0 | builders | `pass-auto0`; older gate code | T |
 | [validation/smoke-set.md](validation/smoke-set.md) (+ `.json`) | set-gate report of the smoke task | builders | `pass-auto0`; older gate code | T |
@@ -67,6 +68,8 @@ extending the code); **reviewers**; **readers** (outsiders who want the method a
 | [reviews/pipeline_final_review.md](reviews/pipeline_final_review.md) | independent adversarial review (rev4) of the pipeline family; findings D1, D2, P1 to P6 | owner, reviewers | independent AI review; D1, D2, P1 to P6 reported and not fixed | U |
 | [reviews/sandbox_review.md](reviews/sandbox_review.md) | independent review (rev1) of the sandbox kit | reviewers | independent AI review; major findings fixed | U |
 | [reviews/gateway_review.md](reviews/gateway_review.md) | independent review (rev1) of the gateway and the ledger primitive | reviewers | independent AI review; five major findings fixed; pilot "must not run on this evidence alone" | U |
+| [reviews/gateway_independent_review.md](reviews/gateway_independent_review.md) | second independent review (Claude Opus 5.5) of the gateway; verifies eight candidates found by an interrupted Codex review; I01 to I08, R2-F1 to R2-F4 | owner, reviewers | independent AI review of commit 955885b; no path to exceed 17 USD in the pilot's configuration; fixes in progress (2026-12-08) | U |
+| [reviews/engine_m1_review.md](reviews/engine_m1_review.md) | independent review (Codex gpt-6.2-sol) of the engine and its first cell, commit 245f580; 16 findings E01 to E16, policy measurements over 960 tasks | owner, builders | independent AI review; 5 critical, 7 major; fixes folded into cascade-c1d1 1.1.0 (E10 fixed) | U |
 | [reviews/runner_budget_review.md](reviews/runner_budget_review.md) | independent review (rev1) of the runner, Harbor layer and budget package | reviewers | independent AI review; critical findings fixed (2026-12-05) | T |
 | [reviews/stats_validation_review.md](reviews/stats_validation_review.md) | independent review (rev2) of the statistics and validation packages | reviewers | independent AI review (2026-12-05); one critical finding reported | T |
 

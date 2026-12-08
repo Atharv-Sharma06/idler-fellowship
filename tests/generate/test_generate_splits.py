@@ -134,6 +134,26 @@ def test_full_manifest_with_held_out_instances_is_not_written_where_git_would_tr
     assert not target.exists()
 
 
+def test_a_public_master_seed_cannot_have_a_held_out_split(work: Path) -> None:
+    """Engine review E10: a public master seed is recorded in the manifest and the family code is
+    public, so anyone can regenerate every instance of its 'held-out' split with the answers.
+    ``generate`` refuses the combination and writes nothing; a public seed without a split, and a
+    secret seed with one, stay allowed."""
+    store = SecretStore(work / "secrets.key")
+    out = work / "public-held-out"
+    with pytest.raises(GenerationError, match=r"is public, so its held-out split"):
+        generate(
+            MiniFamily(), MasterSeed("pub", 7, public=True), range(6), out,
+            GenerationConfig(held_out_fraction=0.5), secrets=store,
+        )  # fmt: skip
+    assert not out.exists() or not any(out.iterdir())
+    generate(MiniFamily(), MasterSeed("pub", 7, public=True), range(2), work / "public-ok")
+    generate(
+        MiniFamily(), MasterSeed("sec", 8, public=False), range(6), work / "secret-ok",
+        GenerationConfig(held_out_fraction=0.5), secrets=store,
+    )  # fmt: skip
+
+
 def test_secret_seed_fingerprints_are_salted() -> None:
     assert seed_fingerprint("s", 1, "") != seed_fingerprint("s", 1, "a" * 64)
     assert seed_fingerprint("s", 1, "") != seed_fingerprint("t", 1, "")

@@ -137,6 +137,8 @@ def _validator(args: argparse.Namespace, root: Path) -> Validator:
         controls_dir=Path(args.controls_dir or root / "controls"),
         docker=getattr(args, "docker", False),
         log=lambda message: print(message, file=sys.stderr),
+        card=Path(args.card) if getattr(args, "card", None) else None,
+        secrets=Path(args.secrets) if getattr(args, "secrets", None) else None,
     )
 
 
@@ -216,6 +218,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     bench.add_argument("paths", nargs="+")
     bench.add_argument("--with-task-gates", action="store_true", help="validate each task first")
     bench.add_argument("--docker", action="store_true", help="with --with-task-gates: Docker gates")
+    bench.add_argument(
+        "--card",
+        help="the benchmark card B06 to B09 compare with the repository "
+        "(default: <repo>/configs/benchmark/cascadebench.toml)",
+    )
+    bench.add_argument(
+        "--secrets",
+        help="the generation framework's secret store (a *.key file): B06 then recomputes the "
+        "held-out commitment and searches for the secret master seed; never recorded in a report",
+    )
     _common(bench)
     results = sub.add_parser("results", help="validate trial records of Harbor job directories")
     results.add_argument("job_dirs", nargs="+")

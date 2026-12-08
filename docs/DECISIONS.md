@@ -45,6 +45,9 @@ The ids D-01 to D-14 follow the numbering H.1 to H.14 of that document, which ho
 | D-13 | **Claims.** The limits in `docs/ENGINE_DESIGN.md` G.3 (what the minimum credible benchmark does and does not support) are the limit of what may be said; every local-model result is labelled "exploratory, a free proxy, not evidence about frontier models" | orchestrator | taken | |
 | D-14 | **Paid pilot composition** (which cells, tiers, models, K) | owner | **open** | waits for measured token profiles at T2 and T3 and a priced estimate; the models are an owner decision (see section 3) |
 | D-15 | **Requests of vanished clients.** The gateway keeps forwarding, paying for and booking a request whose client has gone (uvicorn gives the handler no signal); no disconnect watcher is added. Exposure is bounded by `max_concurrent` times the per-trial cap and is counted against the ceiling like any other spend | orchestrator | provisional | a watcher would save a few cents after `cb stop` and add a new code path to the program that handles money; `docs/GATEWAY.md` 14.17 holds the analysis; revisit only if a real run shows material waste |
+| D-17 | **What "no change" means in the no-change arms.** In the control and the clean arm every existing file must be byte-identical to the baseline (new files are ignored, `cache/` is never scored); the value-fact diagnostics stay. The instruction and FORMATS already said "no file changes"; the scorer compared facts, so a comment, a re-ordered row or free prose passed (engine review E01). A harmless rerun of the scripts must still pass because their outputs are deterministic | orchestrator | taken | byte identity is the strict reading of "preserving unaffected valid information" for a task where nothing is affected; the owner can overrule by choosing the fact reading, which then has to change the instruction, the metrics text and the research claim together |
+| D-18 | **The fault must not be recoverable from the data alone.** A tray-map window scan recovered the exact invalid set in 319 of 320 corrections (engine review E03; it fails every control); decoy windows with the same shape and statistical profile are added so that no data-only scan solves more than 50% of corrections; until the reviewed fix is in and re-measured, the claim of a pilot is limited to "following an explicit review and propagating its effects", never "detecting a faulty instrument". The matched control already makes a data-only policy score 0 at pair level | orchestrator | taken | the ceiling rung (a policy that parses the instruction) passes everything at T1 by design and is reported as such |
+| D-16 | **Paid-route request rules from the second gateway review.** The reservation multiplier has a floor of 1.1 (the US-only surcharge), no configuration the loader accepts may reserve less than the highest documented price multiplier; paid conditions send no sampling parameters (`temperature = "provider-default"`, section 3b R-5); the gateway forwards only the `anthropic-version` in use today; a failed ledger-anchor write refuses new requests; images stay off by default; the owner-confirmation commands are described as a safeguard against accidents, not as authentication | orchestrator | taken | each is being implemented with a test that fails before the fix (`docs/reviews/gateway_independent_review.md`); the Console spend limit remains the hard bound |
 
 ## 3. Decisions only the owner can take (nothing here is decided)
 
@@ -68,6 +71,41 @@ silently.
 | R-1 | **No disk watchdog in the runner.** The isolation overlay (framework version 1.1.0, `docs/ISOLATION.md`) bounds processes, open files, file size and swap, but many files of up to 256 MiB can still fill the disk until the agent timeout; only `cb doctor` looks at free space, and only before a session | an unattended run on the owner's own workstation could fill the Windows disk | open: a per-batch free-space preflight and a watch that stops the run below a floor |
 | R-2 | **The clean arm is not handled by the pair-level analysis** (`cb analyze` pairs the correction and the control; a third arm of the same pair would be read as a second control) | a clean-arm run would be mis-tabulated | open: exclude `arm = "clean"` from pairs until it has its own block; do not run the clean arm in a pilot before then |
 | R-3 | **`cb analyze` reports `n_eff = n - 1` for mixed pass/fail pair rates**, while the scientific-validity review P4 says n_eff is the number of pairs when every pair is all-pass or all-fail (true only when all pairs agree) | the shipped interval is slightly more conservative than the review text; the preregistration uses the shipped function | documented in `docs/METRICS.md` section 11; the review text is historical |
+
+### First-contact risks of the paid route (R-5, from the second gateway review, 2026-12-08)
+
+Nothing about the real provider has been tested; the fake provider cannot show these. They are listed so the
+canary and the owner do not meet them by surprise. (1) **Sampling parameters.** The Claude 5.5 models reject a
+non-default `temperature`, `top_p` or `top_k` (Opus 5.5 rejects any value); the route rule required an explicit
+temperature and the template suggested 0.5, which would have failed every trial at no cost. Being fixed:
+`temperature = "provider-default"` (not sent). (2) **Adaptive thinking** is on by default, its tokens are billed as
+output and count against `max_tokens`, and the default effort differs by model; the cost estimate based on the
+local token profile can therefore be too low, and a trial can be cut off at `max_tokens`. The canary measures it.
+(3) **Usage fields and the token count** may differ from what the gateway assumes; it halts on an unknown usage
+field (time lost, not money). (4) **API version header:** a client that sends a newer `anthropic-version` changes
+defaults; the gateway will accept only the version in use today.
+
+### Instances are never marked used (R-7, from the B07 gate, 2026-12-08)
+
+The framework makes an instance immutable once it is marked used (`used/<instance>.json`, `cb generate
+mark-used`), but nothing in the runner or in `docs/PILOT_RUNBOOK.md` marks an instance when a trial is launched.
+After a real pilot, gate B07 (versioning and change control) will FAIL until someone marks the instances that a
+results file says were run. Fix: the runner marks every task of a paid or preregistered run as used when the run
+starts (after the freeze check), and the runbook's launch phase says so; an instance already used and then
+regenerated with different bytes must still be refused by the writer. Until then, mark them by hand with
+`cb generate mark-used` before reporting.
+
+### Held-out task metadata (R-6, engine review E11, 2026-12-08)
+
+`task.toml [metadata.generator]` of every instance records `index` and `instance_seed`; with the public family code
+that regenerates the instance and its answer. The stock environment never copies `task.toml` into the agent's
+container, so this is harmless for public instances and for held-out tasks that stay on the owner's machine. It is
+**not** harmless for a held-out task directory or metadata export that is handed to anyone. Until it is fixed, held-out
+task directories must not be distributed (decision D-10 is open anyway). The fix is a framework change (omit the seed
+and index from the generator metadata of held-out instances, keep them in the private manifest), which changes the
+bytes of held-out tasks and so needs a framework version bump; it waits for the engine's current release so that the
+goldens move once. The same bump can record the framework version in `task.toml` (B07 currently reads it from the
+manifest only, which the benchmark-gates builder asked about): one change, one bump, framework 1.2.0.
 
 ### Engine requirement R-4 (from the gates review, 2026-12-08)
 

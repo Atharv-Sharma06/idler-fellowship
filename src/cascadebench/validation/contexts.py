@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -68,6 +68,16 @@ class BenchmarkContext:
     #: The repository root: evidence shows paths below it relative to it, so a published report
     #: does not carry the path of the checkout it was made in.
     root: Path | None = None
+    #: The benchmark card the card gates (B06 to B09) compare with the files; None takes
+    #: ``configs/benchmark/cascadebench.toml`` below ``root``.
+    card: Path | None = None
+    #: Probe of the live environment for B08 (a function returning ``{fact: version or None}``);
+    #: None probes this machine once per process.  Tests give a fake environment here.
+    environment_probe: Callable[[], Mapping[str, str | None]] | None = None
+    #: The generation framework's secret store (a ``*.key`` file), when the owner gives one: B06
+    #: then recomputes the held-out commitment and searches for the secret master seed itself.
+    #: Never recorded in a report; the gate reads the salt and the seeds and shows neither.
+    secrets: Path | None = None
     _digests: dict[Path, tuple[str, str | None]] = field(default_factory=dict, repr=False)
 
     def shown(self, path: Path) -> str:

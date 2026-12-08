@@ -15,9 +15,11 @@ from __future__ import annotations
 from cascadebench.validation import (  # noqa: F401  (imported to register the gates)
     gates_acceptance,
     gates_benchmark,
+    gates_card,
     gates_clean,
     gates_deferred,
     gates_dynamic,
+    gates_environment,
     gates_image,
     gates_result,
     gates_semantic,

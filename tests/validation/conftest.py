@@ -101,6 +101,26 @@ def make_validator(workspace: Path, operational: dict[str, object]) -> Callable[
     return build
 
 
+@pytest.fixture(scope="module")
+def card_pools(scratch: Path) -> dict[str, Path]:
+    """Real pools of the two frozen families, generated once per test module (public seeds)."""
+    from card_fixtures import generate_pool
+
+    base = scratch / f"card-pools-{uuid.uuid4().hex[:6]}"
+    pools = {"anchor": base / "anchor", "pipeline": base / "pipeline"}
+    generate_pool(pools["anchor"], "fertilizer-measurements", range(2))
+    generate_pool(pools["pipeline"], "fertilizer-pipeline", range(2))
+    return pools
+
+
+@pytest.fixture
+def world(card_pools: dict[str, Path], workspace: Path):
+    """A fresh evidence copy and pool copies for one test (mutate these, never the originals)."""
+    from card_fixtures import build_world
+
+    return build_world(card_pools, workspace)
+
+
 def _docker_available() -> bool:
     try:
         result = subprocess.run(

@@ -30,7 +30,7 @@ import marshal
 import sys
 import time
 import traceback
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +39,7 @@ from typing import Any, Final
 from cascadebench.hashing import canonical_json, hash_tree, sha256_bytes
 from cascadebench.validation import _harbor
 from cascadebench.validation.cache import ResultCache, cache_key
+from cascadebench.validation.card import DEFAULT_CARD_PATH, card_digest
 from cascadebench.validation.contexts import BenchmarkContext, ResultContext, TaskContext
 from cascadebench.validation.model import REGISTRY, Gate, GateResult, Level, Status
 from cascadebench.validation.report import GateOutcome, Report
@@ -200,6 +201,13 @@ class Validator:
         tamper_dir: Directory of the generic tamper scripts.
         docker: Whether Docker gates may run (they report ``not_run`` otherwise).
         log: Progress messages.
+        card: The benchmark card the card gates (B06 to B09) compare with the repository; the
+            default is ``configs/benchmark/cascadebench.toml`` below ``root`` (a missing card
+            fails those gates; without a ``root`` they are ``not_run``).
+        environment_probe: Probe of the live environment for B08 (default: this machine, probed
+            once per process).
+        secrets: The generation framework's secret store, if the owner gives it to B06 (see
+            ``BenchmarkContext.secrets``); a report records only that one was given.
     """
 
     def __init__(
@@ -213,6 +221,9 @@ class Validator:
         tamper_dir: Path = TAMPER_DIR,
         docker: bool = False,
         log: Callable[[str], None] = lambda _message: None,
+        card: Path | None = None,
+        environment_probe: Callable[[], Mapping[str, str | None]] | None = None,
+        secrets: Path | None = None,
     ) -> None:
         self.settings = settings or ValidationSettings()
         self.root = Path(root).resolve() if root is not None else None
@@ -222,6 +233,12 @@ class Validator:
         self.tamper_dir = Path(tamper_dir)
         self.docker = docker
         self.log = log
+        if card is not None:
+            self.card: Path | None = Path(card).resolve()
+        else:
+            self.card = self.root / DEFAULT_CARD_PATH if self.root is not None else None
+        self.environment_probe = environment_probe
+        self.secrets = Path(secrets).resolve() if secrets is not None else None
 
     # ------------------------------------------------------------------ helpers
     def _show(self, path: Path) -> str:
@@ -232,6 +249,17 @@ class Validator:
             except ValueError:
                 pass
         return str(path)
+
+    def _card_subject(self) -> dict[str, Any]:
+        """Which benchmark card a set report was judged against (path and SHA-256 of its bytes)."""
+        given = {"secret_store": "given" if self.secrets is not None else "not given"}
+        if self.card is None or not self.card.is_file():
+            return {"benchmark_card": None, **given}
+        return {
+            "benchmark_card": self._show(self.card),
+            "benchmark_card_sha256": card_digest(self.card),
+            **given,
+        }
 
     def _meta(self, docker: bool) -> dict[str, Any]:
         return {
@@ -415,6 +443,9 @@ class Validator:
             work_dir=self.work_dir,
             task_reports=reports,
             root=self.root,
+            card=self.card,
+            environment_probe=self.environment_probe,
+            secrets=self.secrets,
         )
         subject = {
             "title": f"{len(tasks)} task(s)",
@@ -422,6 +453,7 @@ class Validator:
             "set_digest": set_digest,
             "task_reports": len(reports),
             "gate_selection": _selection(gate_ids),
+            **self._card_subject(),
         }
         gates = REGISTRY.select(Level.BENCHMARK, gate_ids)
         self.log(f"validating a set of {len(tasks)} task(s) ({len(gates)} gate(s))")

@@ -505,6 +505,7 @@ def family_bookkeeping(ctx: BenchmarkContext) -> GateResult:
     )
 
 
+#: B06 to B09 (the card gates) are implemented in ``gates_card.py`` and ``gates_environment.py``.
 _DEFERRED = [
     ("B01", "construct and scope statement", CostClass.HUMAN, "B1",
      "A document defines the capability measured, what the score licenses, and the generality "
@@ -518,24 +519,6 @@ _DEFERRED = [
     ("B05b", "agentic harness exploit audit", CostClass.PAID, "B5",
      "An agent searching for harness-wide score exploits finds none.",
      "Paid agentic audit across the set.", "needs paid agent runs"),
-    ("B06", "held-out split and contamination plan", CostClass.AUTO0, "B6",
-     "Public and private splits exist (private seeds for generated tasks), with a hash "
-     "commitment to the private list and a refresh policy.",
-     "Partition manifest and commitment check.",
-     "no split exists yet (research design); memorisation probes would be PAID"),
-    ("B07", "versioning and change control", CostClass.AUTO0, "B7",
-     "Dataset and tasks carry versions and digests; a changed task without a version bump "
-     "and changelog line fails; changed verifiers trigger regrades.",
-     "Digest manifest compared with version history in CI.",
-     "needs a committed digest manifest and changelog policy"),
-    ("B08", "reproducible environments, drift monitored", CostClass.AUTO0, "B8",
-     "Built images archived by digest; a scheduled job re-runs T01-T05 and reports drift.",
-     "Scheduled oracle/nop/lint re-runs compared with stored results.",
-     "needs image archiving and a scheduler; per-task pinning is T01c"),
-    ("B09", "standard run protocol shipped", CostClass.AUTO0, "B9",
-     "One schema-validated reference configuration fixes resources, timeouts, network, "
-     "concurrency, retries and the denominator rule.", "Schema validation of the protocol file.",
-     "the protocol file does not exist yet"),
     ("B11", "documentation and release hygiene", CostClass.HUMAN, "B11",
      "Data, harness, replication script, licence, limitations and known issues are available.",
      "File checks (zero cost) plus review.", "content needs review"),

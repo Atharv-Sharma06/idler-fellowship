@@ -294,7 +294,10 @@ can be checked yet **planned**.
 Work down this list and stop at the first step that explains it.
 
 1. **Environment.** Run `cb doctor`. A Harbor that is not 0.28.0, an unset `HARBOR_TELEMETRY`, or a different
-   Python makes every later comparison meaningless. Compare `uv.lock`.
+   Python makes every later comparison meaningless. Compare `uv.lock`, or run
+   `python -m cascadebench.validation.fingerprint --check docs/validation/environment-fingerprint.json`: it
+   compares the lock, the base image digests and this machine's tool versions with the committed record and names
+   every difference (exit 1: the record is stale for the repository; exit 2: this machine has drifted).
 2. **Bytes.** Regenerate with the same family, version, seed and indices and compare the manifest digest and each
    tree digest (section 3.4). A different digest means different code: compare `git rev-parse HEAD`, `git status`
    and the family `version` in `cb generate families`. A changed generator code hash with unchanged output is a
@@ -309,7 +312,8 @@ Work down this list and stop at the first step that explains it.
    `docs/validation/` written on 2026-12-08 (T15a and T17 fail, T09e warns) cover such a task (**verified** that
    its overlay is the older one; that this is the cause is an inference, **judgement**). Regenerate old tasks
    and compare again.
-7. **Image drift.** A Docker build that fails on `tmux` means the pinned package version left the Debian archive.
+7. **Image drift.** A Docker build that fails on `tmux` means the pinned package version left the Debian archive
+   (gate B08 checks that packages are pinned, not that they can still be downloaded).
 8. **Timing.** Differences in seconds, throughput or the number of trials that fit at once are expected.
 9. **Model results.** A language model's output is not reproducible. Compare rates with their intervals, not
    individual trials; check that the local runtime and model digest are the labelled ones.

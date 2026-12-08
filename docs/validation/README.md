@@ -88,6 +88,45 @@ cb validate <root>/tasks/<correction task> <root>/tasks/<its control> --benchmar
 and fails when a declared limit does not hold or `--set artifact_limits_enforced=true` is given. The set reports
 show the benchmark gates; `B02c` there aggregates the task reports.
 
+## The benchmark card gates and the environment record (card round, 2026-12-08)
+
+The four benchmark gates that were "not implemented", B06 (held-out split and contamination plan), B07
+(versioning and change control), B08 (reproducible environments, drift monitored) and B09 (standard run
+protocol shipped), compare the benchmark card (`configs/benchmark/cascadebench.toml`) with the manifests, the
+tasks, the changelog (`docs/CHANGELOG.md`), the golden pins, `uv.lock`, the Dockerfiles and the protocol files.
+They are **consistency checks of a declaration with files**: a pass says that what the benchmark says about
+itself agrees with what the repository holds, not that the declaration is a good one (`docs/VALIDATION.md`
+section 5, "The benchmark card", and section 8 for what they cannot show).
+
+| File | What it is |
+| --- | --- |
+| [`environment-fingerprint.json`](environment-fingerprint.json) | the committed drift record that B08 compares with the repository (the SHA-256 of `uv.lock`, the locked Harbor and LiteLLM versions, the base image digests and pinned packages the frozen families generate, the isolation overlay) and with the machine (Python, Harbor, LiteLLM, Docker, Compose, git, uv, the kernel release). Written on 2026-12-08 on the workstation; no user name, host name or path |
+| [`card-gates-set.md`](card-gates-set.md) / `card-gates-set.json` | the set report of `cb validate --benchmark --static-only` over one correction task and its matched control of each frozen family: B06 to B09 pass, B02a, B02b and B04b pass, B02c, B04 and B05a are not run (no Docker gates were requested), the rest need a person, money or a decision. Verdict `incomplete`; `docs/VALIDATION.md` section 9.4 reads it |
+
+Write the record again after a reviewed change of `uv.lock`, of a Dockerfile text or of the isolation overlay, and
+check it before a pilot (exit status 0: agrees; 1: stale for the repository; 2: this machine has drifted):
+
+```bash
+source scripts/env.sh
+python -m cascadebench.validation.fingerprint --write docs/validation/environment-fingerprint.json
+python -m cascadebench.validation.fingerprint --check docs/validation/environment-fingerprint.json
+```
+
+Regenerate the set report (the pools are made again from the public seed, so the digests match unless the code
+changed; the task reports of the same run go to the report directory too, keep only what you need):
+
+```bash
+source scripts/env.sh
+SET=generated/card-gates-set
+cb generate generate --family fertilizer-measurements --seed-name card-gates --seed 20261209 --public \
+    --indices 0-1 --out $SET/anchor
+cb generate generate --family fertilizer-pipeline --seed-name card-gates --seed 20261209 --public \
+    --indices 0-1 --out $SET/pipeline
+mkdir -p $SET/controls && cp -r $SET/anchor/controls/* $SET/pipeline/controls/* $SET/controls/
+cb validate --benchmark --static-only --no-cache --controls-dir $SET/controls \
+    --report-dir <dir> --report-stem card-gates-set $SET/anchor/tasks/* $SET/pipeline/tasks/*
+```
+
 ## Changes made to the smoke task to pass the gates (2026-12-05)
 
 The first static run of the gates on `tasks/smoke/hello-smoke` 1.0.0 (Harbor

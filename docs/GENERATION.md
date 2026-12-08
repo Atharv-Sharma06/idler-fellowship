@@ -206,7 +206,7 @@ The generator code hash is informational: it changes with any edit, even to a co
 
 ## 8. Splits, held-out sets and commitments
 
-**Assignment.** Each instance's split is decided from its own seed (table in section 2) with `held_out_fraction` from the config. Growing a pool never moves an existing instance between splits. The held-out count is binomial: 20% of 100 instances gives about 20, with a standard deviation of 4.
+**Assignment.** Each instance's split is decided from its own seed (table in section 2) with `held_out_fraction` from the config. Growing a pool never moves an existing instance between splits. The held-out count is binomial: 20% of 100 instances gives about 20, with a standard deviation of 4. **A held-out split needs a secret master seed:** `generate` refuses a `held_out_fraction` above 0 under a public master seed and writes nothing (engine review E10, 2026-12-08), because the manifest of a public seed records its value and the family code is public, so anyone could regenerate every "held-out" instance with its answer.
 
 **Secrecy comes from the master seed, not from the commitment.** The family code is public, so anyone who knows the master seed, or reads the full manifest (which lists instance seeds), can regenerate every held-out instance. For a real held-out split:
 
@@ -289,5 +289,5 @@ These belong to the research design, which has not been provided:
 5. **Canary policy**: confirm the text and GUID above (shared with `cascadebench.validation`), and whether README files and negative controls should carry it.
 6. **Organisation** in `[task].name` (default `cascadebench`).
 7. **Agent user**: the house style runs the agent as root, so `harbor lint --select ALL` and validation gate T01a report `root-agent`; a non-root user needs a `RUN useradd` layer, which makes the image depend on its build date.
-8. **Network**: every task is `network_mode = "public"` because nothing else runs on this kernel. Families with a build context write the framework's one isolation overlay (`_ISOLATED_COMPOSE`: `network_mode: none` since framework version 1.0.0, plus process, file-size and swap limits since 1.1.0; see `docs/ISOLATION.md`); a family may write no other Compose text, and a task that uses it must have `memory_mb = 1024`.
+8. **Network**: every task is `network_mode = "public"` because nothing else runs on this kernel. Families with a build context write the framework's one isolation overlay (`_ISOLATED_COMPOSE`: `network_mode: none` and, since framework version 1.1.0, process, file-size and swap limits; the overlay was developed under the label 1.0.0 in an uncommitted working tree, but the committed 1.0.0 had none and refused compose files, so in the published history it arrives with 1.1.0, `docs/CHANGELOG.md`; see `docs/ISOLATION.md`); a family may write no other Compose text, and a task that uses it must have `memory_mb = 1024`.
 9. **Publication**: which manifests are committed (only `public_manifest` views are safe when a held-out split exists), and when held-out sets are revealed.

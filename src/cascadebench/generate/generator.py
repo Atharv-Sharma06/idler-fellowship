@@ -148,6 +148,14 @@ def generate(
     for index in wanted:
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise _pure.GenerationError(f"indices must be non-negative ints, got {index!r}")
+    if config.held_out_fraction > 0 and master_seed.public:
+        raise _pure.GenerationError(
+            f"master seed {master_seed.name!r} is public, so its held-out split (fraction"
+            f" {config.held_out_fraction}) would not be held out: the manifest records the value and"
+            " the family code is public, so anyone can regenerate every instance with its answer."
+            " Use a secret master seed (MasterSeed.new(name)) with a SecretStore, or a held-out"
+            " fraction of 0"
+        )
     if config.held_out_fraction > 0 and secrets is None:
         raise _pure.GenerationError("a held-out split needs a SecretStore for its commitment salt")
     seed_record = master_seed_record(master_seed, secrets)

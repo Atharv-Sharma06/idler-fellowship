@@ -359,6 +359,20 @@ def validate(
     benchmark: Annotated[
         bool, typer.Option("--benchmark", help="Also evaluate the benchmark gates over the tasks.")
     ] = False,
+    card: Annotated[
+        Path | None,
+        typer.Option(
+            help="Benchmark card that gates B06 to B09 compare with the repository "
+            "(default: configs/benchmark/cascadebench.toml)."
+        ),
+    ] = None,
+    secrets: Annotated[
+        Path | None,
+        typer.Option(
+            help="The generation framework's secret store (*.key): B06 then recomputes the "
+            "held-out commitment and searches for the secret master seed. Never recorded."
+        ),
+    ] = None,
     concurrency: Annotated[
         int | None,
         typer.Option(min=1, help="Docker trials at once (default: settings concurrency.trials)."),
@@ -448,6 +462,8 @@ def validate(
         controls_dir=input_path(controls_dir, settings) if controls_dir else root / "controls",
         docker=docker and not static_only,
         log=warn,
+        card=input_path(card, settings) if card else None,
+        secrets=input_path(secrets, settings) if secrets else None,
     )
     codes: list[int] = []
     task_reports = []

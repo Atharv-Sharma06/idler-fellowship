@@ -75,7 +75,14 @@ and lists every task, condition and attempt:
 * **Fixed settings, recorded in the experiment spec and frozen:** agent (Terminus-2 with the pinned Harbor,
   LiteLLM and Python versions), sampling settings, maximum output tokens, step limit, agent and verifier timeouts
   per tier, hint level (`procedure`), the isolation overlay, the family and cell versions and code hashes, the
-  scorer hashes, the price table.
+  scorer hashes, the price table. **Sampling is the provider's default and is recorded as such**
+  (`temperature = "provider-default"`: not sent): the Claude 5.5 models reject a non-default `temperature`,
+  `top_p` or `top_k` with an HTTP 400 (Opus 5.5 rejects any value), so there is no setting to choose and none is
+  claimed; the claude-api reference of 2026-12-08 is the source and the canary is the first real test of it.
+  The same holds for adaptive thinking: it is on by default for these models, its tokens are billed as output
+  tokens and count against `max_tokens`, and the default effort differs by model (Haiku 5.5 medium, Sonnet 5.5
+  high, Opus 5.5 medium). The canary records what each model actually did (thinking tokens in `usage`, any
+  truncation at `max_tokens`), and the freeze message states the `max_tokens` used.
 
 **2.3 Size, and what it can show.** 6 pairs per (cell, tier) at K = 3 is 18 trials per arm per model. It can show
 that a rate is at least 0.6 only if no pair fails (a lower Wilson-effective bound of 0.61 at 6 of 6 pairs), and
@@ -83,6 +90,12 @@ it can detect a difference between two models only if it is very large (about 0.
 at 12, K = 3, [sim] in the scientific-validity review section 6). The pilot is therefore sized for existence and
 feasibility statements, not for comparisons (section 6). The planned design is not enlarged after any result is
 seen (section 7).
+
+**2.3b What a model comparison compares.** Because sampling and effort are the provider's defaults, a difference
+between two paid models is a difference between "model A with its default thinking effort" and "model B with its
+own"; it is not a difference between the models at equal effort, and the report says so wherever it compares them
+(section 6(e) already says that no such difference is claimable at this size). A later study can fix the effort
+through the request's `output_config` if the harness can send it; that is not part of this pilot.
 
 **2.4 Models [owner, decision O-1].** At most two paid models, chosen so that the priced worst-case estimate
 (section 12) fits under the ceiling with the margin of section 12. At the anchor's measured token profile one

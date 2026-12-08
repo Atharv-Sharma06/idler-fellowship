@@ -1,0 +1,39 @@
+{
+  "live": {
+    "docker_client": "29.9.2",
+    "docker_compose": "5.6.1",
+    "docker_server": "29.9.2",
+    "git": "2.53.0",
+    "harbor": "0.28.0",
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "litellm": "1.112.2",
+    "machine": "x86_64",
+    "python": "3.13.18",
+    "uv": "0.13.13"
+  },
+  "recorded_on": "2026-12-08",
+  "schema": "cascadebench.environment-fingerprint/1",
+  "static": {
+    "apt_packages": {
+      "tmux": "3.3a-3"
+    },
+    "base_images": [
+      {
+        "digest": "sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "image": "python:3.13-slim-bookworm",
+        "used_by": [
+          "fertilizer-measurements",
+          "fertilizer-pipeline"
+        ]
+      }
+    ],
+    "isolation_overlay_sha256": "395079598ff7c626e887973714eee3aa732ab165f2b56f84f04f31ffc097f837",
+    "locked": {
+      "harbor": "0.28.0",
+      "litellm": "1.112.2"
+    },
+    "pyproject_harbor_pin": "0.28.0",
+    "requires_python": "==3.13.*",
+    "uv_lock_sha256": "40d91b9db531694d00cf154958f137dd7d696fc393391f67d84a8b19df0ea2c1"
+  }
+}

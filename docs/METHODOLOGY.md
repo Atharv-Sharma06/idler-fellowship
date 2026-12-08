@@ -33,7 +33,7 @@ reviewed the work; [HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md) lists 
 | Verifier kit, sandbox kit (runs agent-written code in the verifier) | built; the sandbox kit had an independent review; **no benchmark task uses the sandbox kit** | **documented** ([SANDBOX.md](SANDBOX.md), [reviews/sandbox_review.md](reviews/sandbox_review.md)) |
 | Engine for 24 cells (milestone M1) | **being built**; no independent review of the engine exists yet; nothing of it is validated. A draft cell `c1d1` is registered | **verified** (`cb generate families` lists `c1d1` 1.0.0, name `cascade-c1d1`), **documented** ([ENGINE_DESIGN.md](ENGINE_DESIGN.md), [ENGINE_CHECKPOINT.md](ENGINE_CHECKPOINT.md)) |
 | The other 23 cells, tiers T2 and T3 | **planned** | [ENGINE_DESIGN.md](ENGINE_DESIGN.md) sections B, C, G |
-| Acceptance gates | 75 in the catalogue: 52 automatic and implemented, 11 automatic and not implemented, 6 need money, 6 need a person | **verified** (catalogue rows counted) |
+| Acceptance gates | 75 in the catalogue: 56 automatic and implemented, 7 automatic and not implemented, 6 need money, 6 need a person | **verified** (catalogue rows counted) |
 | Budget ledger and spend-bounding gateway | built and reviewed against a **fake** provider only; no real provider has ever been contacted; no key and no ledger exist in the repository directory | **documented** ([GATEWAY.md](GATEWAY.md)), **verified** (`ls`) |
 | Paid pilot | **not run**. The preregistration is a DRAFT | **documented** ([PREREGISTRATION.md](PREREGISTRATION.md)) |
 | Human validation | none | **documented** |
@@ -382,14 +382,17 @@ against fakes; paid operation **not run**. Detail: [ISOLATION.md](ISOLATION.md),
 
 | Family | Ids | Count | State |
 | --- | --- | --- | --- |
-| Automatic, static (no container) | T01a to T01f, T04b to T04f, T06a, T07a, T08a, T08b, T09a, T09b, T10a, T11a to T11c, T15a to T15c, T16a, T17 (26 task gates); B02a to B02c, B04, B04b, B05a, B10; R02a, R04a, R04b, R06a | 37 | implemented |
+| Automatic, static (no container) | T01a to T01f, T04b to T04f, T06a, T07a, T08a, T08b, T09a, T09b, T10a, T11a to T11c, T15a to T15c, T16a, T17 (26 task gates); B02a to B02c, B04, B04b, B05a, B06 to B10; R02a, R04a, R04b, R06a | 41 | implemented |
 | Automatic, Docker (oracle and nop agents, free) | T02a, T02b, T03a, T04a, T05a, T05b, T06b, T07b, T07c, T08c, T09c, T09e, T16b to T16d | 15 | implemented |
-| Automatic, not implemented | B06 to B09, R01, R02b, R03, R07, R09, R10, R11 | 11 | **planned** |
+| Automatic, not implemented | R01, R02b, R03, R07, R09, R10, R11 | 7 | **planned** |
 | Need money | T09d, T10b, T12, T13, B05b, R05 | 6 | never run |
 | Need a person | T14, B01, B03, B11, B12, R08 | 6 | never run |
 
 The four gates that the specification called unimplemented (T07b, T11b, T16b, T17) are implemented and
-reviewed. A `pass-auto0` verdict means "automatic gates passed; N gates not run"; it is not acceptance, and
+reviewed. B06 to B09, the benchmark gates that were still not implemented, now compare a declaration of the
+benchmark (the benchmark card, `configs/benchmark/cascadebench.toml`) with the manifests, tasks, changelog, lock file
+and protocol files; they are consistency checks, and what they cannot show is listed in
+[VALIDATION.md](VALIDATION.md) section 8. A `pass-auto0` verdict means "automatic gates passed; N gates not run"; it is not acceptance, and
 gate passes are evidence about infrastructure and the verifier, never about scientific validity
 ([VALIDATION.md](VALIDATION.md) section 9).
 
