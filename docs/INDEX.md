@@ -103,6 +103,8 @@ extending the code); **reviewers**; **readers** (outsiders who want the method a
 | [research/benchmark_rigor.md](research/benchmark_rigor.md) | what the literature supports for trustworthy agent benchmarks; the source of the gate list | builders, reviewers | note of 2026-12-05 | T |
 | [research/eval_statistics.md](research/eval_statistics.md) | statistics for small-budget agent evaluations; derivations behind `cascadebench.stats` | builders | note of 2026-12-05; implementable specification | T |
 | [research/api_costs.md](research/api_costs.md) | Claude API prices and limits for a 200-dollar budget | owner, builders | verified 2026-12-05; prices age | T |
+| [paper/DRAFT.md](paper/DRAFT.md) | draft research paper: construct, design, metrics, validation and reviews, protocol; results limited to the local-model calibration (an engineering proxy) and placeholders for every paid or preregistered result | readers, owner | draft of 2026-12-13; AI-written, not reviewed; no paid result, no novelty claim | U |
+| [IDLER_REPORT.md](IDLER_REPORT.md) | the Idler Fellowship pilot-project report: aims, what was built (with counts), reviews, money, done and not done, risks, owner decisions | owner | draft of 2026-12-13; AI-written, not reviewed; the fellowship's format is unknown, so it is a plain report | U |
 
 ## This file
 

@@ -761,8 +761,10 @@ exactly that class until it was fixed); (ii) nothing was committed or pushed, an
    factor combinations.
 9. **The clean arm and `cb analyze` (R-2 of docs/DECISIONS.md).** The three instances of a pair carry the same
    `matched_pair` (`c1d1-<pair>`), and `cb analyze` pairs a correction with a control, so it would read the clean
-   instance as a second control. `task.toml` carries `arm = "correction" | "control" | "clean"` for exactly this:
-   until R-2 is closed the pair-level analysis must exclude `arm = "clean"`, and no pilot should run the clean arm.
+   instance as a second control. `task.toml` carries `arm = "correction" | "control" | "clean"` for exactly this.
+   **Closed on 2026-12-08 (R-2, commit `bc7a783`; the raw result row and the failure classifier kept the identity from `2634c13`):**
+   the pair-level analysis takes every `arm = "clean"` row out before anything is paired and reports the clean arm
+   in a block of its own, descriptive only (docs/METRICS.md 11.1).
 10. **The image pin is fragile in the same way as 1.0.0's.** The Dockerfile pins `tmux=3.3a-3` and a SHA-256 for
     every copied file, as 1.0.0 does (PIPELINE_ENVIRONMENT.md 13.13): if the Debian archive drops that package
     version the build fails, loudly and at the first trial, not silently. Not fixed here (the base image and the
