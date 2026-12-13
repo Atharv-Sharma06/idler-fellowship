@@ -206,10 +206,8 @@ class Cell:
             **self.spec.format_sections(f),
             **self.correction.format_sections(f),
         }
-        rows = [
-            (what, where)
-            for what, where, _ in (*self.correction.RECORD_ROWS, *self.spec.RECORD_ROWS)
-        ]
+        scenario_rows = getattr(self.spec, "record_rows", lambda _f: self.spec.RECORD_ROWS)(f)
+        rows = [(what, where) for what, where, _ in (*self.correction.RECORD_ROWS, *scenario_rows)]
         forbidden = [
             fmt for _, fmt in (*self.correction.FORBIDDEN_PLACES, *self.spec.FORBIDDEN_PLACES)
         ]

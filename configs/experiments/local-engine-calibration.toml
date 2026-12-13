@@ -1,75 +1,112 @@
-# Zero-cost calibration of `cascade-c1d1` 1.1.0, tiers T1 and T2, with the LOCAL model (docs/ENGINE.md
-# section 12): 24 T2 corrections (distinct pairs), the matched controls of the first 12 of those pairs
-# and 12 T1 corrections, one attempt each (K = 1), the model of `local-pilot-smoke.toml` under Terminus-2,
-# one trial at a time. A free PROXY of the difficulty of a task, not a measurement of any API model:
-# local and API results are never pooled (the rows carry model_kind = "local").
+# Zero-cost calibration of `cascade-c1d1` 1.2.0, tiers T1 and T2, with the LOCAL model (docs/ENGINE.md
+# section 14.2): 36 T2 corrections, the pairs j = 0 .. 35 of the T2 cycle (two full cycles: each carrier of a
+# hidden dependent is in half of them and balanced within every level of the other factors, decision D-19),
+# their 36 matched controls and 12 T1 corrections, one attempt each (K = 1), the model of
+# `local-pilot-smoke.toml` under Terminus-2, one trial at a time. A free PROXY of the difficulty of a task, not a
+# measurement of any API model: local and API results are never pooled (the rows carry model_kind = "local").
 #
 #   scripts/local_llm/relay.sh start           # only if it is not running: the relay is SHARED with other agents
-#   python scripts/engine_calibration.py pool  # writes .scratch/engine-calib (the 48 tasks) and this file's task list
+#   python scripts/engine_calibration.py pool  # writes .scratch/engine-calib-120 (the 84 tasks) and this file's task list
 #   cb run configs/experiments/local-engine-calibration.toml --dry-run
 #   cb run configs/experiments/local-engine-calibration.toml --concurrency 1
 #   python scripts/engine_calibration.py report <run dir>
+#   python scripts/engine_calibration.py transcript <run dir> <task name>   # to read a failure
 #
 # Never stop the relay or unload the model: other sessions use them at the same time.
-# The tasks are generated into the git-ignored scratch directory with exactly this command (it also
-# prints the names; if a version of the family changes, the names change and `--dry-run` says which path
-# is missing):
-#   cb generate generate --family cascade-c1d1 --seed-name engine-calib --seed 20261213 --public \
-#       --indices <the list of scripts/engine_calibration.py> --out .scratch/engine-calib
+# The tasks are generated into the git-ignored scratch directory by `pool`, which is
+#   cb generate generate --family cascade-c1d1 --seed-name engine-calib-120 --seed 20261420 --public \
+#       --indices <the list of scripts/engine_calibration.py> --out .scratch/engine-calib-120
+# (the names change with the version of the family: `--dry-run` says which path is missing).
 # Paths are relative to this file. Concurrency is not set here: use --concurrency 1.
 
-name = "local-engine-calibration"
-description = "Calibration of cascade-c1d1 1.1.0 (T1, T2) with the local Qwen under Terminus-2, K = 1."
+name = "local-engine-calibration-120"
+description = "Calibration of cascade-c1d1 1.2.0 (T1, T2, carrier-balanced) with the local Qwen under Terminus-2, K = 1."
 tasks = [
-  "../../.scratch/engine-calib/tasks/c1d1-0-99dd6755",
-  "../../.scratch/engine-calib/tasks/c1d1-102-32513350",
-  "../../.scratch/engine-calib/tasks/c1d1-103-32513350",
-  "../../.scratch/engine-calib/tasks/c1d1-111-1ea2cf27",
-  "../../.scratch/engine-calib/tasks/c1d1-12-868992b9",
-  "../../.scratch/engine-calib/tasks/c1d1-120-0dfb8dba",
-  "../../.scratch/engine-calib/tasks/c1d1-129-6b816cc5",
-  "../../.scratch/engine-calib/tasks/c1d1-13-868992b9",
-  "../../.scratch/engine-calib/tasks/c1d1-138-1ff70db0",
-  "../../.scratch/engine-calib/tasks/c1d1-147-a9ae02f2",
-  "../../.scratch/engine-calib/tasks/c1d1-156-66dac145",
-  "../../.scratch/engine-calib/tasks/c1d1-165-1c216810",
-  "../../.scratch/engine-calib/tasks/c1d1-174-e94db8cc",
-  "../../.scratch/engine-calib/tasks/c1d1-18-b57c2515",
-  "../../.scratch/engine-calib/tasks/c1d1-183-7ad2aa7c",
-  "../../.scratch/engine-calib/tasks/c1d1-192-9a35fd61",
-  "../../.scratch/engine-calib/tasks/c1d1-201-adde0ee6",
-  "../../.scratch/engine-calib/tasks/c1d1-21-2d738bde",
-  "../../.scratch/engine-calib/tasks/c1d1-210-9585e550",
-  "../../.scratch/engine-calib/tasks/c1d1-22-2d738bde",
-  "../../.scratch/engine-calib/tasks/c1d1-27-42925dbd",
-  "../../.scratch/engine-calib/tasks/c1d1-3-0baee3da",
-  "../../.scratch/engine-calib/tasks/c1d1-30-99471226",
-  "../../.scratch/engine-calib/tasks/c1d1-31-99471226",
-  "../../.scratch/engine-calib/tasks/c1d1-36-8a9004bc",
-  "../../.scratch/engine-calib/tasks/c1d1-39-d553cf3b",
-  "../../.scratch/engine-calib/tasks/c1d1-4-0baee3da",
-  "../../.scratch/engine-calib/tasks/c1d1-40-d553cf3b",
-  "../../.scratch/engine-calib/tasks/c1d1-45-132bb5e1",
-  "../../.scratch/engine-calib/tasks/c1d1-48-64f82e02",
-  "../../.scratch/engine-calib/tasks/c1d1-49-64f82e02",
-  "../../.scratch/engine-calib/tasks/c1d1-54-16314a2b",
-  "../../.scratch/engine-calib/tasks/c1d1-57-3495d124",
-  "../../.scratch/engine-calib/tasks/c1d1-58-3495d124",
-  "../../.scratch/engine-calib/tasks/c1d1-63-4c495040",
-  "../../.scratch/engine-calib/tasks/c1d1-66-db7db061",
-  "../../.scratch/engine-calib/tasks/c1d1-67-db7db061",
-  "../../.scratch/engine-calib/tasks/c1d1-72-f397c9c2",
-  "../../.scratch/engine-calib/tasks/c1d1-75-b45342a3",
-  "../../.scratch/engine-calib/tasks/c1d1-76-b45342a3",
-  "../../.scratch/engine-calib/tasks/c1d1-81-79551714",
-  "../../.scratch/engine-calib/tasks/c1d1-84-6305aa45",
-  "../../.scratch/engine-calib/tasks/c1d1-85-6305aa45",
-  "../../.scratch/engine-calib/tasks/c1d1-9-73d37fd0",
-  "../../.scratch/engine-calib/tasks/c1d1-90-41b96d6d",
-  "../../.scratch/engine-calib/tasks/c1d1-93-49ae24f1",
-  "../../.scratch/engine-calib/tasks/c1d1-94-49ae24f1",
-  "../../.scratch/engine-calib/tasks/c1d1-99-c6201b6c",
-]  # filled in by `python scripts/engine_calibration.py pool` (48 task directories)
+  "../../.scratch/engine-calib-120/tasks/c1d1-0-fd02a649",
+  "../../.scratch/engine-calib-120/tasks/c1d1-102-d7c884fd",
+  "../../.scratch/engine-calib-120/tasks/c1d1-103-d7c884fd",
+  "../../.scratch/engine-calib-120/tasks/c1d1-111-378318b5",
+  "../../.scratch/engine-calib-120/tasks/c1d1-112-378318b5",
+  "../../.scratch/engine-calib-120/tasks/c1d1-12-44628cd6",
+  "../../.scratch/engine-calib-120/tasks/c1d1-120-01701797",
+  "../../.scratch/engine-calib-120/tasks/c1d1-121-01701797",
+  "../../.scratch/engine-calib-120/tasks/c1d1-129-cda2632a",
+  "../../.scratch/engine-calib-120/tasks/c1d1-13-44628cd6",
+  "../../.scratch/engine-calib-120/tasks/c1d1-130-cda2632a",
+  "../../.scratch/engine-calib-120/tasks/c1d1-138-f67d5250",
+  "../../.scratch/engine-calib-120/tasks/c1d1-139-f67d5250",
+  "../../.scratch/engine-calib-120/tasks/c1d1-147-f3b1ebe7",
+  "../../.scratch/engine-calib-120/tasks/c1d1-148-f3b1ebe7",
+  "../../.scratch/engine-calib-120/tasks/c1d1-156-723f8a89",
+  "../../.scratch/engine-calib-120/tasks/c1d1-157-723f8a89",
+  "../../.scratch/engine-calib-120/tasks/c1d1-165-adb90cb5",
+  "../../.scratch/engine-calib-120/tasks/c1d1-166-adb90cb5",
+  "../../.scratch/engine-calib-120/tasks/c1d1-174-85263ef6",
+  "../../.scratch/engine-calib-120/tasks/c1d1-175-85263ef6",
+  "../../.scratch/engine-calib-120/tasks/c1d1-18-1fa77c81",
+  "../../.scratch/engine-calib-120/tasks/c1d1-183-6dc6a215",
+  "../../.scratch/engine-calib-120/tasks/c1d1-184-6dc6a215",
+  "../../.scratch/engine-calib-120/tasks/c1d1-192-c1ca30f2",
+  "../../.scratch/engine-calib-120/tasks/c1d1-193-c1ca30f2",
+  "../../.scratch/engine-calib-120/tasks/c1d1-201-a87c7367",
+  "../../.scratch/engine-calib-120/tasks/c1d1-202-a87c7367",
+  "../../.scratch/engine-calib-120/tasks/c1d1-21-ed60fd30",
+  "../../.scratch/engine-calib-120/tasks/c1d1-210-2069e26d",
+  "../../.scratch/engine-calib-120/tasks/c1d1-211-2069e26d",
+  "../../.scratch/engine-calib-120/tasks/c1d1-219-aadea853",
+  "../../.scratch/engine-calib-120/tasks/c1d1-22-ed60fd30",
+  "../../.scratch/engine-calib-120/tasks/c1d1-220-aadea853",
+  "../../.scratch/engine-calib-120/tasks/c1d1-228-acc3f2a7",
+  "../../.scratch/engine-calib-120/tasks/c1d1-229-acc3f2a7",
+  "../../.scratch/engine-calib-120/tasks/c1d1-237-d78f7fd8",
+  "../../.scratch/engine-calib-120/tasks/c1d1-238-d78f7fd8",
+  "../../.scratch/engine-calib-120/tasks/c1d1-246-d138c949",
+  "../../.scratch/engine-calib-120/tasks/c1d1-247-d138c949",
+  "../../.scratch/engine-calib-120/tasks/c1d1-255-51dfb29b",
+  "../../.scratch/engine-calib-120/tasks/c1d1-256-51dfb29b",
+  "../../.scratch/engine-calib-120/tasks/c1d1-264-29af7381",
+  "../../.scratch/engine-calib-120/tasks/c1d1-265-29af7381",
+  "../../.scratch/engine-calib-120/tasks/c1d1-27-10b61d43",
+  "../../.scratch/engine-calib-120/tasks/c1d1-273-66da6f4c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-274-66da6f4c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-282-fd5954f2",
+  "../../.scratch/engine-calib-120/tasks/c1d1-283-fd5954f2",
+  "../../.scratch/engine-calib-120/tasks/c1d1-291-f8488f77",
+  "../../.scratch/engine-calib-120/tasks/c1d1-292-f8488f77",
+  "../../.scratch/engine-calib-120/tasks/c1d1-3-c480776c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-30-f157d357",
+  "../../.scratch/engine-calib-120/tasks/c1d1-300-6c1d6622",
+  "../../.scratch/engine-calib-120/tasks/c1d1-301-6c1d6622",
+  "../../.scratch/engine-calib-120/tasks/c1d1-309-32fc9e9a",
+  "../../.scratch/engine-calib-120/tasks/c1d1-31-f157d357",
+  "../../.scratch/engine-calib-120/tasks/c1d1-310-32fc9e9a",
+  "../../.scratch/engine-calib-120/tasks/c1d1-318-c444b4be",
+  "../../.scratch/engine-calib-120/tasks/c1d1-319-c444b4be",
+  "../../.scratch/engine-calib-120/tasks/c1d1-36-ca05c108",
+  "../../.scratch/engine-calib-120/tasks/c1d1-39-f839cacd",
+  "../../.scratch/engine-calib-120/tasks/c1d1-4-c480776c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-40-f839cacd",
+  "../../.scratch/engine-calib-120/tasks/c1d1-45-ede26db9",
+  "../../.scratch/engine-calib-120/tasks/c1d1-48-0b67cc6e",
+  "../../.scratch/engine-calib-120/tasks/c1d1-49-0b67cc6e",
+  "../../.scratch/engine-calib-120/tasks/c1d1-54-2a134cdb",
+  "../../.scratch/engine-calib-120/tasks/c1d1-57-6faba0fb",
+  "../../.scratch/engine-calib-120/tasks/c1d1-58-6faba0fb",
+  "../../.scratch/engine-calib-120/tasks/c1d1-63-ffcc3ed7",
+  "../../.scratch/engine-calib-120/tasks/c1d1-66-17fc650d",
+  "../../.scratch/engine-calib-120/tasks/c1d1-67-17fc650d",
+  "../../.scratch/engine-calib-120/tasks/c1d1-72-0d8457af",
+  "../../.scratch/engine-calib-120/tasks/c1d1-75-58a45b1c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-76-58a45b1c",
+  "../../.scratch/engine-calib-120/tasks/c1d1-81-6d9368dc",
+  "../../.scratch/engine-calib-120/tasks/c1d1-84-ec346f22",
+  "../../.scratch/engine-calib-120/tasks/c1d1-85-ec346f22",
+  "../../.scratch/engine-calib-120/tasks/c1d1-9-60b914bf",
+  "../../.scratch/engine-calib-120/tasks/c1d1-90-45a7db47",
+  "../../.scratch/engine-calib-120/tasks/c1d1-93-27e3d6ab",
+  "../../.scratch/engine-calib-120/tasks/c1d1-94-27e3d6ab",
+  "../../.scratch/engine-calib-120/tasks/c1d1-99-0f0cf6c3",
+]  # filled in by `python scripts/engine_calibration.py pool` (84 task directories)
 attempts = 1      # K: one attempt per task; the pairs are distinct, so the unit of analysis is the pair
 batch_size = 1    # one trial per Harbor job
 

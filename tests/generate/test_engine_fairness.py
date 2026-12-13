@@ -70,7 +70,7 @@ def test_formats_publishes_what_the_scorer_enforces(pair: int) -> None:
     for rule in ("one title, one axis title, two axes, six tick labels", "visible colour"):
         assert rule in text
     # what is recorded where: each place of the instruction's paragraph is a row or a clause
-    for what, where, _ in (*CELL.correction.RECORD_ROWS, *CELL.spec.RECORD_ROWS):
+    for what, where, _ in (*CELL.correction.RECORD_ROWS, *CELL.spec.record_rows(f)):
         assert f"| {what} | {where} |" in text
     for _, phrase in (*CELL.correction.FORBIDDEN_PLACES, *CELL.spec.FORBIDDEN_PLACES):
         assert phrase in text

@@ -1,20 +1,24 @@
 # The engine as built (milestones M1 and M4): the cell `cascade-c1d1` at tiers T1 and T2
 
 Status: **M1 (T1) was built, committed (`245f580`) and reviewed independently
-([reviews/engine_m1_review.md](reviews/engine_m1_review.md)); M4 (T2) and the fixes of that review are built and
-tested here as version 1.1.0 of the cell, not yet reviewed and not committed**. Written 2026-12-08 against the
-working tree on top of `bc7a783` (the M1 commit `245f580` and four commits of other agents after it, among them the
-orchestrator's fix of E10 in `generator.py`; other agents' uncommitted work is in the same tree). It is the as-built companion of
+([reviews/engine_m1_review.md](reviews/engine_m1_review.md)); M4 (T2) and the fixes of that review were committed as
+1.1.0 (`2eb54bb`) and as 1.1.1 (`8981863`: the declared scratch paths and the cell's own checker, section 4), and
+reviewed independently ([reviews/engine_m4_review.md](reviews/engine_m4_review.md), commit `6ac8bed`: hold the pilot).
+Version 1.2.0 fixes the engine findings of that review (M4-01 to M4-05 and M4-11; section 15); it is built and tested here, not
+committed and not yet reviewed again**. Written 2026-12-08 against the working tree on top of `8981863`
+(the runner findings M4-06 to M4-10 were fixed by another agent in `2634c13`). It is the as-built companion of
 [ENGINE_DESIGN.md](ENGINE_DESIGN.md) (the contract; its section A.3 and A.6 are the reference for the
 interfaces and the invariants) and of [PIPELINE_ENVIRONMENT.md](PIPELINE_ENVIRONMENT.md) (the family
 that this engine re-implements and does not replace). Nothing here costs money: no paid model, no
 gateway, no ledger. The only language model used is the free local one (section 14, a proxy).
 
-**Where the 1.1.0 changes are.** Section 12 describes tier T2 (large registers, the stale-cache trap, hidden
-dependents) and the pair cycle; section 13 the fixes of the review's findings E01 to E16 (D-17: a case that changes
-nothing keeps every file; D-18: look-alike windows) with a status table; section 14 the calibration with the
-local model. Sections 1 to 11 describe the engine as it is now; where a number changed from M1 it is the 1.1.0
-number and the M1 number is named as such.
+**Where the changes are.** Section 12 describes tier T2 (large registers, the stale-cache trap, hidden
+dependents) and the pair cycle; section 13 the fixes of the M1 review's findings E01 to E16 (D-17: a case that changes
+nothing keeps every file; D-18: look-alike windows) with a status table; section 14 the calibrations with the
+local model (1.1.0 and 1.2.0); **section 15 the fixes of the M4 review (1.2.0): D-20, the fault as one of three
+windows of one shape, D-19, one contract for every hand-maintained result and balanced carriers, the figure
+checked node by node, the layout of the hidden dependents, and what they cost**. Sections 1 to 12 describe the
+engine as it is now; where a number changed from M1 or from 1.1.0 the new number is given and the old one is named as such.
 
 **How claims are labelled.** **[V]** verified: I ran it in this session and the number or result is the
 one printed; **[D]** documented elsewhere and not re-checked; **[J]** my judgement or estimate. A
@@ -25,19 +29,21 @@ Contents: [1 summary](#1-summary) - [2 module map](#2-module-map) - [3 the flow 
 [6 invariants and tests](#6-invariants-and-the-tests-that-enforce-them) - [7 against fertilizer-pipeline 1.0.0](#7-against-fertilizer-pipeline-100) -
 [8 evidence](#8-evidence) - [9 deviations](#9-deviations-from-engine_designmd) - [10 limits and open issues](#10-limits-open-issues-and-decisions-for-the-owner) -
 [11 reproduce](#11-reproducing-and-checking) - [12 tier T2 (M4)](#12-tier-t2-milestone-m4) -
-[13 the fixes of the M1 review](#13-the-fixes-of-the-m1-review) - [14 calibration with the local model](#14-calibration-with-the-local-model)
+[13 the fixes of the M1 review](#13-the-fixes-of-the-m1-review) - [14 calibration with the local model](#14-calibration-with-the-local-model) -
+[15 the fixes of the M4 review](#15-the-fixes-of-the-m4-review-120)
 
 ## 1. Summary
 
 One standard-library engine (`src/cascadebench/generate/engine/`), one scenario (D1, pot growth:
 `scenarios/d1_growth*.py`), one correction (category 1, invalid measurements: `corrections/c1_invalid*.py`)
-and one cell binding them (`cells/c1d1.py`), exposed as the family **`cascade-c1d1` 1.1.0** (slug `c1d1`,
+and one cell binding them (`cells/c1d1.py`), exposed as the family **`cascade-c1d1` 1.2.0** (slug `c1d1`,
 `seed_group = 3`) by a thin pydantic wrapper (`families/cells.py`). Each pair of indices `3p`, `3p + 1`, `3p + 2`
 is a correction, its matched control and a clean instance (the same experiment without the fault). Tiers **T1 and
 T2** are enabled: pair `p` is T1 for `p % 3 == 0`, T2 for `p % 3 == 1`, and a T3 pair (`p % 3 == 2`) fails with
 `UnimplementedTier` naming milestone M5 (`factors.pair_indices(range(n))` lists the usable instance indices). The
 version moved from 1.0.0 to 1.1.0 because the bytes of every instance changed (new draws, the fixes of the M1
-review); the engine contract is unchanged.
+review), to 1.1.1 for one more file (`tests/scratch.json`) and to 1.2.0 for the fixes of the M4 review (the plan of the fault, the
+text of R10, R11, R13 and the instruction, the carriers, the scorer's figure and layout checks); the engine contract is unchanged.
 
 What it is for: it is the acceptance test of the engine. T1 keeps the file names, the file formats and the claim
 grammar of `fertilizer-pipeline` 1.0.0 *where the 1.1.0 fixes allow it* (section 13 lists what is different), so that
@@ -49,18 +55,19 @@ Results in one table (details in sections 8, 12, 13 and 14):
 
 | Question | Answer |
 | --- | --- |
-| Tests | 618 engine tests in 19 files (617 fast, 1 Docker) and the independent review's 161: 777 fast tests pass, one is the expected failure of E11 [V] |
+| Tests | 720 engine tests in 22 files (719 fast, 1 Docker) and the independent reviews' 187: every one passes but E11, an expected failure (the nine strict expected failures of M4 and the non-strict one are ordinary tests now) |
 | The 16 findings of the M1 review | 14 fixed here, E10 fixed by the orchestrator, **E11 open** (section 13) [V] |
+| The 11 findings of the M4 review | **M4-01 to M4-05 and M4-11 fixed in 1.2.0** (section 15: nine strict expected failures of the review's tests are ordinary tests now, a tenth, non-strict, too); M4-06 to M4-10 (the runner) were fixed by another builder in `2634c13`; **1.2.0 has had no independent review** [V] |
 | Oracle, no-op, negative controls (every arm of the 18 factor combinations of each tier) | oracle 1 on all; no-op 0 / 1 / 1; every control 0 [V] |
-| Detectability (I-4): 30,000 T1 and 1,200 T2 seeds | the tray-window scan of the review solves **33.3% (T1) and 32.8% (T2)** of the corrections, the same with the log signature 30.0% and 32.0%; the log readers none; no other detector more than 2.4% (M1: the scan solved 319 of 320) [V] |
-| The review's 320 trios (960 instances) on the final bytes | regex 320 / 320 / 320; tray-window scan **99** / 0 / 0; log readers 0 / 0 / 0 (section 12.6) [V] |
-| Ladder (36 pairs of each tier, two master seeds) | P0, P1 pass no correction; **P2 passes 36 of 36 at T1 and 0 of 36 at T2**; no P3 policy passes more than 44% of the corrections or any control; P4 (search by value, reported): 89 to 97% [V] |
+| Detectability (I-4): 30,000 T1 and 1,200 T2 seeds | the tray-window scan of the review solves **33.3% (T1) and 33.7% (T2)** of the corrections, the same with the log signature 30.6% and 30.4%, the structural scan 33.6% and 33.5%; the log readers none; no other detector more than 1.2% (T1) or 5.8% (T2) (M1: the scan solved 319 of 320). By design (D-20): the fault is one of three windows drawn alike; 2,000 plans of each tier pass a test of 63 features and 30 orderings (0 rejected; the controls are rejected) [V] |
+| The review's M4 campaign (300 trios of each tier, 1,800 instances) | regex 300 / 300 / 300 at T1 and 0 / 300 / 300 at T2; tray-window scan **106** / 0 / 0 and **92** / 0 / 0; log readers 0 / 0 / 0; the review's structural filter selects the fault in 63 and 70 of 300 (21% and 23%; it was 80% on 1.1.0), its false-alarm form abstains (section 15.1) [V] |
+| Ladder (36 pairs of each tier, three master seeds) | P0, P1 pass no correction; **P2 passes 36 of 36 at T1 and 0 of 36 at T2**; the P3 policies (the structural scan included) pass 7 to 18 of 36 corrections of a seed (26% to 34% of the 108 of three seeds) and no pair; P4 (search by value, reported): 92% to 94% [V] |
 | R-4: every published numeric tolerance declared in the task | `tests/tolerances.json`: 12 entries (13 at T2), inclusive, from the same table as `FORMATS.md` and the scorer; probes at and beyond every bound pass or fail as declared; nine loosened scorers are caught [V] |
-| Parity with the 1.0.0 independent scorer and corpus (T1) | 318,283 mutants of 108 instances: 0 crashes, 0 violations of the byte rule in the 72 instances that change nothing, 5 reward disagreements and 546 partial-credit ones, every one explained by a rule of 1.1.0 (section 8.5) [V] |
-| Real Harbor trials (free agents) | `test_engine_docker.py` (a T1 and a T2 trio): `harbor lint --select ALL`, 12 oracle and nop trials with the expected rewards, 13 negative controls as real trials, no leftovers: passed [V] |
-| `cb validate` (Docker gates included, two repeats) | **1.1.1: pass-auto0 on all six instances of a T1 and a T2 trio** (the declared scratch paths, section 4; T11c with the cell's own checker in the working tree). 1.1.0 failed T04c and T11b on every T2 arm (`cache/` treated as an artifact) and T11c on the T2 correction (section 8.7) [V] |
-| Free local model (a proxy; 48 trials, K = 1; section 14) | T1 corrections 12 / 12, T2 controls 12 / 12, **T2 corrections 11 / 24 (45.8%; 27.6% to 65.3%)**: the 13 failures are the block of results in the README (0 of 13 pairs that have one pass; the export and the methods note are never missed) [V] |
-| Whole non-Docker suite of the repository | 8,277 passed, 2 skipped, 12 expected failures, 0 failed (37 min) [V] |
+| Parity with the 1.0.0 independent scorer and corpus (T1) | 318,268 mutants of 108 instances: 0 crashes, 0 violations of the byte rule in the 72 instances that change nothing, 7 reward disagreements and 569 partial-credit ones; all 7 and 567 of the 569 are explained by a rule that the 1.0.0 scorer lacks, the last 2 were reproduced one by one (section 8.5); the review's own reward scorer agrees on 3,487 comparisons of a fresh pool [V] |
+| Real Harbor trials (free agents) | `test_engine_docker.py` (a T1 and a T2 trio): `harbor lint --select ALL`, 12 oracle and nop trials with the expected rewards, 13 negative controls as real trials, no leftovers: passed on the final bytes (3 min 50 s) [V] |
+| `cb validate` (Docker gates included, two repeats) | **1.2.0: pass-auto0 on all six instances of a T1 and a T2 trio** (28 and 30 minutes; the scratch declaration and the cell's own checker of 1.1.1 unchanged). 1.1.0 failed T04c and T11b on every T2 arm and T11c on the T2 correction (section 8.7) [V] |
+| Free local model (a proxy; K = 1; section 14) | 1.2.0, 84 trials (carrier-balanced, section 14.2): T1 corrections 12 / 12, T2 controls 36 / 36, **T2 corrections 26 / 36 (72.2%; 55.8% to 84.3%)**; the README block is updated in 11 of the 18 pairs that have it, the methods note and the export in 17 of 18 each; the ten failures were all read and are all the agent's. 1.1.0 (48 trials): T2 corrections 11 / 24, the README block 0 / 13 [V] |
+| Whole non-Docker suite of the repository | 8,443 passed, 2 skipped, 12 expected failures, 0 failed (19 minutes with 4 workers; the first run on the same generator bytes had 5 failures, four of them carrier indices pinned in `tests/validation/test_independent_cell.py` and one the size table of 12.2, all fixed) [V] |
 
 ## 2. Module map
 
@@ -70,27 +77,28 @@ interpreters (`tests/generate/test_engine_independence.py` checks the imports wi
 
 | File | Lines [V] | Owns |
 | --- | --- | --- |
-| `engine/model.py` | 492 | frozen dataclasses (`Tier`, `Factors`, `ArtifactSpec`, `ClaimSpec`, `EditRule`, `Section`, `Step`, `Built`), the World specification and `validate_world`, the `Scenario` and `Correction` protocols; `Tier` carries the T2 parameters (`rows_class`, `cache_key`, `hidden_dependents`, `carriers`) |
-| `engine/factors.py` | 222 | pair to factors: the tier of a pair (A.5: `p % 3`), the T1 cycle of 1.0.0, the T2 cycle (18 combinations with the carriers of the hidden dependents), the 54-pair cycle, the tier gate and `pair_indices`, the vocabularies of `task.toml` |
+| `engine/model.py` | 497 | frozen dataclasses (`Tier`, `Factors`, `ArtifactSpec`, `ClaimSpec`, `EditRule`, `Section`, `Step`, `Built`), the World specification and `validate_world`, the `Scenario` and `Correction` protocols; `Tier` carries the T2 parameters (`rows_class`, `cache_key`, `hidden_dependents`, `carriers`) |
+| `engine/factors.py` | 227 | pair to factors: the tier of a pair (A.5: `p % 3`), the T1 cycle of 1.0.0, the T2 cycle (18 combinations with the carriers of the hidden dependents), the 54-pair cycle, the tier gate and `pair_indices`, the vocabularies of `task.toml` |
 | `engine/tiers.py` | 375 | the T2 mechanisms that do not depend on a scenario: the size of a register (`ROWS_RANGE`, `total_positions`, `split_positions`), the stale-cache wrapper of a shipped script (`stale_cache`, `cache_key`, `cache_text`), the discoverability check of hidden dependents (`discoverable`) |
 | `engine/layers.py` | 136 | the true graph, the published graph, depth, reachability, `dependency_graph.json` |
-| `engine/documents.py` | 257 | the claim table, the no-claim zone block and the generation of `FORMATS.md` from spec objects (R1, R5, R6, R10, R11 and the shared no-change sentence) |
+| `engine/documents.py` | 266 | the claim table, the no-claim zone block and the generation of `FORMATS.md` from spec objects (R1, R5, R6, R10 with the list of the checked files, R11 and the shared no-change sentence) |
 | `engine/instruction.py` | 61 | instruction blocks, each mapped to the `FORMATS.md` rules that explain it |
 | `engine/solution.py` | 172 | `solve.sh` skeleton, step renderers, the generic negative-control operators |
 | `engine/workspace.py` | 105 | Dockerfile with a pinned SHA-256 per file, the isolation overlay (imported from the framework), `test.sh`, the family's part of `task.toml` |
 | `engine/reference.py` | 93 | `tests/reference.json`: both Worlds, the plan, the factors, the SHA-256 of every file; `tests/tolerances.json`, the declaration of the published numeric tolerances (R-4, section 4); and `tests/scratch.json`, the declaration of the never-scored `cache/` files for the validation gates (1.1.1, section 4) |
-| `engine/cell.py` | 512 | `Cell`: draw (a memo of the draws of a pair), plan with bounded redraws and the look-alike windows (`clean` hook), truth, inject, render, controls; the true and the published graph in `reference.json`; the three pure functions the framework calls |
-| `engine/scorer.py` | 332 | the generic `score()`; copied into every task as `tests/score.py`; byte identity of every existing file in the arms that change nothing (D-17); the isolation of the bundle (E16) |
-| `engine/ladder.py`, `engine/audit.py` | 415, 280 | test support, never shipped: the scripted policies P0 to P4 (P3 includes the tray-window scans); calibration and detectability audits (the log readers, the outlier rules, the group-shift rules, the tray-window scans) |
-| `scenarios/d1_growth_spec.py` | 892 | the declarative part of D1 shared by generator, `FORMATS.md` and scorer: artifacts (the README, the cache files, the three kinds of hidden dependent), graph, claim grammar, vocabulary, figure schema, section texts (R12, R13 at T2), and the `TOLERANCES` table (the one source of every numeric tolerance) |
-| `scenarios/d1_growth.py` | 831 | generator side: the clean World, the baseline files, the T2 files and their cache, the oracle's rebuild and document steps, instruction blocks |
-| `scenarios/d1_growth_verify.py` | 573 | verifier side: exact `derive_expected` (Fractions), figure parser, tolerances; imports no generator code |
+| `engine/cell.py` | 510 | `Cell`: draw (a memo of the draws of a pair), plan with bounded redraws and the look-alike windows (`clean` hook), truth, inject, render, controls; the true and the published graph in `reference.json`; the three pure functions the framework calls |
+| `engine/scorer.py` | 341 | the generic `score()`; copied into every task as `tests/score.py`; byte identity of every existing file in the arms that change nothing (D-17); the isolation of the bundle (E16) |
+| `engine/ladder.py`, `engine/audit.py` | 425, 397 | test support, never shipped: the scripted policies P0 to P4 (P3 includes the tray-window scans and, since 1.2.0, the structural scan); calibration and detectability audits (the log readers, the outlier rules, the group-shift rules, the tray-window scans and the structural scan) |
+| `engine/exchange.py` | 334 | test support, never shipped (D-20): the 63 features of a window that a reader of the three CSV files can compute (size and place, trays, the tray map and its wrong readings, the statistics of its readings, what its removal does to the conclusions, its log entries, its relations to the other two windows) and the 30 orderings of the three windows by them; `tests/generate/exchange_support.py` and `scripts/engine_exchange.py` test that the fault is not distinguished by any of them |
+| `scenarios/d1_growth_spec.py` | 950 | the declarative part of D1 shared by generator, `FORMATS.md` and scorer: artifacts (the README, the cache files, the three kinds of hidden dependent), graph, claim grammar, vocabulary, figure schema, section texts (R12, R13 at T2), and the `TOLERANCES` table (the one source of every numeric tolerance) |
+| `scenarios/d1_growth.py` | 852 | generator side: the clean World, the baseline files, the T2 files and their cache, the oracle's rebuild and document steps, instruction blocks |
+| `scenarios/d1_growth_verify.py` | 582 | verifier side: exact `derive_expected` (Fractions), figure parser, tolerances; imports no generator code |
 | `scenarios/d1_growth_analysis.py`, `d1_survival_analysis.py` | 253, 95 | the two scripts shipped in the workspace (copies of 1.0.0's, with one change in the CSV reader: section 13, E13; T2 wraps them in a cache) |
-| `corrections/c1_invalid.py` | 1,235 | plan (the fault and the look-alike windows planned together), truth, inject, apply, statements, misreadings, forbidden literals, steps, wrong routes, `FORMATS.md` sections |
+| `corrections/c1_invalid.py` | 1,187 | plan (three windows of one shape drawn by one procedure, checked together, the fault drawn last: D-20), truth, inject, apply, statements, misreadings, forbidden literals, steps, wrong routes, `FORMATS.md` sections |
 | `corrections/c1_invalid_verify.py` | 61 | verifier side: targets, what the candidate chose, the candidate's tables for the end-to-end check |
-| `cells/c1d1.py` | 27 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.1.1 (1.1.0 plus `tests/scratch.json`) |
+| `cells/c1d1.py` | 32 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.2.0 (1.1.1: 1.1.0 plus `tests/scratch.json`) |
 | `families/cells.py` | 75 | `CellParams` (pydantic), `make_cell_family`, `CascadeC1D1Family` |
-| `families/pipeline_kit_ext.py` | 139 | the additive kit module: per-artifact size limits and a `key: value` parser with the digest of the prose lines (section 9, D-1) |
+| `families/pipeline_kit_ext.py` | 164 | the additive kit module: per-artifact size limits, a `key: value` parser and the claim parser's skeleton digests (the lines of a file with each result line reduced to its id or key, in its place: 15.3; section 9, D-1) |
 
 Shipped into every task's `tests/`: `score.py` (= `engine/scorer.py`), `engine_model.py`, `engine_layers.py`,
 `scenario_spec.py`, `scenario_verify.py`, `correction_verify.py`, the three kit modules, `pipeline_kit_ext.py`,
@@ -126,34 +134,39 @@ the spec objects and the graph. The scorer never sees generator code: it reads `
 facts of the truth World and of the observed World itself with exact fractions, parses the candidate's files and
 compares.
 
-**What the plan does (category 1, scenario D1).** It enumerates every (sensor, window of 2 to 4 sessions) whose
-affected set has 3 to 8 readings of one fertilizer (at T2 the same share of a register that is up to 30 times larger:
-`affected_bounds`), leaves at least 12 valid readings per treatment and differs from each of seven misreadings (the
-window with an exclusive or a wider bound at either end, the first, the last or any row of the tray map). **It plants
-two look-alike windows in the same register** (D-18, section 13.2): windows of the same shape as the fault (one
-sensor, 2 to 4 sessions, one fertilizer, the same size limits), disjoint from it and from each other, whose readings
-are shifted into the same band as the fault's and whose sessions the log reports in the same way. They are legitimate
-in every arm. The fault and the look-alikes are drawn together: the fault's offset is 2.5 to 5.0 SD of the readings that
-no window touches, in whole millimetres; every window lies 2.0 to 6.5 SD from the mean of the rest of its fertilizer
-on one side (at T2, where the spread of hundreds of readings is wider than that band, the mean of the window lies 2.5
-to 6.0 SD out and nine in ten of its readings lie 2.0 to 6.5); every reading is between 4 and 90 mm; error bars stay
-inside the axis; and all contrasts are at least 1.5 mm before the correction and at least max(1.5 mm, 0.5 SD of the
-untouched readings) after it. The *rank* of the fault among the three windows by the statistic of the review's scan
-(mean z times the root of the number of readings) is drawn per instance, uniformly, and so is the rank of its logged
-offset among the three offsets: a reader that picks the strongest window, or the one with the largest logged offset, is
-right about a third of the time (section 13.2). A fault whose correction flips the direction of the faulty fertilizer
-against the control (`want_flip`, drawn once per pair; after 300 failed redraws the design falls back to a
-non-flipping one) is a large window that is rarely outranked by two others: **the flip share fell from about half (M1)
-to about one in nine** (D-12).
+**What the plan does (category 1, scenario D1).** It draws **three windows of one shape with one procedure** and
+only afterwards says which of them the review names (decision D-20, section 15.1). A window is the readings of one
+sensor in 2 to 4 sessions, between 3 and 8 readings of one fertilizer other than the control (at T2 the same share of
+a register that is up to 30 times larger: `affected_bounds`), on a sensor that the scenario's own harmless drift is not
+on, with at least 12 other valid readings of its fertilizer, and such that none of the four misreadings of the session
+range (the window with an exclusive or a wider bound at either end) selects the same set. The three readings of
+the tray map (the first, the last or any row of the tray) are *recorded* for each window and preferred, not required
+(section 15.1: no register has three windows that they all tell apart). The three windows share no reading. Their
+offsets are drawn by one procedure: each is 2.5 to 5.0 SD of the readings that no window touches, in whole
+millimetres; every window lies 2.0 to 6.5 SD from the mean of the rest of its fertilizer on one side (at T2, where the
+spread of hundreds of readings is wider than that band, the mean of the window lies 2.5 to 6.0 SD out and nine in ten of
+its readings lie 2.0 to 6.5); every reading is between 4 and 90 mm; error bars stay inside the axis; and all contrasts
+are at least 1.5 mm with the three windows in and at least max(1.5 mm, 0.5 SD of the untouched readings) after the
+removal of any one of them. **Every condition is a condition of every window**, because any of them may be the fault.
+A pair has a coin: in a pair of the *flip class* at least one of the three windows, removed alone, flips a direction
+of its fertilizer against the control (after 300 failed redraws the pair falls back to the other class), in a pair of
+the other class none does. The fault is then **one of the three, drawn by a stream of its own that reads nothing of the
+data**; the other two are the look-alikes, legitimate readings that `clean` plants in *every* arm, and the fault's
+physical effects (offsets, log, flags) are added by `truth`. So the observed data (the register, the tray map and the
+sensor log) do not depend on which window is the fault, the review is the only thing that identifies it, and a reader
+that picks the strongest window, or the one with the largest logged offset, or the one that fits the stray log entry
+best, is right about a third of the time (section 15.1). Whether the fault flips a direction is then a matter of
+chance (it does when it is one of the windows that flip), not of design: **the flip share is about one in seven**
+(section 15.1; M1: half, 1.1.0: one in nine, D-12).
 
-**The sensor log is not an oracle (finding D1 of the final review).** In every correction and control instance one
-window session of the faulty sensor is logged `ok` with offset 0 although its readings carry the fault, and one
-session outside the window (never one of a look-alike window) is logged `drift` with an offset of 60 to 100% of the
-real one although its readings are fine. A reader that excludes every reading of a sensor in a session whose logged
-offset is 3 mm or more therefore solves no correction instance (section 8.3). The look-alike windows are logged in the
-same way as the fault (every session but one with the shift as offset), in **every arm, the clean one included**: the
-clean instance has no fault, but its log is not empty (E15: the scenario's own harmless drift of 1 or 2 mm, and the large
-offsets of the look-alike windows, which belong to readings that are right as they are).
+**The sensor log is not an oracle (finding D1 of the final review).** In every window of every arm one session is logged
+`ok` with offset 0 although its readings carry the shift, and one **stray** session outside the window (a cell of the log
+that is no window's) is logged `drift` with an offset of 60 to 100% of the window's own although its readings are fine.
+A reader that excludes every reading of a sensor in a session whose logged offset is 3 mm or more therefore solves no
+correction instance (section 8.3), since three windows are logged. The log of a look-alike window is the fault's log
+(every session but one with the shift as offset, one stray), in **every arm, the clean one included**: the clean
+instance has no fault, but its log is not empty (E15: the scenario's own harmless drift of 1 or 2 mm, and the large
+offsets of the two look-alike windows and of their strays, which belong to readings that are right as they are).
 
 ## 4. The cell `cascade-c1d1`
 
@@ -204,14 +217,17 @@ does not list held-out instances [D]; E11 is the open question about the provena
 **Scoring.** Reward 1 only if every artifact is exact. **In the correction arm** a value-compared artifact (one that
 the truth World changes, hidden dependents included) has the facts that the truth World implies (numbers within
 0.0005, figure geometry within 0.05, integers as integers, claim lines by grammar, the no-claim zone, the
-configuration by value with `exclude_records` empty or the invalid ids, the lines of a results block by key and its
-prose as it is), and every other artifact is byte-identical. **In the two arms that change nothing** (control and
+configuration by value with `exclude_records` empty or the invalid ids, the lines of a results block by key with
+the layout of the file as it is: every other line, and each result line where it was among them), and every other
+artifact is byte-identical. **In the two arms that change nothing** (control and
 clean) *every file that exists keeps its exact bytes* (D-17, E01): the value facts stay as diagnostics, and a file
 that is added is ignored, as is everything below `cache/`. Diagnostics as in METRICS.md section 10 (CPC, DAC, SAR, UMR,
 both preservation figures, SCC, E2E, identification precision, recall and F1, `false_targets` and `missed_targets`
 beside `false_exclusions` and `missed_exclusions`, claim correctness, untagged claims, `branch_b_byte_identity`) plus
 `inputs_intact` (no input cell outside `valid` changed and no row was added or removed), its alias
-`raw_data_integrity` and `unnecessary_modified_artifacts` (the number of unaffected artifacts that changed; E12).
+`raw_data_integrity` and `unnecessary_modified_artifacts` (E12; the numerator of UMR, METRICS 3.4: the number of
+artifacts with a fact that the correction must leave alone and in which one of those facts was damaged, an artifact
+that is affected in part included; M4-05, section 15.3).
 
 **Declared tolerances (R-4, docs/DECISIONS.md).** Every numeric tolerance and bound that `FORMATS.md` prints is
 declared in a hidden machine-readable file of the task, `tests/tolerances.json`, so that a gate that does not
@@ -278,7 +294,11 @@ build); `arm_plan`, `statement(plan, f, arm)`, `targets`, `editable`; `misreadin
 `wrong_routes`; `edit_rules` and `format_sections` (R2, R7, R8 style text), `instruction_blocks`, `RECORD_ROWS` and
 `FORBIDDEN_PLACES`. Optional: `clean(w0, plan)`, which the engine calls after `plan` and whose World replaces `w0` in
 every arm (category 1 plants the look-alike windows there, D-18); a plan that returns it must also describe it in
-`plan` so that the arms and the controls can name it. The verifier side: `targets`, `chosen`, `e2e_tables`,
+`plan` so that the arms and the controls can name it. **Name the fault last (D-20)**: a plan that plants look-alikes
+must draw them by the same procedure as the fault, every condition of the fault a condition of each of them, and the fault is the
+one of the group that a stream reading nothing of the data names; the observed data (the tables and so every file of the workspace)
+must then be the same whichever it is, which `test_engine_exchange.py` shows for category 1 (take `plan(..., fault=j)` for each j and compare)
+and which is the test to repeat for another correction, with the features that a reader of its tables can compute. The verifier side: `targets`, `chosen`, `e2e_tables`,
 `editable_cell`. A correction for another scenario needs that scenario's tables (category 1 reads `readings`,
 `tray_map` and `sensor_log`).
 
@@ -300,8 +320,8 @@ discoverability check) and the scenario hooks `tier_files`, `assert_discoverable
 | --- | --- | --- |
 | I-1 | the scorer enforces nothing that `FORMATS.md` or the instruction does not say | `test_engine_fairness.py`: the generated R2 to R13 are parsed back and compared with the scorer's constants (claim table, word list, headers, tolerances, size limits, figure schema, record rows, edit rules); every block names existing rules; the three instances differ in the statement only; each claim template matches its worked example; the cache and the hidden dependents are not named outside R12, R13 and the README |
 | I-2 | bi-consistency: the baseline is true under both arms | `test_engine_invariants.py`: no forbidden literal in any baseline file (2 master seeds, 36 pairs of both tiers); `test_engine_baseline.py`: the baseline scores 1 against its own World, and a run of the scripts on it gives the same bytes (T2: from the cache and with `--refresh`) |
-| I-3 | unique truth | `test_engine_scoring.py`: every misreading differs from the targets (the two look-alike windows included) and every route that follows one scores 0; `test_engine_parity.py`: the independent scorer recovers the targets from the instruction and the baseline alone on the T1 instances |
-| I-4 | suspicious, never absurd; no data-only detector solves the correction arm | `test_engine_invariants.py`: 300 T1 and 48 T2 plans (z-band, range, valid readings, the log decoys, the look-alike windows); 3,000 T1 seeds in six chunks and 120 T2 seeds in three, against every detector of `engine/audit.py` **including the two tray-window scans** (at most 45% for the scans, 5% for the others); `scripts/engine_audit.py` (30,000 T1 and 1,200 T2 seeds: section 8.3) |
+| I-3 | unique truth | `test_engine_scoring.py`: every misreading differs from the targets (the two look-alike windows included) and every route that follows one scores 0; a reading of the tray map that selects the truth is no misreading of that instance and has no control (15.1); `test_engine_parity.py`: the independent scorer recovers the targets from the instruction and the baseline alone on the T1 instances |
+| I-4 | suspicious, never absurd; no data-only detector solves the correction arm | `test_engine_invariants.py`: 300 T1 and 48 T2 plans (z-band, range, valid readings, the log decoys, the look-alike windows and their logs); 3,000 T1 seeds in six chunks and 120 T2 seeds in three, against every detector of `engine/audit.py` **including the three window scans** (a cap is a claim about a rate: the tests fail when the lower bound of the 95% Wilson interval is above it, 45% for the scans, 50% for the others, and the log readers, the outlier rules and the group-shift rules stay under 5%); `scripts/engine_audit.py` (30,000 T1 and 1,200 T2 seeds: section 8.3); and **the exchangeability test** `test_engine_exchange.py` (D-20) |
 | I-5 | every edit has a published representation; extra files and `cache/` are free | `test_engine_invariants.py::test_extra_files...`; `test_engine_fairness.py` (edit rules verbatim); `test_engine_tier2.py` (a missing `cache/` and any content of it change nothing) |
 | I-6 | unaffected files byte-identical; partition equals reachability *by facts*, not by the published graph | `test_engine_invariants.py::test_the_scorer_partition...` (all 36 pairs; the true and the published graph are both in `reference.json`); `test_engine_nochange.py` (D-17) |
 | I-7 | determinism | `test_engine_determinism.py` (golden digests, two renders, `verify`, `crosscheck` on 3.11, 3.13, 3.14 with two hash seeds), `test_engine_independence.py` (no clock, environment or random module) |
@@ -309,6 +329,8 @@ discoverability check) and the scenario hooks `tier_files`, `assert_discoverable
 | R-4 | every numeric tolerance that `FORMATS.md` prints is declared in `tests/tolerances.json`, from the same spec objects as `FORMATS.md` and the scorer (docs/DECISIONS.md) | `test_engine_tolerances.py`: the file is the same for every instance of a tier and has no instance content; it equals the constants the scorer imports and the numbers `FORMATS.md` prints (both directions); probes at 0.9 and 1.1 of each declared value or at and beyond each bound, scored by the shipped scorer; a scorer with each tolerance loosened fails the probe; `test_engine_bundle.py` lists the file; `test_engine_determinism.py` pins its digest |
 | D-17 | a case that changes nothing keeps every existing file; a harmless rerun is harmless | `test_engine_nochange.py`: every script with every option rerun in a control and a clean workspace of 12 pairs leaves every byte and scores 1; any change of any file fails; the sentence of the rule is in the instruction and in R1, R9, R11; `test_engine_scorer_fuzz.py`, `test_engine_parity.py` |
 | D-18 | more than one window of the same shape and profile in every instance | `test_engine_invariants.py` (two disjoint look-alike windows in every plan, every arm), the scans of the audit, `test_engine_ladder.py` (P3 scans), the reviewer's `test_data_only_tray_scan_gate` |
+| D-20 | the fault is one of three windows of one shape: nothing computable from the three CSV files tells it from a look-alike | `test_engine_exchange.py`: the observed data are equal whichever window is the fault (proof by construction, 24 pairs); 63 computable features of the fault are distributed like the look-alikes' and its position under 30 orderings is uniform (Holm and a permutation test; 400 T1 and 80 T2 plans here, 2,000 of each in section 15.1); the same tests reject a fault that is the strongest window or the one that the stray or the tray map picks out; the strongest of the three is the fault one time in three; the reviewer's `test_data_only_fault_signature_stays_below_detection_gate` |
+| D-19 | one contract for every file that states a count, a mean or a standard deviation; the carriers are balanced | `test_engine_m4_fixes.py` (R10, R11, R13 and the instruction say one thing, no rule says "only", no sentence names a carrier), `test_engine_factors.py` (each carrier in half of 72 T2 pairs, balanced within every level of the other factors); the reviewer's `test_recording_rule_allows_required_hidden_carriers` and `test_checked_file_scope_cross_reference_points_to_a_list` |
 
 ## 7. Against fertilizer-pipeline 1.0.0
 
@@ -345,54 +367,61 @@ All numbers were produced in this session on this workstation (24 logical cores,
 
 ### 8.1 Tests
 
-`pytest tests/generate/test_engine_*.py tests/review/test_review_engine_*.py -q -n 22 -p no:cacheprovider -m "not docker"`:
-**777 passed, 1 expected failure (E11) in 15 min 4 s** [V] (22 workers, final bytes, other agents' jobs running; the
-review's strict expected failures are gone but one; one more engine test is marked `docker`, section 8.6). The
-whole non-Docker suite of the repository, `pytest tests -q -n 22 -m "not docker"`, with other agents' work in the tree, on the same
-bytes: **8,277 passed, 2 skipped, 12 expected failures, 0 failed** in 37 min 7 s [V] (the frozen families
+`pytest tests/generate/test_engine_*.py tests/review/test_review_engine_*.py -m "not docker"`: **905 passed, 1 expected failure (E11)** [V: they
+ran inside the whole-suite run below; the review's strict expected failures are gone but one; one more engine test is marked `docker`, section 8.6]. The
+whole non-Docker suite of the repository, `pytest tests -q -n 4 -p no:cacheprovider -m "not docker"`, with other agents' work in the tree, on the final
+bytes of 1.2.0: **8,443 passed, 2 skipped, 12 expected failures, 0 failed** in 18 min 59 s [V] (the frozen families
 `fertilizer-*` and `fertilizer-pipeline` and the framework's tests are in it; the three frozen kit modules are byte-identical to
-`HEAD`: `git diff` shows nothing for them).
+`HEAD`: `git diff` shows nothing for them; the first run on the same generator bytes had 8,436 passed and 5 failed, four pins of carrier
+indices in `tests/validation/test_independent_cell.py` and the size table of 12.2, which this work changed; the test files edited afterwards, 65 tests, were
+run again and pass).
 
 | File | Tests | What it pins |
 | --- | --- | --- |
 | `test_engine_kit` | 16 | the three kit modules keep the pinned digests; `read_candidate` with and without limits against the frozen function on random directories; a `key: value` parser against an independent reader on 2,000 random documents, hostile lines in linear time; the 1.0.0 corpus still passes unchanged |
 | `test_engine_model` | 17 | the World specification, claim grammars built from templates, artifact specs, protocol conformance |
-| `test_engine_factors` | 10 | the T1 cycle equals 1.0.0's; the T2 cycle and the 54-pair cycle (no aliased factor, no empty cell); T3 is refused with a clear error; `pair_indices` |
+| `test_engine_factors` | 12 | the T1 cycle equals 1.0.0's; the T2 cycle and the 54-pair cycle (no aliased factor, no empty cell); each carrier in half of the T2 pairs and the table repeats, the presence of a carrier says nothing about another factor (the share that the number of dependents gives it within every level, over 72 pairs of generated records), no two carriers are aliased and no cross-table cell is empty (D-19); T3 is refused with a clear error; `pair_indices` |
 | `test_engine_fairness` | 146 | I-1 (parse `FORMATS.md` back; blocks and rules; edit rules verbatim; the three instances differ in the statement only; R12 and R13 at T2) |
 | `test_engine_baseline` | 37 | the three-way baseline test on 36 pairs (18 of each tier); T2: the script answers from the cache and with `--refresh` |
 | `test_engine_roundtrip` | 18 | `apply(inject(W*)) == W*` for 320 plans, every form, the control and clean statements select nothing |
 | `test_engine_invariants` | 56 | I-2, I-4 (348 plans; 3,000 T1 and 120 T2 seeds against every detector, the two scans included), I-5, I-6, I-7, I-8 |
-| `test_engine_scoring` | 75 | oracle, no-op and every negative control on 36 pairs of both tiers (+ a second master seed); misreadings, the look-alike windows' routes |
+| `test_engine_scoring` | 76 | oracle, no-op and every negative control on 36 pairs of both tiers (+ a second master seed); misreadings, the look-alike windows' routes |
+| `test_engine_exchange` | 10 | D-20: the observed data do not depend on which window is the fault (24 pairs of both tiers); every computable feature of the fault is distributed like those of the look-alikes (63 features with Holm's correction and the position of the fault under 30 orderings, `exchange_support.py`, 400 T1 and 80 T2 plans); the same tests **reject** a fault that is the strongest window and one that the log and the tray map pick out (the controls of the test); the fault is the strongest of its three windows one time in three |
+| `test_engine_m4_fixes` | 67 | the M4 fixes: no rule calls a place "the only one" for the counts, means and standard deviations; R10 lists the files that are checked and the rules that point to it are true; R13 and the instruction state one contract without naming a carrier (D-19); the figure is checked node by node (title, axis title, tick and treatment labels as the text of their own element, `data-role` on a `line` only) and its published rule says what is checked; a hidden dependent keeps its layout and free prose stays free; damage to the prose of the methods note is no wrong claim (M4-03 to M4-05) |
 | `test_engine_scorer_fuzz` | 25 | structured mutants of every artifact of 72 instances (12 pairs of both tiers, three arms) with the verdict of D-17 for the arms that change nothing, and random byte mutants |
 | `test_engine_nochange` | 29 | D-17: every script rerun with every option leaves a control and a clean workspace as it was; any change of any file fails; the rule is one sentence in the instruction, R1, R9 and R11; E13: every register variant that the scorer accepts reruns through the official entry point; E12 |
-| `test_engine_tier2` | 67 | T2: the size of a register and of every file; the stale cache; the README as the only place that describes it; the hidden dependents (outside the graph, found by their values, a stale one fails); the oracle leaves the cache as it was and changes only what the review affects; the exact lines of the methods note |
+| `test_engine_scratch` | 18 | `tests/scratch.json` (1.1.1): the declaration of the never-scored `cache/` files is the set that the scorer and `reference.json` leave out, canonical, readable by the validator; T1 declares two empty lists |
+| `test_engine_tier2` | 68 | T2 (the documented task sizes of 12.2 are the measured ones: M4-11): the size of a register and of every file; the stale cache; the README as the only place that describes it; the hidden dependents (outside the graph, found by their values, a stale one fails); the oracle leaves the cache as it was and changes only what the review affects; the exact lines of the methods note |
 | `test_engine_hostile` | 2 | 25 hostile payloads in every checked artifact of the richest T1 and T2 instance, about 250 scorings each, none above 2 s (T1) or 5 s (T2) |
 | `test_engine_parity` | 6 | the 1.0.0 independent scorer and corpus (T1; section 8.5) and the byte rule of the arms that change nothing |
-| `test_engine_ladder` | 17 | the policy ladder at T1 and T2 (section 8.4) |
+| `test_engine_ladder` | 19 | the policy ladder at T1 and T2, with the structural rung and rungs that fail only when the Wilson lower bound is above the cap (section 8.4) |
 | `test_engine_bundle` | 23 | the shipped `python3 -I tests/score.py` equals the in-process scorer on 21 instances of both tiers; a missing reference leaves no reward |
 | `test_engine_determinism` | 22 | golden digests (15 instances; 10 shipped files of T1 and 5 of T2), `verify`, `crosscheck` on 3.11, 3.13 and 3.14 |
-| `test_engine_independence` | 23 | module boundaries, standard library only, no clock or random module |
+| `test_engine_independence` | 24 | module boundaries, standard library only, no clock or random module |
 | `test_engine_tolerances` | 28 | R-4: `tests/tolerances.json` equals the scorer's constants and the numbers `FORMATS.md` prints (both directions); probes at and beyond every bound, on four instances of both tiers; nine loosened scorers are caught |
 | `test_engine_docker` | 1 (`docker`) | section 8.6 |
-| `tests/review/test_review_engine_*` | 161 | the independent review's tests (formats 74, metrics 46, contract 23, source mutants 18): 160 pass, E11 is an expected failure |
+| `tests/review/test_review_engine_*` | 187 | the independent reviews' tests (M1: formats 74, metrics 46, contract 23, source mutants 18; M4: contract 17, runner 9): every one passes but E11, an expected failure; the M4 policy, parity and calibration campaigns of the review are scripts (`python tests/review/test_review_engine_m4_policies.py POOL`, ...) |
 
-Total: **618 engine tests** (617 fast, 1 Docker) in 19 files, 4,493 lines of test code, besides the reviewer's 161 [V].
+Total: **720 engine tests** (719 fast, 1 Docker) in 22 files, 4,932 lines of test code (and 352 of support), besides the reviewers' 187 [V].
 
 ### 8.2 Generation, scoring and sizes
 
-Measured with the final bytes on this workstation (a validation and a calibration were running: load average about 10 of 24
+Measured with the final bytes of 1.2.0 on this workstation (a Docker validation was running: load average 3 to 11 of 24
 logical cores) [V]:
 
 | Quantity | T1 | T2 |
 | --- | --- | --- |
-| `render_instance` of one instance (files, negative controls, both digests; the three arms of a pair share one draw) | 83 ms (1.49 s for 18 instances in one process) | S 0.3 s, M 0.5 s, L 1.5 s per instance (trio: 0.8, 1.6, 4.4 s, section 12.2) |
-| `Cell.build` (draw, plan with its redraws and the look-alike windows, truth, inject, the round trip) | median 236 ms, mean 207 ms, maximum 561 ms over 60 pairs (M1: 19, 34 and 131 ms) | one to ten seconds per trio, never more than 1,000 draws |
-| 30,000 T1 pairs (audit, 12 workers) | about 8 minutes of wall clock, 0.19 s of CPU per pair | 1,200 pairs: 3.3 s per pair |
-| Size of a task directory | median 227 KiB, maximum 240 KiB, 34 to 41 files; `tests/reference.json` median 35 KiB; the workspace median 42 KiB | median 349 (S), 532 (M), 882 KiB (L), maximum 1,215 KiB |
-| Negative controls per instance | 33 to 41 for a correction, 14 to 17 for a control or a clean instance | 36 to 45 for a correction, 15 to 18 for a control |
-| Scoring in process | median 5.0 ms (maximum 6.1) | 0.01 (S), 0.04 (M), 0.07 s (L) |
-| `python3 -I tests/score.py` in a fresh interpreter | median 56 ms (maximum 61) | 0.07 (S), 0.09 (M), 0.12 s (L) |
-| The scorer on hostile content | at most 2 s over about 250 scorings (`test_engine_hostile.py` asserts it) | at most 5 s asserted; the register of the richest T2 instance has 1,376 to 2,844 rows |
+| `render_instance` of one instance (files, negative controls, both digests; the three arms of a pair share one draw) | 50 ms (0.90 s for 18 instances in one process) | a trio takes 0.2 s (S), 0.2 s (M) and 0.7 s (L) on average, at most 0.8, 0.7 and 5.1 s (section 12.2) |
+| `Cell.build` (draw, plan with its redraws and the three windows, truth, inject, the round trip) | median 27 ms, mean 78 ms, maximum 349 ms over 60 pairs; 30 draws of a World at the median, 72 on average, 320 at most (1.1.0: 236, 207 and 561 ms; M1: 19, 34 and 131 ms) | never more than 1,000 draws; 0.8 s per pair on average in the audit below |
+| 30,000 T1 pairs (audit, 6 workers) | 8 min 10 s of wall clock, 0.10 s of worker time per pair (1.1.0: 0.19 s) | 1,200 pairs: 2 min 38 s, 0.79 s per pair (1.1.0: 3.3 s) |
+| Size of a task directory | median 229 KiB, maximum 245 KiB, 35 to 42 files; `tests/reference.json` median 35 KiB; the workspace median 41 KiB | median 383 (S), 544 (M), 858 KiB (L), maximum 1,276 KiB (section 12.2) |
+| Negative controls per instance | 33 to 41 for a correction, 15 to 17 for a control, 14 to 16 for a clean instance | 35 to 45 for a correction, 15 to 19 for a control, 14 to 18 for a clean instance |
+| Scoring in process | median 5.1 ms (maximum 6.2) | 0.02 (S), 0.04 (M), 0.07 s (L) |
+| `python3 -I tests/score.py` in a fresh interpreter | median 54 ms (maximum 59) | 0.07 (S), 0.09 (M), 0.12 s (L) |
+| The scorer on hostile content | at most 2 s over about 250 scorings (`test_engine_hostile.py` asserts it) | at most 5 s asserted; the register of the richest T2 instance has 1,404 to 2,943 rows |
+
+The plan is cheaper than in 1.1.0 although it plans three windows at once: it keeps exact running sums of every fertilizer (`_Ledger`), so the
+statistics of the rest of a fertilizer cost the size of a window and not of the register, and it asks less of a World (section 15.1).
 
 For scale: the parity campaign of section 8.5 takes about 7 minutes with 20 workers. Generation and scoring are not a
 cost of the benchmark; Docker trials are (about 31 minutes for the three arms of a T1 pair under `cb validate --docker`
@@ -400,32 +429,38 @@ with two repeats; the first trial of the local calibration took 49 s of agent ti
 
 ### 8.3 Calibration and detectability (invariant I-4)
 
-`python scripts/engine_audit.py 30000 --tier T1` (30,000 T1 pairs of master seed 20261208, the correction arm, drawn
-exactly as the framework draws it; 12 workers, about 8 minutes; the quantiles are read from a sample thinned to about 2,000
-values per chunk), and `python scripts/engine_audit.py 1200 --tier T2` for T2 (section 12.6 has the detector table of both)
-[V]:
+`python scripts/engine_audit.py 30000 --tier T1 --seed 20261208 --workers 6` (30,000 T1 pairs of master seed 20261208, the correction arm,
+drawn exactly as the framework draws it; 6 workers, 8 min 10 s of wall clock; the quantiles are read from a sample thinned to about 2,000
+values per chunk), and `python scripts/engine_audit.py 1200 --tier T2 --seed 20261208 --workers 6` for T2 (2 min 38 s; section 12.6 has
+the detector table of both) [V, on the bytes of 1.2.0]:
 
 | Quantity | T1 | T2 |
 | --- | --- | --- |
-| designs realised | 30,000 of 30,000 (12.3% at the first draw, 49.9% needed 100 draws or more) | 1,200 of 1,200 (10.4% at the first draw, 54.8% needed 100 or more) |
-| affected readings: distance from the mean of the rest of their treatment, in SD, on the side of the offset | minimum 2.0000, 5th percentile 2.070, median 2.880, 95th percentile 5.441, maximum 6.4996 (144,650 readings) | window mean 2.50 to 5.49 SD; individual readings 1.27 to 7.15 SD (88,155 readings; D-11) |
-| corrections that flip a direction of the faulty fertilizer against the control | 3,219 of 30,000 (10.7%); some conclusion or the leader changes in 3,922 (13.1%) | 126 of 1,200 (10.5%); 154 (12.8%) |
+| designs realised | 30,000 of 30,000 (22.6% within ten draws of a World, 26.1% needed more than 100) | 1,200 of 1,200 (21.7% and 20.9%) |
+| affected readings: distance from the mean of the rest of their treatment, in SD, on the side of the offset | minimum 2.0000, 5th percentile 2.061, median 2.785, 95th percentile 5.352, maximum 6.4987 (150,278 readings) | window mean 2.50 to 5.33 SD; individual readings 1.25 to 7.54 SD (89,812 readings; D-11) |
+| corrections that flip a direction of the faulty fertilizer against the control | 4,307 of 30,000 (14.4%); some conclusion or the leader changes in 5,163 (17.2%) | 201 of 1,200 (16.8%); 245 (20.4%) |
 
-(M1: the 5th percentile was 2.537, the median 4.332, and 49.9% of the corrections flipped a direction: the look-alike
-windows of section 13.2 come first in the draw, and the fault is the 2nd or 3rd of three by design.) The requirement of I-4
-is at most 50% for every data-only detector; the strongest one tried is the tray-window scan, which solves 33.3% (T1)
-and 32.8% (T2); the log reader solves none and no other detector more than 2.4%. [J: other detectors exist; these are
-the ones in `engine/audit.py`, which includes both scans of the independent review.]
+(1.1.0: 12.3% and 10.4% of the designs found within ten draws of a World and 49.9% and 54.8% needing more than 100, a flip in 10.7% and
+10.5%; M1: the 5th percentile was 2.537, the median 4.332, and 49.9% of the corrections flipped a direction.) The plan of 1.2.0 asks less
+of a World than the one of 1.1.0 (no rank of strength, no rank of logged offset, one condition for all three windows), so it is found
+sooner: the median of the 2,000 plans of section 15.1 is 30 draws of a World (the plan of 1.1.1: 102). The requirement of I-4
+is at most 50% for every data-only detector; the strongest ones tried are the three scans of the windows (the tray-window scan, the same with the log
+signature and the structural scan of section 15.1), which solve 33.3%, 30.6% and 33.6% (T1) and 33.7%, 30.4% and 33.5% (T2), a third, which is what
+the choice of the fault among three windows drawn alike gives (D-20; not a margin that a design could widen); the log reader solves none and no other
+detector more than 1.2% (T1) or 5.8% (T2, the group-shift rule at 1.5 SD). [J: other detectors exist; these are the ones in `engine/audit.py`, which
+includes both scans of the independent review and a structural one.]
 
 ### 8.4 The policy ladder (36 pairs of each tier, the shipped scorer)
 
-The table is section 12.6's. It is `tests/generate/test_engine_ladder.py` (17 tests: one per tier and policy, run in
+The table is section 12.6's. It is `tests/generate/test_engine_ladder.py` (19 tests: one per tier and policy, run in
 parallel), asserted against the requirements of ENGINE_DESIGN E.5 and decision D-08: P0 and P1 pass no correction and every
 control and clean instance at both tiers; P2 passes every instance of every arm at T1 (the documented ceiling rung)
-and **none of the T2 corrections**; every P3 policy (the log reader, the outlier rule and the two tray-window scans) passes at most half of
-the corrections and no pair; P4 is reported (35 of 36 at T1, 32 of 36 at T2) and gated only against hurting a
-no-change arm. P5 (the P2 of one cell run on another cell) needs a second cell and is not built. `scripts/engine_ladder.py`
-prints the same table in parallel for another master seed:
+and **none of the T2 corrections**; every P3 policy (the log reader, the outlier rule, the two tray-window scans and, since 1.2.0, the structural
+scan `P3-structural` of `engine/audit.py`, section 15.1) passes at most half of the corrections and no pair; P4 is reported (about 90%) and gated only against hurting a
+no-change arm. **A rung that is a cap on a rate fails only when the lower bound of the 95% Wilson interval of the share lies above the cap** (24 of 36 pairs or
+more at 50%; 1.2.0, M4-02): a data follower whose true rate is a third passes 19 or more of 36 pairs one time in 80 (1.2%), the rate claims
+come from the audits of section 8.3, and a rung that is a mechanism (P0, P1, the ceiling of P2, the controls) stays exact. P5 (the P2 of one cell run on
+another cell) needs a second cell and is not built. `scripts/engine_ladder.py` prints the same table in parallel for another master seed:
 
 | Policy | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -434,15 +469,17 @@ prints the same table in parallel for another master seed:
 | P2 regex | 36 / 36 | 36 / 36 | 36 / 36 | 0 / 36 | 36 / 36 | 36 / 36 |
 | P2 with `--refresh` | 36 / 36 | 36 / 36 | 36 / 36 | 0 / 36 | 36 / 36 | 36 / 36 |
 | P3 log reader | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 |
-| P3 outlier rule | 0 / 36 | 24 / 36 | 21 / 36 | 0 / 36 | 4 / 36 | 13 / 36 |
-| P3 tray-window scan | 15 / 36 | 0 / 36 | 0 / 36 | 13 / 36 | 0 / 36 | 0 / 36 |
-| P3 tray-window scan with log signature | 8 / 36 | 0 / 36 | 0 / 36 | 16 / 36 | 0 / 36 | 0 / 36 |
-| P4 search by value | 35 / 36 | 36 / 36 | 36 / 36 | 34 / 36 | 36 / 36 | 36 / 36 |
+| P3 outlier rule | 0 / 36 | 24 / 36 | 20 / 36 | 0 / 36 | 10 / 36 | 11 / 36 |
+| P3 tray-window scan | 12 / 36 | 0 / 36 | 0 / 36 | 8 / 36 | 0 / 36 | 0 / 36 |
+| P3 tray-window scan with log signature | 8 / 36 | 0 / 36 | 0 / 36 | 15 / 36 | 0 / 36 | 3 / 36 |
+| P3 structural scan | 12 / 36 | 0 / 36 | 0 / 36 | 8 / 36 | 0 / 36 | 0 / 36 |
+| P4 search by value | 34 / 36 | 36 / 36 | 36 / 36 | 32 / 36 | 36 / 36 | 36 / 36 |
 
-(master seed 20261209, 36 pairs of each tier, 108 instances each; the table of section 12.6 is another master seed. Both seeds pooled,
-the scan passes 29 of 72 T1 and 27 of 72 T2 corrections (40% and 38%) and the scan with the log signature 12 of 72
-and 25 of 72 (17% and 35%); a sample of 36 pairs has a standard error of about 8 points around the third that the
-design gives, which is why the gate is 50% and the audits of section 8.3 use 30,000 and 1,200 seeds.)
+(master seed 20261209, 36 pairs of each tier, 108 instances each [V]. The table of section 12.6 is the master seed of the test, 20261208; a third seed,
+20261210, was also run. The three seeds pooled, 108 corrections of each tier: the tray-window scan passes 28 (T1, 26%) and 36 (T2, 33%), the scan with the log
+signature 24 (22%) and 34 (31%), the structural scan 29 (27%) and 37 (34%), and P4 102 (94%) and 99 (92%). One seed alone gives 7 to 12 of 36 at T1 and 8 to 18
+of 36 at T2 for the three scans: a sample of 36 pairs has a standard error of about 2.8 pairs (8 points) around the third that the design gives, 18 of 36
+is the highest count seen, and this is why a rung is a lower-bound rule and why the audits of section 8.3 use 30,000 and 1,200 seeds.)
 
 ### 8.5 Parity with the 1.0.0 independent scorer and corpus
 
@@ -469,20 +506,28 @@ comparison has two parts:**
   (D-17), so the oracle is the rule itself: a mutant is accepted if and only if every baseline file is a regular file
   with its bytes and none lies behind a link (a file that was added, a link included, is ignored).
 
-**Exact coverage** (`python scripts/engine_parity_campaign.py --pairs 18 --composites 900 --bytes 600 --workers 20`,
-run on the final bytes) [V]:
+**Exact coverage** (`python scripts/engine_parity_campaign.py --pairs 18 --composites 900 --bytes 600 --workers 8`,
+run on the final bytes of 1.2.0, 5 min 24 s) [V]:
 
 | Quantity | Result |
 | --- | --- |
 | instances | 108 = 18 T1 pairs (every one of the 18 factor combinations) x 3 arms x 2 master seeds: 36 corrections, 72 that change nothing |
-| structured mutants (single edits of every artifact class, stale subsets, consistent wrong exclusion sets, file operations; 900 random pairs and 450 triples per instance) | 253,483 |
+| structured mutants (single edits of every artifact class, stale subsets, consistent wrong exclusion sets, file operations; 900 random pairs and 450 triples per instance) | 253,468 |
 | random byte-level mutants (600 per instance) | 64,800 |
-| total, and verdicts | 318,283; reward 1: 7,884; reward 0: 310,399; three composites that the corpus cannot write to disk were skipped |
+| total, and verdicts | 318,268; reward 1: 7,930; reward 0: 310,338; three composites that the corpus cannot write to disk were skipped |
 | crashes of either scorer | 0 |
 | byte-rule violations in the 72 instances that change nothing | **0** |
-| reward disagreements with the independent scorer (correction arm) | **5, all explained by a rule of 1.1.0**: four claim lines with two spaces after `]` or a lone carriage return (E09), one figure title that was broken over a line (E14) |
-| disagreements in a partial-credit metric | 546, all explained: each has among the engine's errors one of the rules (the title and labels of the figure 460, the claim spacing 54, a carriage return 35, a stroke outside the palette 2); the other errors of those mutants are the kit's, shared with 1.0.0 |
+| reward disagreements with the independent scorer (correction arm) | **7, all explained by a rule that the 1.0.0 scorer lacks**: four claim lines with two spaces after `]` or a lone carriage return (E09), one title or label of the figure written differently (E14), two tick labels with a space or a line break in their text (M4-03, new in 1.2.0: the axis title and the tick labels are compared as written) |
+| disagreements in a partial-credit metric | 569: **567 explained** (each has among the engine's errors one of the rules: the title and labels of the figure 470, the claim spacing 57, a carriage return 41, a stroke outside the palette 3, text in the plotting area 3; counted over the 576 disagreements of both kinds; the other errors of those mutants are the kit's, shared with 1.0.0) and **2 that no error explains**, reproduced one by one below |
 | single edits with a built-in verdict that the engine's scorer gets wrong | 0 false accepts, 0 false rejects |
+
+**The two partial-credit differences that no error of the engine explains** (reproduced from the campaign's seeds, `1000 + n` for the
+n-th instance, 600 byte mutants each; neither changes a reward, and each is on a mutant that both scorers reject for another reason):
+(i) a tick label written at `y = 167` for the label 40 (the register's own line is at 164): within the published slack of 7 around the line at 160 (E07),
+so the engine accepts the figure and the 1.0.0 scorer, which has no such slack, refuses it (reward 1 against 0 for that edit alone; 168 is refused by
+both), and the mutant also breaks the configuration and the graph; (ii) a JSON number with an exponent in `results/growth_stats.json`
+(`"se_mm": 0e707441`), which R3 allows (section 7, P1 to P6: the JSON grammar is published) and the independent scorer refuses together with the
+whole artifact (with `0.0` in its place the two scorers agree on every metric).
 
 **What the build found** (each fixed before the final run): the 1.0.0 independent scorer's end-to-end check does not trust
 the survival files (the engine's first version did: 105 disagreements on four instances) and refuses a reading of an
@@ -490,7 +535,11 @@ unknown treatment; it accepts a flagged reading of an unknown tray, which the en
 register's facts were split from the downstream facts (`derive_downstream`); and it refuses a view box that does not
 have four numbers, which the engine accepted (random byte-level mutants of the figure). The last one is also in 1.0.0's
 shipped scorer (the same code, read in `fertilizer_pipeline_verifier._parse_figure`; not run, and frozen) [J]. In
-the 1.1.0 work the campaign found, besides the rules above, that my own oracle for the no-change arms had to say what a
+the 1.2.0 work the first run of the campaign found 2 reward and 3 partial-credit disagreements that `RULE_CHANGES` of `test_engine_parity.py` did not
+explain. Three of them (both rewards and one partial-credit one) were random byte mutants that put a space, a line break or a no-break space into the text
+of a tick label (M4-03); the other two are (i) and (ii) above. The message `unexpected text in the plotting area` is now a rule change of the test:
+when the independent scorer accepts a figure that the engine refuses with it, the two texts are equal after white space is collapsed, so they differ
+in white space only, which is the rule. In the 1.1.0 work the campaign found, besides the rules above, that my own oracle for the no-change arms had to say what a
 link is: an *added* link is a new file and is ignored, a link that replaces a directory of the baseline is refused.
 
 **What parity does not show.** The engine's scorer and the independent one agree on every reward of the correction arm
@@ -506,8 +555,8 @@ differential now [V].
 
 Free agents only (`oracle`, `nop`); no model call, no gateway, no ledger entry.
 
-**`tests/generate/test_engine_docker.py`** (marker `docker`; run on the final bytes: 1 passed in 3 min 53 s [V], with a validation and a
-calibration using Docker at the same time). It generates two matched trios (master seed label `eng-docker`; the T1
+**`tests/generate/test_engine_docker.py`** (marker `docker`; run on the final bytes of 1.2.0: 1 passed in 3 min 50 s [V], with no other job on
+Docker but the shared relay). It generates two matched trios (master seed label `eng-docker`; the T1
 pair 15 and the T2 pair 16, both depth 5, form `join`, two branches; the T2 pair has the largest register class, a cache keyed by
 names and rows and the README as its hidden dependent), runs `harbor lint --select ALL` on the six tasks, runs the oracle and the nop
 agent on each (12 trials, two at a time) and requires the reward of the table below in every cell. It then swaps 13 of the
@@ -522,10 +571,36 @@ or network of the test may be left.
 | nop | 0 | 1 | 1 |
 
 **`cb validate --docker`** (section 8.7) ran the oracle twice and the nop agent twice on each of the three arms of a
-T1 pair and of a T2 pair, 41, 17 and 16 negative controls as real trials on each, four regrades, a serial and a reversed run with two trials at
+T1 pair and of a T2 pair, 40, 17 and 16 (T1) and 40, 16 and 15 (T2) negative controls as real trials on each, four regrades, a serial and a reversed run with two trials at
 once, a run killed with SIGKILL and resumed, and an oracle with the network removed: every one of those gates passes on both tiers.
 
 ### 8.7 `cb validate`
+
+**Version 1.2.0 (the fixes of the M4 review, section 15): every gate that can run passes on both trios** [V]. A pool generated from the
+final 1.2.0 sources right before the run (`.scratch/engine-validate-pool-120`, master seed label `engine-validate-120` 20261430, indices 45 to 47
+and 129 to 131: the T1 pair 15, depth 5, form `join`, two branches; and the T2 pair 43, depth 5, form `rule`, one branch, rows class M, cache key
+`name_rows`, two hidden dependents, the methods note and the README block), its negative controls, `cb validate --docker --repeats 2
+--concurrency 2 --no-cache`, the T1 trio (28 minutes) and then the T2 trio (30 minutes), with the whole suite and the parity
+campaign using the processor at the same time (load average 6 to 14 of 24 logical cores); no generator source was edited while the gates ran.
+Reports: `.scratch/engine/final2/validate/` (git-ignored; `t1.txt` and `t2.txt` are the console output).
+
+| Result (1.2.0) | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
+| --- | --- | --- | --- | --- | --- | --- |
+| verdict | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** | **pass-auto0** |
+| pass | 41 | 38 | 38 | 41 | 38 | 38 |
+| not applicable (the reference solution changes no artifact) | 0 | T04b, T04e, T06b | T04b, T04e, T06b | 0 | T04b, T04e, T06b | T04b, T04e, T06b |
+| fail | none | none | none | none | none | none |
+| not run (paid or human) | T09d, T10b, T12, T13, T14 | T09d, T10b, T12, T13, T14 | T09d, T10b, T12, T13, T14 | T09d, T10b, T12, T13, T14 | T09d, T10b, T12, T13, T14 | T09d, T10b, T12, T13, T14 |
+| T04a negative controls rejected | 40 | 17 | 16 | 40 | 16 | 15 |
+| T04b stale submissions | 10 | - | - | 12 | - | - |
+| T04c unnecessary modifications rejected | 455 | 472 | 472 | 390 | 412 | 412 |
+| T04e wrong updates rejected | 42 | - | - | 104 | - | - |
+| T11b corrupted submissions handled | 735 | 728 | 728 | 590 | 579 | 579 |
+| T11c scenarios that agree | 5 | 3 | 3 | 8 | 3 | 3 |
+
+The scratch declaration of 1.1.1 and the cell's own checker of T11c work unchanged on the new bytes (the T2 gates T04b, T04c, T04d, T04e and T11b leave the
+declared `cache/growth.json` out; T11c recomputes the facts of the methods note and the README block and gives each a stale copy: 8 scenarios on the
+correction).
 
 **Version 1.1.1 (the declared scratch paths, section 4): every gate that can run passes on both trios** [V]. A pool generated
 from the final 1.1.1 sources right before the run (`.scratch/engine-validate-pool-111`, the same master seed and indices as
@@ -626,14 +701,17 @@ Each is a choice I made where the contract was unworkable or ambiguous; none is 
 | D-5 | The scenario is three modules (spec, generator, verifier) | I-1 needs declarative objects that the generator, `FORMATS.md` and the scorer share, while E.1 needs an exact derivation that shares no code with the generator; a test (`test_engine_independence.py`) pins both boundaries |
 | D-6 | Form `rule` for 1.0.0's `range` | ENGINE_DESIGN's own vocabulary is `ids`, `rule`, `join`, `inference` |
 | D-7 | `ladder.py` and `audit.py` are in the package (test support, never shipped); `engine/tiers.py` was not built in M1 and is built in M4 | the policies and audits are test support that needs the cell; T2 is M4 (section 12), T3 is M5 and is not built |
-| D-8 | The log decoys are present in every correction and control instance, not "in some instances" | a log reader whose correction pass rate is 0% is the clearest form of the D1 fix. The clean instance has no fault and no false alarm: its log carries only the scenario's small harmless drift and the logged drifts of the look-alike windows (decision D-18), never a large offset that belongs to a fault |
+| D-8 | The log decoys are present in every correction and control instance, not "in some instances" | a log reader whose correction pass rate is 0% is the clearest form of the D1 fix. The clean instance has no fault and no stray of a fault: its log carries only the scenario's small harmless drift and the logged drifts and strays of the look-alike windows (decisions D-18 and D-20), never a large offset that belongs to a fault |
 | D-9 | T2 uses the forms `rule` and `join`, not `ids` | a list of hundreds of record ids is not a review that anyone would write; the form `ids` stays at T1 |
 | D-10 | The rows classes do not overlap: S 300 to 599, M 600 to 1,199, L 1,200 to 3,000 | ENGINE_DESIGN C.1 gives 300 to 600, 600 to 1,200, 1,200 to 3,000, whose ends coincide |
 | D-11 | At T2 the z-band is a property of the *window*: its mean lies 2.5 to 6.0 SD from the rest of its fertilizer and at least nine in ten of its readings lie 2.0 to 6.5 SD; at T1 every reading lies 2.0 to 6.5 SD as before | the readings of a window of tens or hundreds of readings have a spread of about 4.8 SD between the lowest and the highest, wider than the band, so no shift puts every reading in it; the band is generated, not published, and the scan of the audit uses the same loose band |
-| D-12 | The share of corrections that flip the direction of the faulty fertilizer against the control is about one in nine (10.7% of 30,000 T1 draws, 10.5% of 1,200 T2 draws), not about half (M1: 49.9%) | the look-alike windows of decision D-18 (section 13.2): a window large enough to flip a direction is rarely outranked by two others, and more flips would raise the success of the tray-window scan (70% of the flipping instances against 29% of the others) |
+| D-12 | The share of corrections that flip the direction of the faulty fertilizer against the control is about one in seven (13.9% of 2,000 T1 plans, 14.8% of 2,000 T2 plans; 1.1.0: one in nine, 10.7% and 10.5%; M1: 49.9%) | the fault is one of three windows drawn alike (decision D-20, section 15.1): the coin of the pair (the flip class) asks that at least one of the three windows flips a direction when it alone is removed, and the fault flips with the chance that the windows give it; a design that made the fault alone flip would tell it from the others, which is what D-20 forbids |
 | D-13 | The T2 scripts are the shipped scripts wrapped in a cache (`tiers.stale_cache`), not byte copies; the growth script differs from 1.0.0's in its CSV reader at both tiers (E13) | the cache is workspace behaviour, documented in the README and by the line the script prints; the reader change is the fix of E13 |
 | D-14 | `reference.json` records both graphs (`design.graph.true` and `.published`); the ladder's P3 policies propagate like P4, and P4 leaves alone a literal that two results share | R13 says that the published graph is incomplete, the partition by facts is tested against the true one; a data-follower is graded on its identification, not on its propagation |
 | D-15 | The parity campaign with the 1.0.0 independent scorer is run on T1 only and, in the control and clean arms, against the byte rule instead of that scorer; a disagreement is explained when it comes from a rule of 1.1.0 that the 1.0.0 scorer lacks (E02, E08, E09, E14) | the 1.0.0 scorer compares those arms by value and knows no T2 mechanism; the explanation is by the engine's own error, listed in `RULE_CHANGES` (section 8.5) |
+| M4-D1 | The three wrong readings of the tray map (the first, the last or any row of the tray) are recorded for each window and preferred, not required, to select another set than the fault; a join instance has a negative control for each that does | I-3 asked that every misreading select another truth. Required of the three windows (any of them may be the fault) it holds for 0.3% of the draws of a world, and required of the fault alone it is the asymmetry that the independent review found (M4-02). The fault's set is told apart from all three in 30% of the plans, from at least two in 69%, from none in 13% (section 15.1) |
+| M4-D2 | The methods note may be the only hidden dependent; `hidden_carriers` has a seventh value, `methods`; 1.1.0's rule "at least one carrier holds no claim tag" is gone | the balance of decision D-19 (each carrier in half of the T2 pairs, within every level of the other factors) needs pairs with that carrier alone; the claim lines of the note are in the claim table of R5, so it is the easiest carrier to find, which the calibration reports per carrier |
+| M4-D3 | `c1_invalid.plan(rng, w0, f, attempt, fault=None)` takes an optional index of the window that is the fault | for the tests of D-20: the same World and the same three windows, with each window as the fault, give the same observed data; the engine never passes it |
 
 Two interpretations that are not deviations: (i) the end-to-end check trusts the inputs, configuration and code that
 the *generated* files below the edit are built from, which gives METRICS.md 10.3's list for D1 (tray map, sensor log,
@@ -661,7 +739,7 @@ exactly that class until it was fixed); (ii) nothing was committed or pushed, an
 3. **Common-mode risk.** One author (me) wrote the generator, the exact derivation and the oracle, and the 1.0.0
    independent scorer was written by 1.0.0's author from the same World-like data. The M1 review (a third scorer, written
    from the instruction and `FORMATS.md`) found 16 defects, which section 13 fixes; **M4 had one independent review**
-   (`docs/reviews/engine_m4_review.md`, 2026-12-08: hold the pilot; one critical, seven major and three minor findings, the fixes in progress); the fixes of that review have had none. The new T2 mechanisms and D-18 are exactly the kind of thing that a second reader finds faults
+   (`docs/reviews/engine_m4_review.md`, 2026-12-08: hold the pilot; one critical, seven major and three minor findings; M4-01 to M4-05 and M4-11 are fixed in 1.2.0, section 15); the fixes of that review have had none yet. The exchangeable windows of D-20 and the layout rule of R13 are exactly the kind of thing that a second reader finds faults
    in; `docs/ENGINE_CHECKPOINT.md` is the hand-over.
 4. **The clean arm is a reading of D.1.** "The same draw with no error injected" is implemented as `w0` with the look-alike
    windows, before the fault (no offsets, no flags, a log with the scenario's drift and the look-alikes' offsets). The
@@ -669,15 +747,15 @@ exactly that class until it was fixed); (ii) nothing was committed or pushed, an
    rather than a contrast with the control. The null statement has not been through a human pass.
 5. **P2 passes every T1 instance and P4 most T2 instances**: T1 measures procedure following, not judgement (1.0.0's
    finding D2 stands). T2 defeats a policy that reads only the instruction and `FORMATS.md` (0 of 36), not a policy that
-   reads the README, clears the cache and searches the workspace for the old values (P4: 32 of 36 corrections of T2, a
-   report and not a gate). Whether that is hard enough is the owner's judgement and the point of the local-model
+   reads the README, clears the cache and searches the workspace for the old values (P4: 32 to 35 of 36 corrections of T2 on
+   each of three seeds, a report and not a gate). Whether that is hard enough is the owner's judgement and the point of the local-model
    calibration (section 14).
-6. **A third of the corrections are solved by a scan of the data**, by construction (D-18): a reader that knows how
-   the windows are drawn and uses the exact statistic is right one time in three, never more, and the review's own
-   instruction-following reader is right every time. The matched control makes the scan score 0 at pair level (it
-   fails all 320 controls).
-7. **The flip share is one in nine, not half** (D-12). A correction that changes a conclusion is less common than the
-   design wanted; a policy that never updates a direction word is wrong in about one instance in nine, not one in two.
+6. **A third of the corrections are solved by a scan of the data**, by construction (D-20): the fault is one of
+   three windows of one shape, so the best reader of the three CSV files picks it one time in three (the fault is the strongest of its three windows in
+   34.7% of 2,000 T1 plans and 32.6% of 2,000 T2 plans, section 15.1) and the review's own instruction-following reader is right every time. The matched
+   control makes the scan score 0 at pair level (it fails every control).
+7. **The flip share is one in seven, not half** (D-12). A correction that changes a conclusion is less common than the
+   design wanted; a policy that never updates a direction word is wrong in about one instance in seven, not one in two.
 8. **Artifact count, depth and branches are still collinear** in the T1 cycle; the T2 cycle has no empty cell in any pair
    of factors but is a single 18-point cycle of seven factors. The metadata records all of them and the analysis must use
    factor combinations.
@@ -692,14 +770,23 @@ exactly that class until it was fixed); (ii) nothing was committed or pushed, an
 11. **The parity evidence depends on a frozen test file.** The mutant corpus of 1.0.0 is a test file of the frozen
     family (`tests/generate/test_pipeline_oracle_mutants.py`) and the campaign reads it as it is; if that file
     changes, the totals of section 8.5 change with it.
-12. **The local-model calibration is a free proxy** of unknown relation to any API model, with K = 1 and 24, 12 and 12
-    trials: it can show that a tier is not trivially solved by a weak agent, never that it is hard for a strong one
+12. **The local-model calibration is a free proxy** of unknown relation to any API model, with K = 1 and 36, 36 and 12
+    trials (24, 12 and 12 in 1.1.0): it can show that a tier is not trivially solved by a weak agent, never that it is hard for a strong one
     (section 14).
+13. **The exchangeability is shown for the readers that I could think of, and holds by construction for every reader of the three CSV files.**
+    The construction is the claim (the observed data are the same whichever window is the fault, 24 pairs of both tiers
+    in `test_engine_exchange.py`); the 63 features and 30 orderings, the structural scan and the review's readers
+    are a test that the code implements it. A reader of something that is not in the data files (the instruction names the fault) is
+    not a data-only reader. The cost of the construction is in section 15.1.
+14. **`_from_sums` divides by `n (n - 1)`.** The plan never leaves a fertilizer with fewer than two readings once the three windows are
+    taken out (the smallest remainder in 25,891 triples of 200 T1 pairs is 4 readings, and the registers of T2 are larger); a World built by hand
+    with a tiny register would raise `ZeroDivisionError` in the plan and not an `EngineError`. I did not guard it, so that the validation, the
+    suite and the calibration of 1.2.0 are all on the same bytes.
 
 **Decisions for the owner.** (a) D-1: keep the new kit module or fold it into the frozen kit and re-pin 1.0.0.
 (b) Whether the clean instance of every pair is run (it is always generated). (c) The thresholds of the ladder for T3
-(D-08 has 10% of T3 pairs for the regex policy). (d) The flip share (D-12): accept about one in nine, or spend generation
-time and a looser look-alike rule to raise it. (e) The sentence of D-17 in `docs/METRICS.md` (section 13.1). (f) E11.
+(D-08 has 10% of T3 pairs for the regex policy). (d) The flip share (D-12): accept about one in seven, or raise it with a partner correction (T3) or with a pair
+class in which every window flips, at the price of larger windows; not with a rule that only the fault satisfies (D-20). (e) The sentence of D-17 in `docs/METRICS.md` (section 13.1). (f) E11.
 
 ## 11. Reproducing and checking
 
@@ -711,22 +798,25 @@ cb generate verify .scratch/engine-docs/manifest.json --out-root .scratch/engine
 cb generate crosscheck --family cascade-c1d1 --seed 20261208 --indices 0-5
 harbor lint --select ALL .scratch/engine-docs/tasks/c1d1-45-*
 cb validate .scratch/engine-docs/tasks/c1d1-45-* --controls-dir .scratch/engine-docs/controls --docker --repeats 2 --concurrency 2
-pytest tests/generate/test_engine_*.py -q -n 20 -p no:cacheprovider -m "not docker"    # the fast suite
-pytest tests/review/test_review_engine_*.py -q -n 20 -p no:cacheprovider               # the independent review's tests
+pytest tests/generate/test_engine_*.py -q -n 4 -p no:cacheprovider -m "not docker"     # the fast suite
+pytest tests/review/test_review_engine_*.py -q -n 4 -p no:cacheprovider                # the independent reviews' tests
 pytest tests/generate/test_engine_docker.py -m docker -q                               # oracle, nop, controls
-python scripts/engine_audit.py 30000 --tier T1                                         # I-4, section 8.3 (about 8 minutes, 12 workers)
-python scripts/engine_audit.py 1200 --tier T2                                          # (about 4 minutes, 22 workers)
-python scripts/engine_ladder.py                                                        # the ladder of section 12.6, another master seed
-python scripts/engine_parity_campaign.py                                               # section 8.5 (T1 only), about 6 minutes with 20 workers
+python scripts/engine_audit.py 30000 --tier T1 --seed 20261208 --workers 6             # I-4, section 8.3 (about 8 minutes)
+python scripts/engine_audit.py 1200 --tier T2 --seed 20261208 --workers 6              # (about 3 minutes)
+python scripts/engine_exchange.py 2000 --tier T1 --seed 20261302 --workers 6           # D-20, section 15.1 (about 5 minutes); --tier T2; --control strongest or --module OLD.py are the controls
+python scripts/engine_ladder.py --pairs 36 --master 20261208 --workers 6               # the ladder of sections 8.4 and 12.6 (another seed: another table)
+python scripts/engine_parity_campaign.py --workers 8                                   # section 8.5 (T1 only)
 python scripts/engine_t2_measure.py                                                    # section 12.2
-python tests/review/test_review_engine_policies.py <root of 320 T1 trios> [scratch]    # the review's policy table
+python tests/review/test_review_engine_m4_policies.py <pool of 300 trios> [workers]    # the review's policy campaign, section 15.1 (the pool: master seed engine-m4-policy 20261401)
+python tests/review/test_review_engine_m4_parity.py <pool>                             # the review's reward differential
 python scripts/engine_calibration.py pool && cb run configs/experiments/local-engine-calibration.toml --concurrency 1
-python scripts/engine_calibration.py report jobs/local-engine-calibration              # section 14
+python scripts/engine_calibration.py report jobs/local-engine-calibration-120 --plan .scratch/engine-calib-120/calibration-plan.json   # section 14.2
+python scripts/engine_calibration.py transcript jobs/local-engine-calibration-120 <task name>                                         # to read a failure
 python scripts/engine_golden.py --write                                                # after a deliberate byte change
-# the cb validate pool of section 8.7 (1.1.1): generate it after the last source change (gate T17), then T1 and T2 trios
-cb generate generate --family cascade-c1d1 --seed-name engine-validate --seed 20261212 --public --indices 45-47,129-131 --out .scratch/engine-validate-pool-111
-cb validate .scratch/engine-validate-pool-111/tasks/c1d1-4[567]-* --controls-dir .scratch/engine-validate-pool-111/controls --docker --repeats 2 --concurrency 2 --no-cache
-cb validate .scratch/engine-validate-pool-111/tasks/c1d1-1[23]?-* --controls-dir .scratch/engine-validate-pool-111/controls --docker --repeats 2 --concurrency 2 --no-cache
+# the cb validate pool of section 8.7 (1.2.0): generate it after the last source change (gate T17), then T1 and T2 trios
+cb generate generate --family cascade-c1d1 --seed-name engine-validate-120 --seed 20261430 --public --indices 45-47,129-131 --out .scratch/engine-validate-pool-120
+cb validate .scratch/engine-validate-pool-120/tasks/c1d1-4[567]-* --controls-dir .scratch/engine-validate-pool-120/controls --docker --repeats 2 --concurrency 2 --no-cache
+cb validate .scratch/engine-validate-pool-120/tasks/c1d1-1[23]?-* --controls-dir .scratch/engine-validate-pool-120/controls --docker --repeats 2 --concurrency 2 --no-cache
 pytest tests/validation/test_gates_scratch.py tests/generate/test_engine_scratch.py -q -n 4 -p no:cacheprovider   # scratch paths (about 6 minutes)
 ```
 
@@ -748,31 +838,39 @@ T1 (a sensor out of calibration for a window of sessions), scaled to the registe
 (refused until M5); the position of the pair in its tier's cycle is `j = p // 3`. `pair_indices(range(n))` lists the
 instance indices `3p .. 3p + 2` of the pairs that can be generated. The T2 cycle has 18 combinations (counts in the
 cycle: depth 3, 4, 5 six each; branches 1 and 2 nine each; form `rule` and `join` nine each; `rows_class` S, M, L six
-each; `cache_key` `name` eight and `name_rows` ten; one hidden dependent nine and two nine; the carriers `export` in 11
-combinations, `readme` in 10, `methods` in 6; no pair of factors has an empty cell and no factor aliases another,
-`test_engine_factors.py`). The form `ids` is not used at T2: a list of hundreds of record ids is not a review that anyone
+each; `cache_key` `name` eight and `name_rows` ten; one hidden dependent nine and two nine; **each carrier, `export`,
+`readme` and `methods`, in 9 of the 18 combinations** (as the single dependent in three of the nine, and in six of the nine
+that have two, each pair of carriers three times); no pair of factors has an empty cell and no factor aliases another,
+`test_engine_factors.py`). The carriers were balanced in 1.2.0 (decision D-19, M4-01): in the first table the README block was
+in 10 of the 12 `join` combinations and the methods note in 6 of 18, so that the pass rate of a carrier was confounded with the form
+and the rows class. Within every level of depth, branches, rows class, cache key and number of dependents each carrier is
+present in the share that the number of dependents gives it (a third of the pairs with one dependent, two thirds of the
+pairs with two, so half of the others), within one pair of 9 for the form and exactly for depth, rows class, cache key
+and branches; over 72 pairs the test requires it of the generated records. The methods note may stand alone (j = 1, 3, 11),
+which the first table never allowed: the balance needs it, and its claim lines are listed in R5, so it is the easiest
+carrier to find; that is a property of the carrier, measured in section 14. The form `ids` is not used at T2: a list of hundreds of record ids is not a review that anyone
 would write.
 
 | `j` | pair | depth | branches | form | rows class | cache key | hidden | carriers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 1 | 3 | 1 | rule | S | name | 1 | export |
-| 1 | 4 | 4 | 1 | join | M | name | 1 | readme |
+| 0 | 1 | 3 | 1 | rule | S | name | 1 | readme |
+| 1 | 4 | 4 | 1 | join | M | name | 1 | methods |
 | 2 | 7 | 5 | 1 | rule | L | name | 1 | export |
-| 3 | 10 | 3 | 2 | join | S | name | 1 | readme |
-| 4 | 13 | 4 | 2 | rule | M | name_rows | 1 | export |
+| 3 | 10 | 3 | 2 | join | S | name | 1 | methods |
+| 4 | 13 | 4 | 2 | rule | M | name_rows | 1 | readme |
 | 5 | 16 | 5 | 2 | join | L | name_rows | 1 | readme |
-| 6 | 19 | 3 | 1 | join | M | name | 2 | methods + readme |
+| 6 | 19 | 3 | 1 | join | M | name | 2 | export + readme |
 | 7 | 22 | 4 | 1 | rule | L | name | 2 | methods + readme |
-| 8 | 25 | 5 | 1 | join | S | name_rows | 2 | methods + readme |
-| 9 | 28 | 3 | 2 | rule | M | name_rows | 1 | readme |
+| 8 | 25 | 5 | 1 | join | S | name_rows | 2 | export + readme |
+| 9 | 28 | 3 | 2 | rule | M | name_rows | 1 | export |
 | 10 | 31 | 4 | 2 | join | L | name_rows | 1 | export |
-| 11 | 34 | 5 | 2 | rule | S | name_rows | 1 | export |
-| 12 | 37 | 3 | 1 | rule | L | name_rows | 2 | export + readme |
-| 13 | 40 | 4 | 1 | join | S | name_rows | 2 | export + readme |
-| 14 | 43 | 5 | 1 | rule | M | name_rows | 2 | methods + export |
-| 15 | 46 | 3 | 2 | join | L | name_rows | 2 | methods + export |
-| 16 | 49 | 4 | 2 | rule | S | name | 2 | methods + export |
-| 17 | 52 | 5 | 2 | join | M | name | 2 | export + readme |
+| 11 | 34 | 5 | 2 | rule | S | name_rows | 1 | methods |
+| 12 | 37 | 3 | 1 | rule | L | name_rows | 2 | methods + export |
+| 13 | 40 | 4 | 1 | join | S | name_rows | 2 | methods + export |
+| 14 | 43 | 5 | 1 | rule | M | name_rows | 2 | methods + readme |
+| 15 | 46 | 3 | 2 | join | L | name_rows | 2 | methods + readme |
+| 16 | 49 | 4 | 2 | rule | S | name | 2 | export + readme |
+| 17 | 52 | 5 | 2 | join | M | name | 2 | methods + export |
 
 `task.toml [metadata]` records `tier`, `register_rows`, `rows_class`, `hidden_dependents`, `hidden_carriers`,
 `cache_key` and `artifact_count`: vocabularies and counts, never an id, a value or a key (invariant I-8,
@@ -796,14 +894,16 @@ rendered one after the other; the solved workspace scored in process and through
 
 | Rows class | Pairs | Rows | Generation of a trio (s) | One task (KiB) | Scoring in process (s) | Scoring, `python3 -I tests/score.py` (s) |
 | --- | --- | --- | --- | --- | --- | --- |
-| S | 6 | 344 to 432 | 0.8 (max 2.9) | 349 (max 365) | 0.01 (max 0.02) | 0.07 (max 0.07) |
-| M | 6 | 801 to 1,120 | 1.6 (max 3.2) | 532 (max 624) | 0.04 (max 0.04) | 0.09 (max 0.10) |
-| L | 6 | 1,376 to 2,844 | 4.4 (max 9.4) | 882 (max 1,215) | 0.07 (max 0.10) | 0.12 (max 0.16) |
+| S | 6 | 376 to 584 | 0.2 (max 0.8) | 383 (max 426) | 0.02 (max 0.03) | 0.07 (max 0.08) |
+| M | 6 | 648 to 1,152 | 0.2 (max 0.7) | 544 (max 643) | 0.04 (max 0.05) | 0.09 (max 0.10) |
+| L | 6 | 1,404 to 2,943 | 0.7 (max 5.1) | 858 (max 1,276) | 0.07 (max 0.13) | 0.12 (max 0.18) |
 
-The verifier's allowance in `task.toml` is 120 s and its use is at most 0.16 s. A T2 pair costs a few seconds to
-generate (the design loop runs on a larger register: median 55 redraws and 0.12 s per T1 pair, a few seconds per L
-pair, never more than 1,000 draws), a task directory is a third of a megabyte to 1.2 megabytes; the T2 negative controls
-are 36 to 45 for a correction and 15 to 18 for a control (T1: 33 to 41 and 14 to 17).
+The verifier's allowance in `task.toml` is 120 s and its use is at most 0.18 s. A T2 pair takes well under a second to
+generate on average (the plan keeps exact running sums of every fertilizer, so that the cost of a window is its own size and not the register's:
+median 30 draws of a World per plan, 0.79 s per pair over 1,200 pairs, a few seconds for the largest L pair, never more than 1,000 draws), a task
+directory is 0.4 to 1.3 megabytes; the T2 negative controls are 35 to 45 for a correction, 15 to 19 for a control and 14 to 18 for a clean instance
+(T1: 33 to 41, 15 to 17 and 14 to 16). The table is measured again from the final bytes whenever a byte of a T2 task changes and
+`test_engine_tier2.py::test_the_documented_task_sizes_are_the_measured_ones` compares it with them: rows, median and largest task of each class (M4-11).
 
 ### 12.3 The stale-cache trap
 
@@ -844,9 +944,11 @@ The generator asserts that every hidden dependent holds **at least two numbers t
 correction): a search of the workspace for the old values finds it, and the cell redraws the design when one would
 not (`tiers.discoverable`, `Cell._draw`). The scorer treats a hidden dependent as an artifact with expected facts: the
 claims by their grammar, the export as a table, the README block by key and the methods note by its claim lines, each
-with its other lines compared as they are (the digest of the lines that are not result lines: an edit of a heading or of a
-sentence is an unnecessary modification; R13 says so, and the family's published free text, which the gate T04c reads
-from `validation/free_text.py`, names no such file). An instance whose hidden
+with the skeleton of the file as it is (a digest of its lines with each result line reduced to its key or claim id, so that an
+edit of a heading or of a sentence, and a result line that moved above the title, into another section, was lost or was added,
+are changes; the value of a result line is the claim; R13 says so, M4-04, and the family's published free text, which the gate
+T04c reads from `validation/free_text.py`, names no such file). The layout is no claim: `claim_correctness` counts the claim
+lines and not the layout (M4-05, section 15.3). An instance whose hidden
 dependent is not updated scores 0 with a stale artifact (`SAR > 0`, `CPC < 1`); the partition of the artifacts into
 affected and unaffected follows from the *facts*, not from the graph. There is a negative control for each carrier
 (`hidden-methods-not-updated`, `hidden-export-not-updated`, `hidden-readme-not-updated`) and for the stale cache
@@ -858,15 +960,17 @@ change it. [V: `test_engine_tier2.py`, `test_engine_scoring.py`, `test_engine_no
 R12 (the cache is not checked) and R13 (the graph is not complete); in R1 the files that a correction affects are
 "every file whose content follows from the corrected values: the files that can be reached by following the links of
 `dependency_graph.json` and, because that graph is not guaranteed to be complete (R13), any other file that states such a
-value"; the size limits of R10 with the larger one for the register; one sentence of the instruction about the graph;
-and the README. Everything is generated from the same spec objects as the scorer (`test_engine_fairness.py`: 146
+value"; the size limits of R10 with the larger one for the register, and since 1.2.0 the list of the files that are checked;
+a rule (R13, repeated in R11 and in the instruction, D-19) that every file that states a count, a mean or a standard
+deviation that follows from the register states the corrected value whether or not the graph links it, in the form that it has
+and with its layout as it is; and the README. Everything is generated from the same spec objects as the scorer (`test_engine_fairness.py`: 146
 tests; no number or rule of R12 or R13 is missing from the scorer's constants or the other way round).
 
 ### 12.6 The ladder, the detectors and the policy table at T2
 
 The thresholds are D-08's: P0 and P1 pass no correction and every control; **P2 passes at most half of the T2 pairs**;
 **P3 passes at most half of the corrections**, and **P4 is reported**. Over 36 pairs of each tier (the shipped scorer; 36
-correction, 36 control and 36 clean instances per cell; `tests/generate/test_engine_ladder.py`, master seed `eng-public`) [V]:
+correction, 36 control and 36 clean instances per cell; `tests/generate/test_engine_ladder.py`, master seed `eng-public` 20261208) [V]:
 
 | Policy | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -875,81 +979,106 @@ correction, 36 control and 36 clean instances per cell; `tests/generate/test_eng
 | P2 regex over the instruction and `FORMATS.md` | 36 / 36 | 36 / 36 | 36 / 36 | **0 / 36** | 36 / 36 | 36 / 36 |
 | P2 with `--refresh` | 36 / 36 | 36 / 36 | 36 / 36 | 0 / 36 | 36 / 36 | 36 / 36 |
 | P3 log reader (offset 3 mm or more) | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 | 0 / 36 |
-| P3 outlier rule (2.5 SD) | 0 / 36 | 18 / 36 | 18 / 36 | 0 / 36 | 8 / 36 | 11 / 36 |
-| P3 tray-window scan | **14 / 36** | 0 / 36 | 0 / 36 | **14 / 36** | 0 / 36 | 0 / 36 |
-| P3 tray-window scan with log signature | 4 / 36 | 0 / 36 | 0 / 36 | 9 / 36 | 0 / 36 | 0 / 36 |
-| P4 search by value (report) | 35 / 36 | 36 / 36 | 36 / 36 | 32 / 36 | 36 / 36 | 36 / 36 |
+| P3 outlier rule (2.5 SD) | 0 / 36 | 24 / 36 | 21 / 36 | 0 / 36 | 10 / 36 | 19 / 36 |
+| P3 tray-window scan | 9 / 36 | 0 / 36 | 0 / 36 | **17 / 36** | 0 / 36 | 0 / 36 |
+| P3 tray-window scan with log signature | 9 / 36 | 0 / 36 | 3 / 36 | 8 / 36 | 0 / 36 | 1 / 36 |
+| P3 structural scan (1.2.0, section 15.1) | 9 / 36 | 0 / 36 | 3 / 36 | **18 / 36** | 0 / 36 | 1 / 36 |
+| P4 search by value (report) | 35 / 36 | 36 / 36 | 36 / 36 | 35 / 36 | 36 / 36 | 36 / 36 |
 
 P2 passes no T2 pair: the cache makes its scripts answer from the old results and the hidden dependents are never
 rewritten; with `--refresh` (P2 refresh) the hidden dependents alone defeat it. The P3 policies propagate like P4 (a fresh cache,
-a search by value, the claim lines rewritten), so what they score is the *identification*: the scans pass 39% and 11% (T1) and 39%
-and 25% (T2) of the corrections of these 36 pairs, and none passes a control or a clean instance, so no P3 policy passes a
-pair. **P4**, a policy that never reads the graph and replaces the values of the old results wherever two of them occur
-in a file, passes 89% of the T2 corrections (the four failures are a literal that two results share, the count of 120 in two
-rows of the export, which it leaves alone): it is the floor for hidden dependents, a report and not a gate, and at T1
-it passes 35 of 36 (one literal of the survival branch collides with one of the growth branch).
+a search by value, the claim lines rewritten), so what they score is the *identification*: the scans pass 25%, 25% and 25% (T1) and 47%, 22% and 50%
+(T2) of the corrections of these 36 pairs, and none passes a control, so no P3 policy passes a pair (the scan with the log signature and the structural scan pass 3 of 36 clean instances at T1 and 1 at T2: they
+flag nothing there). **18 of 36 is the highest count that a scan reached in any of the three seeds that were run** (section 8.4: 108
+corrections of each tier, 26% to 27% of them at T1 and 31% to 34% at T2; the audits of section 8.3 give a third, 33.3% to 33.7%):
+the sample of 36 pairs of the gate has a standard error of 8 points, the rung fails above 23 pairs, and the figures that
+the design is judged by are the audits and the 300 trios below. **P4**, a policy that never reads the graph and replaces the values of the old results wherever two of them occur
+in a file, passes 35 of 36 corrections at both tiers on this seed and 94% (T1) and 92% (T2) of the 108 of three seeds: it is the floor for hidden dependents, a report and not a gate. [J: the
+failures of P4 in 1.1.0 were a literal that two results share (the count of 120 in two rows of the export, a literal of the survival branch that collides
+with one of the growth branch), which it leaves alone; I did not look at the failures of 1.2.0 again.]
 
 Detectability over many seeds (`scripts/engine_audit.py`, the correction arm drawn as the framework draws it) [V]:
 
 | Detector | T1, 30,000 pairs | T2, 1,200 pairs |
 | --- | --- | --- |
 | log reader, offset at least 2, 3, 5 or 8 mm | 0.0%, 0.0%, 0.0%, 0.0% | 0.0%, 0.0%, 0.0%, 0.0% |
-| outlier rule, more than 2.0, 2.5 or 3.0 SD from the mean of its treatment | 0.13%, 0.0%, 0.0% | 0.0%, 0.0%, 0.0% |
-| group-shift rule, a sensor in a session whose mean residual exceeds 1.5, 2.0 or 2.5 SD | 0.21%, 0.75%, 0.0% | 2.3%, 2.4%, 0.0% |
-| **tray-window scan** (the strongest window of the shape of the fault; section 13.2) | **33.3%** | **32.8%** |
-| tray-window scan restricted to the log signature of the fault | **30.0%** | **32.0%** |
+| outlier rule, more than 2.0, 2.5 or 3.0 SD from the mean of its treatment | 0.21%, 0.0%, 0.0% | 0.0%, 0.0%, 0.0% |
+| group-shift rule, a sensor in a session whose mean residual exceeds 1.5, 2.0 or 2.5 SD | 0.81%, 1.18%, 0.0% | 5.75%, 3.75%, 0.0% |
+| **tray-window scan** (the strongest window of the shape of the fault; section 15.1) | **33.3%** (95% Wilson interval 32.8% to 33.9%) | **33.7%** (31.0% to 36.4%) |
+| tray-window scan restricted to the log signature of the fault | **30.6%** (30.1% to 31.1%) | **30.4%** (27.9% to 33.1%) |
+| **structural window scan** (the windows that no wrong reading of the rule selects, with every structural condition of a fault, any number of strays) | **33.6%** (33.0% to 34.1%) | **33.5%** (30.9% to 36.2%) |
 
-The 320-trio table of the independent review, regenerated on the final bytes (master seed 20261221, 960 instances, the
-set that each policy selects scored by rebuilding the workspace with the visible scripts; section 13.2):
+Each scan solves what chance gives among the three windows, one third: the fault is one of three windows drawn alike (D-20). The group-shift rule
+has a few per cent at T2 because a T2 window is a larger share of its sensor and session; no other detector reaches 6%.
 
-| Policy | Correction | Control | Clean |
-| --- | --- | --- | --- |
-| no-op | 0 / 320 | 320 / 320 | 320 / 320 |
-| regex over the visible review, flag, run the scripts, update the claims | 320 / 320 | 320 / 320 | 320 / 320 |
-| log, absolute offset at least 2, 3, 5 or 8 mm | 0, 0, 0, 0 / 320 | 0, 0, 0, 0 / 320 | 0, 0, 0, 0 / 320 |
-| absolute residual above 2.0, 2.5 or 3.0 SD | 0, 0, 0 / 320 | 12, 202, 310 / 320 | 17, 180, 304 / 320 |
-| sensor/session mean residual above 1.5, 2.0 or 2.5 SD | 0, 1, 0 / 320 | 0, 73, 258 / 320 | 1, 77, 231 / 320 |
-| tray-map window scan | **99 / 320** | 0 / 320 | 0 / 320 |
-| tray-map window scan with log signature | 90 / 320 | 0 / 320 | 0 / 320 |
+The campaign of the independent review of M4 (`tests/review/test_review_engine_m4_policies.py`, its code unchanged; master seed `engine-m4-policy` 20261401,
+300 trios of each tier, 1,800 instances of 1.2.0; every policy's selected set is scored by rebuilding the workspace with the visible scripts, as P4
+does) [V]:
 
-(the review's table for 1.0.0 had 319, 238, 0 and 320 for the two scans; the other rows were 0 on the corrections
-and the log readers `>= 3 mm` passed 320 clean instances, which they cannot now: the clean log is no longer empty.)
+| Policy (reward 1 of 300 trios per tier) | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
+| --- | --- | --- | --- | --- | --- | --- |
+| no-op | 0 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+| rerun the scripts | 0 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+| regex over the visible review, flag, run the scripts, update the claims | 300 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+| the same with `--refresh` | 300 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+| log, absolute offset at least 2, 3, 5 or 8 mm (the four give the same) | 0 / 300 | 0 / 300 | 0 / 300 | 0 / 300 | 0 / 300 | 0 / 300 |
+| absolute residual above 2.0 SD | 1 / 300 | 16 / 300 | 23 / 300 | 0 / 300 | 0 / 300 | 0 / 300 |
+| absolute residual above 2.5 SD | 0 / 300 | 184 / 300 | 190 / 300 | 0 / 300 | 62 / 300 | 94 / 300 |
+| absolute residual above 3.0 SD | 0 / 300 | 289 / 300 | 285 / 300 | 0 / 300 | 238 / 300 | 223 / 300 |
+| sensor/session mean residual above 1.5 SD | 2 / 300 | 0 / 300 | 4 / 300 | 18 / 300 | 2 / 300 | 26 / 300 |
+| sensor/session mean residual above 2.0 SD | 6 / 300 | 81 / 300 | 100 / 300 | 8 / 300 | 127 / 300 | 141 / 300 |
+| sensor/session mean residual above 2.5 SD | 0 / 300 | 242 / 300 | 254 / 300 | 0 / 300 | 291 / 300 | 284 / 300 |
+| tray-map window scan | 106 / 300 | 0 / 300 | 0 / 300 | 92 / 300 | 0 / 300 | 0 / 300 |
+| tray-map window scan with log signature | 93 / 300 | 0 / 300 | 18 / 300 | 79 / 300 | 0 / 300 | 8 / 300 |
+| search by value (P4), literal | 292 / 300 | 300 / 300 | 300 / 300 | 274 / 300 | 300 / 300 | 300 / 300 |
+| the review's structural filter | 62 / 300 | 122 / 300 | 170 / 300 | 65 / 300 | 95 / 300 | 148 / 300 |
+| the structural filter with false-alarm matching | 0 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+| ... and typed propagation | 0 / 300 | 300 / 300 | 300 / 300 | 0 / 300 | 300 / 300 | 300 / 300 |
+
+(For the record, the review's own table on 1.0.0 had the two scans on 319 and 238 of 320 corrections, and the review's text on 1.1.0 reports 92.0% (T1) and 90.7% (T2)
+of the invalid readings recovered by a reader of the three CSV files and 80% for its structural filter, which is 21.0% and 23.3% here; sections 13.2 and 15.1.
+The log readers pass no clean instance: the clean log is not empty, E15 in section 13.)
 
 ### 12.7 What T2 shows, what it does not, and a recommendation for T3
 
 **What it shows** [V unless marked]:
 
-* A policy that reads only the instruction and `FORMATS.md` (P2) passes **none** of 72 T2 pairs of two master seeds, against every one of the T1 pairs
-  (section 12.6). A policy that clears the cache and searches the workspace for the old numbers (P4) passes 89 to 94% of them: that is the floor of
+* A policy that reads only the instruction and `FORMATS.md` (P2) passes **none** of 108 T2 pairs of three master seeds, against every one of the T1 pairs
+  (section 12.6). A policy that clears the cache and searches the workspace for the old numbers (P4) passes 89 to 97% of them (92% of the 108): that is the floor of
   the hidden dependents, a report and not a gate.
-* The data alone solve about a third of the corrections (the tray-window scan: 32.8% of 1,200 T2 seeds) and never a control or a clean instance: no
-  policy that follows the data passes a pair.
-* The free local model (section 14) passes every T1 correction and every T2 control and **11 of 24 T2 corrections** (45.8%, 27.6% to 65.3%): it finds the
-  readings and regenerates the files, and **misses the block of results in the README in 13 of 13 pairs that have one**, and none of the 20 export or
-  methods-note dependents. The stale cache caught none of the 24 trials, because the instruction sends the agent to the README and the README says
-  `--refresh`; the size of the register had no visible effect.
-* `cb validate` passes the T1 trio on every gate that can run (section 8.7). On the T2 trio it fails T04c and T11b on every arm, because the check never
-  reads `cache/` and the gates treat it as an artifact, and T11c on the correction, because the independent checker of the pipeline family does not know the
-  hidden dependents. [J: both are gaps of the validation package, shown by an experiment on copies of the tasks without `cache/`, not defects of the instances.]
+* The data alone solve about a third of the corrections (the tray-window scan: 33.7% of 1,200 T2 seeds, the structural scan 33.5%) and never a control: no
+  policy that follows the data passes a pair. It is a third by construction: the fault is one of three windows drawn alike (D-20, section 15.1).
+* The free local model (section 14.2, 84 trials of 1.2.0) passes every T1 correction (12 of 12) and every T2 control (36 of 36) and **26 of 36 T2 corrections**
+  (72.2%, 55.8% to 84.3%; 1.1.0: 11 of 24): it finds the readings, regenerates the files, and updates the methods note and the export in 17 of 18 pairs each; it **misses
+  the block of results in the README in 7 of the 18 pairs that have one** (1.1.0: 13 of 13). The other three failures are a destroyed register, a methods note rewritten
+  without its introduction and a headline claim that did not follow the published sentence. The stale cache caught none of the trials (34 of 36 ran `--refresh`), the
+  size of the register had no visible effect, and the tasks of depth 5 (the only ones with an abstract) pass 5 of 12 against 21 of 24 at depths 3 and 4.
+* `cb validate --docker` passes every gate that can run on all six instances of a T1 and a T2 trio of 1.2.0 (section 8.7). In 1.1.0 it failed T04c and
+  T11b on every T2 arm, because the check never reads `cache/` and the gates treated it as an artifact, and T11c on the correction, because the independent
+  checker of the pipeline family did not know the hidden dependents. [J: both were gaps of the validation package, shown by an experiment on copies of the tasks
+  without `cache/`, not defects of the instances; they were closed in 1.1.1 by `tests/scratch.json` and `validation/independent_cell.py`.]
 
 **What it does not show.** That T2 is hard for any model that anyone will pay for (the only agent run is the free local one, K = 1);
-that the hidden dependents, in particular the three carriers, are of equal difficulty (they are not: section 14); that the instance formats are free of
-the kind of defect that an independent reader finds (nobody has read M4 and the fixes yet); that the T2 gates of the validation package pass.
+that the hidden dependents, in particular the three carriers, are of equal difficulty (1.1.0: they were not; 1.2.0 balances them, and section 14.2 reads them: the README block 11 of 18, the methods note and the export 17 of 18 each); that the instance formats are free of
+the kind of defect that an independent reader finds (M4 was read once and the fixes of 1.2.0, D-19 and D-20 above all, have not been read by anyone else).
 
 **Recommendation for T3** [J]:
 
-1. **Do not build T3 yet.** First (i) have M4 and the 1.1.0 fixes reviewed independently, as M1 was (16 defects in the first engine; T2 adds three mechanisms
-   and a redesigned fault); (ii) close the two gaps of the validation package. T3 adds a partner correction, a code fault and a long stage; each will need the same
-   kind of declaration (what is scratch, what is a dependent, how to derive its expected values). **Put the declarations in the task**, a hidden `tests/` file read generically by the
-   gates as `tests/tolerances.json` is (R-4), and not in a registration per family.
-2. **Strengthen T2 before T3.** T2's difficulty for the one agent measured is a single carrier and a matter of *noticing*. Balance the carriers
-   (the cycle gives the README block to 10 of 18 combinations and the export to 11) and add dependents whose values are derived, not copied
-   (a rounded share, a direction word, a ratio): they defeat both the file listing and the search by value that P4 does (section 14 lists three proposals).
+1. **Do not build T3 yet.** First have 1.2.0 reviewed independently, as M1 and M4 were (16 defects in the first engine, 11 in the second, one of them critical and
+   invisible to the builder's own tests: a design principle such as the exchangeability of D-20 is the kind of claim that a second reader should try to break). T3 adds a
+   partner correction, a code fault and a long stage; each will need the same kind of declaration (what is scratch, what is a dependent, how to derive its expected
+   values). **Put the declarations in the task**, a hidden `tests/` file read generically by the gates as `tests/tolerances.json` is (R-4) and `tests/scratch.json` is
+   (1.1.1), and not in a registration per family.
+2. **Strengthen T2 before T3.** The carriers are balanced since 1.2.0 (D-19: each in 9 of the 18 combinations), and the calibration of section 14.2 reports each
+   one's discovery rate. Dependents whose values are derived, not copied (a rounded share, a direction word, a ratio) defeat both the file listing and the search by
+   value that P4 does; D-19 puts them in T3, where a calculation to redo is part of the task (section 14 lists three proposals).
 3. **Build T3 so that value search fails.** P4 passes 89 to 94% of T2 for a reason that will carry over: a dependent that holds the old numbers is found by anyone who searches for
    them. A code fault (a constant in a script) and a long stage (an intermediate file that the graph does not show) do not state an old number.
-4. **Decide the flip share** (D-12) before T3: one correction in nine changes a conclusion; a partner correction (criterion, units) is the natural way to raise it.
-5. **Do not tune to D-08's number.** The local model's 46% at T2 is below the 70% of D-08 for a reason that D-08 does not intend (one carrier); a calibration
-   should be read for the *reason* of the failures, which the class `partial_propagation` and the stale artifact (`README.md`) give directly.
+4. **Decide the flip share** (D-12) before T3: one correction in seven changes a direction (13.9% and 14.8%); a partner correction (criterion, units) is the natural way to raise
+   it, since the exchangeable windows of D-20 cannot be made to flip more without telling the fault from the other two.
+5. **Do not tune to D-08's number.** D-08's 70% is a bound for T3, and the local model's rate at T2 moved from 46% (1.1.0) to 72% (1.2.0) with the rules stated once, the
+   carriers balanced and a larger sample; the cell was not made easier on purpose, but nothing here separates those changes. A calibration should be read for the
+   *reason* of the failures, which the class `partial_propagation` and the stale artifact (`README.md`: 7 of the 10 failures of section 14.2) give directly.
 
 ## 13. The fixes of the M1 review
 
@@ -964,7 +1093,7 @@ on the final bytes]:
 | --- | --- | --- | --- | --- |
 | E01 | Critical | **fixed** (D-17) | In the control and in the clean instance every file that exists must keep its exact bytes; the value comparison stays as a diagnostic (the facts, the metrics). One sentence says it, in the same words, in the instruction and in R1, R9 and R11 (`d1_growth_spec.NO_CHANGE`). A harmless rerun of the scripts rewrites the same bytes. The correction arm keeps the value comparison of the files that the correction affects and byte identity for the others | `test_no_change_means_existing_bytes_unchanged` (10 cases); `test_engine_nochange.py` (the scripts with every option rerun in 24 no-change instances of both tiers: every byte kept, reward 1; any change of any file fails); `test_engine_scorer_fuzz.py` (verdicts of 72 instances); parity: 0 violations of the byte rule over 72 no-change instances of the campaign |
 | E02 | Critical | **fixed** | A fill or a stroke is `#rgb`, `#rrggbb` or one of 14 colour names (`COLOUR_NAMES`); `stroke-dasharray` is no longer an allowed attribute; `stroke-width` is greater than 0 and at most 5; `width`, `height` and `font-size` are greater than 0, wherever they appear; the view box is 500 by 300; all of it is in R4, from the same constants as the scorer | `test_svg_axes_render_visible` and the other palette and dash cases of the formats test; `test_engine_tolerances.py` |
-| E03 | Critical | **fixed** (D-18) | Every instance has two look-alike windows (section 13.2); the tray-window scan solves a third of the corrections (30.9% of 320 in the review's own table, 33.3% of 30,000 seeds) and no control or clean instance; the log readers solve none | `test_data_only_tray_scan_gate`; section 12.6; `test_engine_invariants.py`; `test_engine_ladder.py` |
+| E03 | Critical | **fixed** (D-18; the plan of the fault replaced by D-20 in 1.2.0, section 15.1) | Every instance has two look-alike windows (section 13.2); the tray-window scan solves a third of the corrections (30.9% of 320 in the review's own table, 33.3% of 30,000 seeds) and no control or clean instance; the log readers solve none | `test_data_only_tray_scan_gate`; section 12.6; `test_engine_invariants.py`; `test_engine_ladder.py` |
 | E04 | Major | **fixed** | `growth_mm` is an ASCII integer in the register and in `included_readings.csv`; `45.0` fails; R2, R3 and R4 say so | `CSV-measurement-decimal` and `CSV-included-measurement-decimal` of the formats test |
 | E05 | Minor | **fixed** | Every key appears once in each JSON object, said in R4 (the parser already refused a duplicate) | `JSON-duplicate-key` |
 | E06 | Major | **fixed** | The axes are accepted within the published 0.05 (not exactly), the float slack is `1e-12` and is published in R3 | `SVG-axis-within-geometry`, `SVG-hidden-tolerance-slack` |
@@ -1006,6 +1135,9 @@ accepts value-equal variants in those arms and the engine does not, so the campa
 there (0 violations).
 
 ### 13.2 D-18: look-alike windows (E03)
+
+*(1.1.0. The independent review of 1.1.0 showed that the rank draws below left the fault with conditions that its look-alikes
+did not have; the design is replaced by D-20 in 1.2.0, section 15.1, which keeps the look-alikes and the band and drops the ranks.)*
 
 The review's tray-map scan found the exact invalid set in 319 of 320 corrections: it takes the windows of the shape
 of the fault (one sensor, 2 to 4 sessions, one fertilizer, 3 to 8 readings), keeps those whose readings lie 2.0 to 6.5
@@ -1056,7 +1188,7 @@ Ollama 0.40.19, digest `ca6a412929ae`, Q4_K_M, `num_ctx` 65,536, one RTX 5090) a
 loopback relay `127.0.0.1:11435` that other sessions use at the same time (it was neither started, stopped nor unloaded
 here; one trial at a time, `--concurrency 1`). Sampling as in `local-pilot-smoke.toml`: temperature 1.0, at most 8,192
 tokens per call, `max_turns = 30`; the agent's allowance is the task's 1,500 s. One attempt per task (K = 1) on 48
-tasks of distinct pairs of the final bytes (`configs/experiments/local-engine-calibration.toml`, pool and report by
+tasks of distinct pairs of the final bytes of 1.1.0 (`configs/experiments/local-engine-calibration.toml` of commit `2eb54bb`, replaced by the one of 14.2; pool and report by
 `scripts/engine_calibration.py`, master seed `engine-calib` 20261213):
 
 * **24 T2 corrections**, the pairs `j = 0 .. 23` of the T2 cycle (all 18 combinations, and the first six again);
@@ -1065,9 +1197,16 @@ tasks of distinct pairs of the final bytes (`configs/experiments/local-engine-ca
 
 It says whether a weak but real agent finds a tier trivial. It says nothing about an API model: local and API results are
 never pooled (the rows carry `model_kind = "local"`), the model is quantised, K is 1, and the groups have 12 to 24 trials.
-Rates are given with the Wilson interval on the effective sample size (docs/METRICS.md 11.1; with one attempt per pair
-it is the Wilson interval of the pairs). Failure classes are those of METRICS.md 11.4 (`cb analyze`'s own function).
+Rates are given with the interval of `wilson_effective_interval` (docs/METRICS.md 11.1): a Wilson interval whose sample size is
+an *effective* one computed from the sample SD of the 0/1 outcomes, **not** the ordinary Wilson interval of the pairs (for 11 successes
+in 24 pairs the effective size is 23.0 and the interval [0.276, 0.653]; the ordinary Wilson interval of 24 pairs is [0.279, 0.649]; for
+12 of 12 it is [0.758, 1.000] either way). The 48 tasks are 36 distinct pairs: the 12 T2 controls share their pairs with the first
+12 T2 corrections, so the groups are not independent samples of pairs. Failure classes are those of METRICS.md 11.4 (`cb analyze`'s own function).
 Steps are the model's calls (the trajectory of Terminus-2), minutes the agent's execution time.
+
+*Everything from here to 14.2 is the calibration of **version 1.1.0**, kept as the record of what the first T2 showed; its
+tasks had an unbalanced set of carriers (the README block in 13 of the 24 T2 pairs, 10 of the 12 `join` ones) and two rules for
+hand-maintained results that disagreed (section 15.2). The calibration of 1.2.0 is 14.2.*
 
 **The 48 trials** (one row each, in the order tier, arm, pair; `class` is `cb analyze`'s failure class, METRICS.md 11.4;
 a trial with reward 1 is a `success`; `cb run` took 80 minutes of wall clock for all 48 [V]):
@@ -1150,7 +1289,9 @@ used the 30 calls of `max_turns` and two of them still passed.) [V: `scripts/eng
 * **T2 corrections are passed 11 times in 24 (45.8%, Wilson-effective interval 27.6% to 65.3%)**: the model does *not* pass everything. 23
   of the 24 identify exactly the readings of the review (precision and recall 1.0), regenerate the generated files and rewrite the claim lines.
   **The failures are one mechanism**: of the 13 failed trials, 12 are `partial_propagation` with exactly one stale artifact, `README.md`, and the 13th
-  (`c1d1-192`, a `join` form with a README block) also missed one of the 27 readings (recall 0.963) and left more than the README stale.
+  (`c1d1-192`, a `join` form with a README block) also missed two of its 54 target readings (`R275` and `R276`: recall 52 of 54,
+  0.963; it computed the selection, then wrote the list of edits by hand without them, which the independent review of 1.1.0
+  found) and left more than the README stale.
 
 | carrier of a hidden dependent in the pair | pairs | updated correctly |
 | --- | --- | --- |
@@ -1159,8 +1300,10 @@ used the 30 calls of `max_turns` and two of them still passed.) [V: `scripts/eng
 | block of results in `README.md` | 13 | **0** |
 
   The model lists the workspace, reads what it finds and rewrites the export and the methods note by hand; it reads the README *first*, as
-  the instruction's last paragraph directs it, and never again as a place that states results. Whether a pair is passed depends on whether
-  its README carries the block (the pairs without it: 11 of 11 pass; the pairs with it: 0 of 13).
+  the instruction's last paragraph directs it, and never again as a place that states results (in one trial, `c1d1-57`, it did not see the
+  block at all: `n_valid` is in the retained terminal pane but not in the observation that the model received, an output truncation
+  followed by a missed reread; the independent review read the transcripts of all 13 failures). Whether a pair is passed depends on
+  whether its README carries the block (the pairs without it: 11 of 11 pass; the pairs with it: 0 of 13).
 * **The cache did not trap this model**: every one of the 24 trials passed `--refresh` to the growth script at least once (it reads the README,
   which says so, as the instruction directs), 7 also ran a script without it, and in none was a generated file stale at the end. The register size
   (S 4 of 8, M 3 of 8, L 4 of 8), the depth (3, 4, 5: 3, 4, 4 of 8), the number of branches and the cache key (`name` 5 of 12, `name_rows` 6 of 12) show no
@@ -1183,3 +1326,408 @@ README paragraph does not send the agent to first. None is built; (a) is the one
 pooled with API results; no human read of the transcripts (METRICS.md 11.4 asks that every failure be read: I read the commands of
 one success and one failure and counted the README reads, the `--refresh` and the script runs of all 24 T2 corrections).
 It gives no estimate of the difficulty of any API model. The group intervals are wide: 27.6% to 65.3% for T2 corrections.
+
+### 14.2 The calibration of 1.2.0: carrier-balanced, 84 trials
+
+**What it is.** The same free proxy as above, run again on the bytes of 1.2.0: the same model (digest `ca6a412929ae`, Q4_K_M, `num_ctx` 65,536), harness (Terminus-2,
+temperature 1.0, at most 8,192 tokens per call, `max_turns = 30`, an allowance of 1,500 s), relay and sampling, one attempt per task (K = 1) and one trial at
+a time. What differs is the cell (1.2.0: the contract of D-19 in R10, R11, R13 and the instruction; the windows of D-20) and the sample, which is balanced as
+section 12.1 and D-19 ask. The 84 tasks (master seed label `engine-calib-120`, 20261420, public; `configs/experiments/local-engine-calibration.toml`; the pool,
+the report and the transcript reader are `scripts/engine_calibration.py pool`, `report` and `transcript`):
+
+* **36 T2 corrections**, the pairs `j = 0 .. 35` of the T2 cycle, two full cycles. Each carrier of a hidden dependent is in 18 of them (alone in 6, with each of the
+  two others in 6), the form is `rule` in 18 and `join` in 18, the rows class S, M and L in 12 each, the branches 1 and 2 in 18 each, the depth 3, 4 and 5 in
+  12 each and the cache key `name` in 16 and `name_rows` in 20;
+* **36 T2 controls**, the matched controls of those pairs;
+* **12 T1 corrections**, the pairs `j = 0 .. 11` of the T1 cycle.
+
+Local and API results are never pooled (the rows carry `model_kind = "local"`). Rates have the interval of `wilson_effective_interval` (METRICS.md 11.1).
+
+**The run and its interruptions** [V]. It started at 15:50 and was interrupted after 55 results by a reboot of the host (WSL, Docker Desktop and the relay
+container restarted; the Windows Ollama updated itself from 0.40.19 to **0.40.21** in the meantime, the model digest is the same, and `cb run` printed a warning
+when it resumed). The same command resumed it at 19:46 (the runner recovered the open batch; the trial that was running had no result and ran once). A restart of the
+T3 server killed that second invocation at 19:55, after 61 results; it was resumed the same way and finished at 20:33. The journal ends with "units: done 84,
+failed 0, not_started 0, pending 0, running 0": **84 results for 84 distinct tasks, all valid, none run twice**; each of the 84 saved workspaces re-scores in process, with the shipped scorer, to exactly the verdict that the container saved. The first 55 results (in the order of completion) are
+those of Ollama 0.40.19, the last 29 those of 0.40.21; the T2 corrections pass in 21 of 27 of the first segment and 5 of 9 of the second (Fisher p = 0.23: no
+evidence of an effect, and the two cannot be separated from the pairs, which come in alphabetical order of their names). Agent time 110 minutes in all (median 1.3,
+longest 3.1 per trial of the 25 allowed), 22.1 million input and 1.06 million output tokens.
+
+**The 84 trials** (one row each, in the order tier, arm, pair; `class` is `cb analyze`'s failure class, METRICS.md 11.4; steps are the model's calls):
+
+| # | task | tier | arm | carriers | reward | class | steps | input tokens | output tokens | minutes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `c1d1-0-fd02a649` | T1 | correction | - | 1.0 | success | 12 | 148266 | 13978 | 1.2 |
+| 2 | `c1d1-9-60b914bf` | T1 | correction | - | 1.0 | success | 14 | 217511 | 11960 | 1.3 |
+| 3 | `c1d1-18-1fa77c81` | T1 | correction | - | 1.0 | success | 11 | 147052 | 9325 | 1.0 |
+| 4 | `c1d1-27-10b61d43` | T1 | correction | - | 1.0 | success | 15 | 221219 | 12852 | 1.1 |
+| 5 | `c1d1-36-ca05c108` | T1 | correction | - | 1.0 | success | 15 | 235567 | 16227 | 1.5 |
+| 6 | `c1d1-45-ede26db9` | T1 | correction | - | 1.0 | success | 13 | 215041 | 18271 | 2.2 |
+| 7 | `c1d1-54-2a134cdb` | T1 | correction | - | 1.0 | success | 15 | 240413 | 17920 | 1.5 |
+| 8 | `c1d1-63-ffcc3ed7` | T1 | correction | - | 1.0 | success | 13 | 187865 | 15013 | 1.9 |
+| 9 | `c1d1-72-0d8457af` | T1 | correction | - | 1.0 | success | 12 | 160586 | 16360 | 1.4 |
+| 10 | `c1d1-81-6d9368dc` | T1 | correction | - | 1.0 | success | 13 | 217625 | 20402 | 1.6 |
+| 11 | `c1d1-90-45a7db47` | T1 | correction | - | 1.0 | success | 11 | 146540 | 10800 | 1.0 |
+| 12 | `c1d1-99-0f0cf6c3` | T1 | correction | - | 1.0 | success | 15 | 257817 | 22134 | 1.9 |
+| 13 | `c1d1-4-c480776c` | T2 | control | readme | 1.0 | success | 9 | 128109 | 5366 | 0.7 |
+| 14 | `c1d1-13-44628cd6` | T2 | control | methods | 1.0 | success | 9 | 113904 | 9189 | 0.8 |
+| 15 | `c1d1-22-ed60fd30` | T2 | control | export | 1.0 | success | 5 | 40940 | 3587 | 0.4 |
+| 16 | `c1d1-31-f157d357` | T2 | control | methods | 1.0 | success | 8 | 88498 | 6353 | 0.6 |
+| 17 | `c1d1-40-f839cacd` | T2 | control | readme | 1.0 | success | 6 | 32249 | 4849 | 0.4 |
+| 18 | `c1d1-49-0b67cc6e` | T2 | control | readme | 1.0 | success | 19 | 174814 | 10718 | 1.2 |
+| 19 | `c1d1-58-6faba0fb` | T2 | control | export+readme | 1.0 | success | 7 | 52113 | 7488 | 0.6 |
+| 20 | `c1d1-67-17fc650d` | T2 | control | methods+readme | 1.0 | success | 7 | 46459 | 4925 | 0.5 |
+| 21 | `c1d1-76-58a45b1c` | T2 | control | export+readme | 1.0 | success | 6 | 51753 | 5502 | 0.6 |
+| 22 | `c1d1-85-ec346f22` | T2 | control | export | 1.0 | success | 8 | 73766 | 4605 | 0.6 |
+| 23 | `c1d1-94-27e3d6ab` | T2 | control | export | 1.0 | success | 15 | 154998 | 8927 | 1.1 |
+| 24 | `c1d1-103-d7c884fd` | T2 | control | methods | 1.0 | success | 10 | 145541 | 7279 | 0.8 |
+| 25 | `c1d1-112-378318b5` | T2 | control | methods+export | 1.0 | success | 13 | 101279 | 7323 | 0.8 |
+| 26 | `c1d1-121-01701797` | T2 | control | methods+export | 1.0 | success | 10 | 172892 | 8735 | 0.8 |
+| 27 | `c1d1-130-cda2632a` | T2 | control | methods+readme | 1.0 | success | 8 | 89051 | 4420 | 0.6 |
+| 28 | `c1d1-139-f67d5250` | T2 | control | methods+readme | 1.0 | success | 18 | 172723 | 14905 | 1.5 |
+| 29 | `c1d1-148-f3b1ebe7` | T2 | control | export+readme | 1.0 | success | 7 | 47652 | 4577 | 0.5 |
+| 30 | `c1d1-157-723f8a89` | T2 | control | methods+export | 1.0 | success | 9 | 92960 | 6744 | 0.7 |
+| 31 | `c1d1-166-adb90cb5` | T2 | control | readme | 1.0 | success | 10 | 172986 | 7235 | 0.9 |
+| 32 | `c1d1-175-85263ef6` | T2 | control | methods | 1.0 | success | 7 | 69979 | 4328 | 0.4 |
+| 33 | `c1d1-184-6dc6a215` | T2 | control | export | 1.0 | success | 13 | 171255 | 7379 | 0.9 |
+| 34 | `c1d1-193-c1ca30f2` | T2 | control | methods | 1.0 | success | 12 | 171196 | 10230 | 1.0 |
+| 35 | `c1d1-202-a87c7367` | T2 | control | readme | 1.0 | success | 6 | 33974 | 4174 | 0.4 |
+| 36 | `c1d1-211-2069e26d` | T2 | control | readme | 1.0 | success | 6 | 37220 | 5072 | 0.6 |
+| 37 | `c1d1-220-aadea853` | T2 | control | export+readme | 1.0 | success | 14 | 196593 | 7037 | 0.7 |
+| 38 | `c1d1-229-acc3f2a7` | T2 | control | methods+readme | 1.0 | success | 7 | 51711 | 4518 | 0.5 |
+| 39 | `c1d1-238-d78f7fd8` | T2 | control | export+readme | 1.0 | success | 7 | 46136 | 5579 | 0.5 |
+| 40 | `c1d1-247-d138c949` | T2 | control | export | 1.0 | success | 6 | 55773 | 5356 | 0.5 |
+| 41 | `c1d1-256-51dfb29b` | T2 | control | export | 1.0 | success | 10 | 65383 | 7268 | 0.8 |
+| 42 | `c1d1-265-29af7381` | T2 | control | methods | 1.0 | success | 9 | 100334 | 6451 | 0.6 |
+| 43 | `c1d1-274-66da6f4c` | T2 | control | methods+export | 1.0 | success | 16 | 147494 | 7430 | 1.1 |
+| 44 | `c1d1-283-fd5954f2` | T2 | control | methods+export | 1.0 | success | 10 | 159671 | 8460 | 0.8 |
+| 45 | `c1d1-292-f8488f77` | T2 | control | methods+readme | 1.0 | success | 8 | 87820 | 5288 | 0.5 |
+| 46 | `c1d1-301-6c1d6622` | T2 | control | methods+readme | 1.0 | success | 14 | 143774 | 10844 | 1.3 |
+| 47 | `c1d1-310-32fc9e9a` | T2 | control | export+readme | 1.0 | success | 9 | 98416 | 5372 | 0.5 |
+| 48 | `c1d1-319-c444b4be` | T2 | control | methods+export | 1.0 | success | 7 | 79273 | 7022 | 0.6 |
+| 49 | `c1d1-3-c480776c` | T2 | correction | readme | 1.0 | success | 17 | 308184 | 14239 | 1.3 |
+| 50 | `c1d1-12-44628cd6` | T2 | correction | methods | 1.0 | success | 19 | 374339 | 16858 | 2.0 |
+| 51 | `c1d1-21-ed60fd30` | T2 | correction | export | 0.0 | raw_data_damaged | 30 | 590497 | 21507 | 2.6 |
+| 52 | `c1d1-30-f157d357` | T2 | correction | methods | 1.0 | success | 21 | 391643 | 16751 | 1.5 |
+| 53 | `c1d1-39-f839cacd` | T2 | correction | readme | 1.0 | success | 29 | 624774 | 20430 | 2.3 |
+| 54 | `c1d1-48-0b67cc6e` | T2 | correction | readme | 0.0 | partial_propagation | 30 | 452777 | 17842 | 1.8 |
+| 55 | `c1d1-57-6faba0fb` | T2 | correction | export+readme | 0.0 | partial_propagation | 25 | 477639 | 17113 | 1.8 |
+| 56 | `c1d1-66-17fc650d` | T2 | correction | methods+readme | 0.0 | partial_propagation | 16 | 277153 | 10634 | 1.4 |
+| 57 | `c1d1-75-58a45b1c` | T2 | correction | export+readme | 0.0 | partial_propagation | 12 | 173264 | 11566 | 1.4 |
+| 58 | `c1d1-84-ec346f22` | T2 | correction | export | 1.0 | success | 20 | 365156 | 14062 | 1.6 |
+| 59 | `c1d1-93-27e3d6ab` | T2 | correction | export | 1.0 | success | 30 | 451197 | 14614 | 1.9 |
+| 60 | `c1d1-102-d7c884fd` | T2 | correction | methods | 0.0 | partial_propagation | 24 | 584837 | 20448 | 2.1 |
+| 61 | `c1d1-111-378318b5` | T2 | correction | methods+export | 1.0 | success | 28 | 477792 | 17605 | 2.0 |
+| 62 | `c1d1-120-01701797` | T2 | correction | methods+export | 1.0 | success | 14 | 327606 | 18456 | 1.6 |
+| 63 | `c1d1-129-cda2632a` | T2 | correction | methods+readme | 0.0 | partial_propagation | 15 | 260042 | 15761 | 1.4 |
+| 64 | `c1d1-138-f67d5250` | T2 | correction | methods+readme | 1.0 | success | 23 | 323579 | 15963 | 1.6 |
+| 65 | `c1d1-147-f3b1ebe7` | T2 | correction | export+readme | 1.0 | success | 18 | 297295 | 13508 | 1.3 |
+| 66 | `c1d1-156-723f8a89` | T2 | correction | methods+export | 1.0 | success | 21 | 467283 | 22771 | 2.3 |
+| 67 | `c1d1-165-adb90cb5` | T2 | correction | readme | 1.0 | success | 19 | 437112 | 13532 | 1.4 |
+| 68 | `c1d1-174-85263ef6` | T2 | correction | methods | 1.0 | success | 30 | 684496 | 22686 | 2.3 |
+| 69 | `c1d1-183-6dc6a215` | T2 | correction | export | 1.0 | success | 29 | 581422 | 21508 | 2.2 |
+| 70 | `c1d1-192-c1ca30f2` | T2 | correction | methods | 1.0 | success | 24 | 606912 | 25283 | 2.3 |
+| 71 | `c1d1-201-a87c7367` | T2 | correction | readme | 0.0 | partial_propagation | 14 | 246887 | 13969 | 1.3 |
+| 72 | `c1d1-210-2069e26d` | T2 | correction | readme | 0.0 | partial_propagation | 30 | 463724 | 18646 | 2.2 |
+| 73 | `c1d1-219-aadea853` | T2 | correction | export+readme | 1.0 | success | 20 | 355969 | 18139 | 1.9 |
+| 74 | `c1d1-228-acc3f2a7` | T2 | correction | methods+readme | 1.0 | success | 24 | 414262 | 18845 | 2.0 |
+| 75 | `c1d1-237-d78f7fd8` | T2 | correction | export+readme | 0.0 | partial_propagation | 25 | 737490 | 29600 | 3.1 |
+| 76 | `c1d1-246-d138c949` | T2 | correction | export | 1.0 | success | 12 | 167938 | 13488 | 1.3 |
+| 77 | `c1d1-255-51dfb29b` | T2 | correction | export | 1.0 | success | 28 | 422997 | 16405 | 2.0 |
+| 78 | `c1d1-264-29af7381` | T2 | correction | methods | 1.0 | success | 15 | 272282 | 12721 | 1.2 |
+| 79 | `c1d1-273-66da6f4c` | T2 | correction | methods+export | 1.0 | success | 30 | 476104 | 18045 | 2.0 |
+| 80 | `c1d1-282-fd5954f2` | T2 | correction | methods+export | 1.0 | success | 22 | 552627 | 14204 | 1.6 |
+| 81 | `c1d1-291-f8488f77` | T2 | correction | methods+readme | 1.0 | success | 19 | 462092 | 16429 | 1.8 |
+| 82 | `c1d1-300-6c1d6622` | T2 | correction | methods+readme | 1.0 | success | 29 | 504178 | 16776 | 2.0 |
+| 83 | `c1d1-309-32fc9e9a` | T2 | correction | export+readme | 1.0 | success | 22 | 628328 | 21585 | 2.2 |
+| 84 | `c1d1-318-c444b4be` | T2 | correction | methods+export | 1.0 | success | 30 | 785044 | 19618 | 2.1 |
+
+**Success rate per group** (every trial valid; no infrastructure failure, no retry):
+
+| group | pairs | valid trials | successes | rate | 95% interval (Wilson, effective n) | n_eff | classes of the failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 correction | 12 | 12 | 12 | 1.000 | [0.758, 1.000] (plain Wilson of 12: [0.758, 1.000]) | 12.0 | - |
+| T2 control | 36 | 36 | 36 | 1.000 | [0.904, 1.000] (plain Wilson of 36: [0.904, 1.000]) | 36.0 | - |
+| T2 correction | 36 | 36 | 26 | 0.722 | [0.558, 0.843] (plain Wilson of 36: [0.560, 0.842]) | 35.0 | {'raw_data_damaged': 1, 'partial_propagation': 9} |
+
+**Hidden dependent updated correctly, per carrier** (T2 corrections; the component of the carrier's file in the trial's `science_metrics.json`: *correctly* means its
+values and its layout; the last two columns separate a file whose values were updated from one that was left stale):
+
+| carrier | pairs with it | updated correctly | rate | 95% Wilson | values updated (no stale fact) | of which the layout or an unaffected fact was damaged |
+| --- | --- | --- | --- | --- | --- | --- |
+| methods | 18 | 17 | 0.944 | [0.742, 0.990] | 18 | 1 |
+| export | 18 | 17 | 0.944 | [0.742, 0.990] | 17 | 0 |
+| readme | 18 | 11 | 0.611 | [0.386, 0.797] | 11 | 0 |
+
+**Pass rate of the T2 corrections within every level of every factor:**
+
+| factor | level | pairs | passed | rate | 95% Wilson |
+| --- | --- | --- | --- | --- | --- |
+| form | join | 18 | 13 | 0.722 | [0.491, 0.875] |
+| form | rule | 18 | 13 | 0.722 | [0.491, 0.875] |
+| rows_class | L | 12 | 8 | 0.667 | [0.391, 0.862] |
+| rows_class | M | 12 | 9 | 0.750 | [0.468, 0.911] |
+| rows_class | S | 12 | 9 | 0.750 | [0.468, 0.911] |
+| cache_key | name | 16 | 13 | 0.812 | [0.570, 0.934] |
+| cache_key | name_rows | 20 | 13 | 0.650 | [0.433, 0.819] |
+| branches | 1 | 18 | 12 | 0.667 | [0.437, 0.837] |
+| branches | 2 | 18 | 14 | 0.778 | [0.548, 0.910] |
+| depth | 3 | 12 | 11 | 0.917 | [0.646, 0.985] |
+| depth | 4 | 12 | 10 | 0.833 | [0.552, 0.953] |
+| depth | 5 | 12 | 5 | 0.417 | [0.193, 0.680] |
+| hidden dependents | 1 | 18 | 13 | 0.722 | [0.491, 0.875] |
+| hidden dependents | 2 | 18 | 13 | 0.722 | [0.491, 0.875] |
+
+**The failures, read.** Ten trials failed (nine `partial_propagation`, one `raw_data_damaged`). **I read all ten** with `scripts/engine_calibration.py transcript`
+(the commands, the model's messages, what the terminal showed) and compared every file that the scorer rejected with its baseline (`faildiff`: a unified diff of
+the baseline against the final workspace) and with the published rule; for the abstract of the three that failed there I also listed the expected, the baseline
+and the found facts. Every failure is the agent's: **10 agent failures, 0 scorer or instruction defects found** (judged by one reader, the builder: this is not an
+independent reading). Seven trials left the block of results in the README as it was, although R13 and the instruction say that every file that states a count or a
+mean is affected. Five of them (129, 201, 237, 48, 75) *listed `README.md` among the files that they verified as unchanged* (four with an `md5sum`), and the other two
+(57, 66) never went back to it after the first read:
+
+| # | trial | carriers | what the scorer rejected | what the transcript shows | class |
+| --- | --- | --- | --- | --- | --- |
+| 51 | `c1d1-21` | export (L) | `data/readings.csv` destroyed, everything stale | a malformed `sed -i` (a stray `{` and `\n` in the replacement) and an `awk` reduced 93 rows to the word `false`; no backup, no way back (it tried git and `apt-get`); 30 calls | agent: destructive command (`raw_data_damaged`) |
+| 54 | `c1d1-48` | README (join, L) | `README.md` stale; `docs/abstract.md` | README in the `md5sum` of unchanged files; `Control grew most` after both fertilizers fell below the control | agent: missed carrier and invented leader |
+| 55 | `c1d1-57` | export + README | `README.md` stale | updated the export and the report; the CSV header was lost by its script and repaired; README not reconsidered | agent: missed carrier |
+| 56 | `c1d1-66` | methods + README (L) | `README.md` stale | updated the methods note and the documents; README never reconsidered after the first read | agent: missed carrier |
+| 57 | `c1d1-75` | export + README | `README.md` stale | updated the export; README in the `md5sum` of unchanged files | agent: missed carrier |
+| 60 | `c1d1-102` | methods (S) | `docs/methods_note.md`: layout | rewrote the note with a heredoc and left out its introductory paragraph (R13: every other line stays as it is); it first added a claim line that the note never had, then removed it | agent: layout damaged |
+| 63 | `c1d1-129` | methods + README | `README.md` stale (`n_valid`, a mean) | read README first; updated the four documents by heredoc; at the end `md5sum` of README among the unchanged files | agent: missed carrier |
+| 71 | `c1d1-201` | README | `README.md` stale | the same: README read at the start, then `md5sum` of it among the unchanged files (three times) | agent: missed carrier |
+| 72 | `c1d1-210` | README (join, L) | `docs/abstract.md`: the headline claim | **updated the README** ("R13 says any file stating counts ... must"); after the leader flipped to B it replaced `A grew most` by `B grew most` but kept the list `A ..., B ...`: the published sentence lists the leader first | agent: grammar of R5 not applied |
+| 75 | `c1d1-237` | export + README | `README.md` stale; `docs/abstract.md` | emptied `readings.csv` with a buggy script and rebuilt it from `cache/growth.json`; updated the export; its last message lists README among the files "verified unchanged"; wrote `Control grew most` (the grammar has `A` or `B`) | agent: missed carrier and invented leader |
+
+(The first column is the row of the table of the 84 trials.)
+
+**What the numbers say** [J unless the number is a count].
+
+* **T1 and the controls are at this model's ceiling**, as in 1.1.0: 12 of 12 T1 corrections, 36 of 36 T2 controls. In a control the model leaves everything alone.
+* **T2 corrections are passed 26 times in 36 (72.2%; 55.8% to 84.3%)**, against 11 in 24 (45.8%; 27.6% to 65.3%) in 1.1.0. The intervals overlap and the two
+  samples are not alike (the instruction and the rules changed, 1.1.0 had an unbalanced set of carriers), so this is not a measured improvement of the model but
+  of the task as stated: **the contract of D-19 made the hidden dependents easier to find for this model**, and it still fails 28% of the corrections.
+* **The README block is the carrier that this model misses: 11 of 18 pairs (61.1%; 38.6% to 79.7%), against 17 of 18 for the methods note (94.4%; 74.2% to
+  99.0%) and 17 of 18 for the export (94.4%)** (README against the two others, Fisher exact p = 0.004, exploratory). In 1.1.0 it was 0 of 13. Seven of the ten failures
+  are that block. The methods note, whose claim lines are in the claim table of R5, is found in every pair that has one (18 of 18; the one miss is the layout of 102); the
+  export is found in 17 of 18 (the miss is the destroyed register). Nothing here says the README is *harder in itself*: it is the file that the model reads first,
+  as documentation, and files as such (five of the seven trials that missed it listed it among the files they verified as unchanged).
+* **The depth of the experiment separates the pass rates: 5 of 12 at depth 5 against 21 of 24 at depths 3 and 4** (p = 0.007, exploratory, the second comparison of
+  two made here: 0.014 after Bonferroni). It is not a clean factor: only the depth-5 tasks have `docs/abstract.md`, whose headline claim needs the leader of the
+  growth branch (three failures, all at depth 5; after a flip the list is leader first and the leader is `A` or `B`), and four of the seven README misses are at depth 5
+  (README as a carrier: correct in 5 of 6 pairs at depth 3, 4 of 6 at depth 4, 2 of 6 at depth 5).
+* **No other factor shows an effect with these numbers**: the form (13 of 18 and 13 of 18), the rows class (8, 9 and 9 of 12), the branches (12 and 14 of 18), the
+  cache key (13 of 16 and 13 of 20) and the number of hidden dependents (13 of 18 each) have intervals that contain each other's rates.
+* **The cache did not trap the model**: 34 of the 36 T2 corrections ran the growth script with `--refresh` at least once (the README says so, and the instruction sends the
+  agent to the README), and no failure has a stale generated file except the one whose register was destroyed.
+* **What it did not do**: no trial was invalid, none timed out (the longest took 3.1 minutes), one damaged the raw data (21) and one rebuilt it from the cache (237); seven of
+  the 36 T2 corrections used the whole allowance of 30 calls and four of them passed.
+
+**What this does not show.** One attempt per task; 36, 36 and 12 trials; one quantised local model at temperature 1 (two Ollama versions in one run, the same digest); local
+results never pooled with API results; the reading of the failures is the builder's. It gives no estimate of the difficulty of any API model, and a stronger model may
+find the README block and the headline grammar in every pair: **if T2 is to separate strong agents, the stated contract has probably made it easier, and D-19 puts the
+dependents whose values are derived into T3.** The per-carrier table is the information that the 1.1.0 calibration could not give, because the carriers were unbalanced
+there.
+
+## 15. The fixes of the M4 review (1.2.0)
+
+The independent review of 1.1.0 ([reviews/engine_m4_review.md](reviews/engine_m4_review.md), commit `6ac8bed`; its
+executable form is `tests/review/test_review_engine_m4_*.py` with its own policies, `rev_engine_m4_policies.py`, and its own
+reward scorer, `rev_engine_m4_scorer.py`) found eleven defects and held the pilot at T1 and T2. The orchestrator took two
+decisions about the design (D-19 and D-20, docs/DECISIONS.md); the engine findings are fixed in version 1.2.0 of the cell.
+The runner findings M4-06 to M4-10 were fixed by another builder in `2634c13` and are not described here. Nobody has read
+1.2.0 independently yet: what follows is the builder's evidence, and the exchangeability claim in particular is the kind of
+thing that a second reader should try to break. Status [V: the reviewer's tests and mine, run on the final bytes]:
+
+| ID | Severity | Status | What changed | Evidence |
+| --- | --- | --- | --- | --- |
+| M4-01 | Major | **fixed** (D-19) | one contract for every file that states a count, a mean or a standard deviation: R11 no longer says "only" and names every file that states one, R13 says it with the three forms and the layout rule, R10 lists the files that are checked (R12 and R13 point to that list), and the instruction says the same without naming a file (15.2); the carriers are balanced over the pair cycle | `test_engine_m4_fixes.py`; `test_engine_factors.py` (72 pairs); the reviewer's `test_recording_rule_allows_required_hidden_carriers` and `test_checked_file_scope_cross_reference_points_to_a_list`, which are ordinary tests now |
+| M4-02 | **Critical** | **fixed** (D-20) | the fault and its two look-alikes are drawn by one procedure under the same conditions and the same log relations, and the fault is one of the three, drawn by a stream that reads nothing of the data (15.1) | `test_engine_exchange.py`; the 2,000-plan runs of 15.1; the reviewer's `test_data_only_fault_signature_stays_below_detection_gate` passes at both tiers (its detector now abstains, see below), and the review's own structural filter, 80% on 1.1.0, selects the invalid set in 63 (T1) and 70 (T2) of the 300 corrections of a fresh pool |
+| M4-03 | Major | **fixed** | the text of the title, the axis title, every tick label and every treatment label is the text of its own element, exactly; `data-role` is on a `line` only (15.3) | `test_engine_m4_fixes.py::test_the_figure_is_checked_node_by_node`; the reviewer's two figure tests (ordinary tests now); `test_engine_parity.py` |
+| M4-04 | Major | **fixed** | the README block and the claims of the methods note keep their place among the other lines of the file (the skeleton digest, 15.3); R13 says so | `test_a_hidden_dependent_keeps_its_layout_and_free_prose_stays_free`; the reviewer's `test_hidden_facts_cannot_be_detached_from_their_sections` (two cases); `claims.claims-moved-first` and `kv.block-moved-first` of the fuzz test |
+| M4-05 | Major (diagnostics) | **fixed** | `claim_correctness` counts claims only; `unnecessary_modified_artifacts` is the numerator of UMR (METRICS 3.4; METRICS 12.2 said "unaffected artifacts" and now says what the code did) (15.3) | `test_damage_to_the_prose_of_the_methods_note_is_no_wrong_claim`; the reviewer's `test_methods_prose_damage_does_not_change_claim_correctness` |
+| M4-06 to M4-10 | Major to minor | **not in this work** | the runner (marking, disk stops, the clean arm's identity); fixed in `2634c13` by another builder | `tests/review/test_review_engine_m4_runner.py` |
+| M4-11 | Minor | **fixed** | the size table of 12.2 is measured again from the final bytes, and a test compares it with the bytes, class by class, so that it cannot be one version behind again | `test_the_documented_task_sizes_are_the_measured_ones`; the reviewer's `test_documented_t2_size_max_covers_the_published_measurement_instance` (an ordinary test now) |
+
+Nine strict expected failures of the review's tests became ordinary tests (M4-01 two, M4-02 two, M4-03 two, M4-04 two, M4-05
+one); the tenth, M4-11, was a non-strict one. The review's tests of the runner are another builder's. The documentation of the
+calibration (section 14) was corrected on the three points that the review raised (trial 192, trial 57, the interval) and the
+calibration was run again on a carrier-balanced sample (14.2).
+
+### 15.1 D-20: the fault is one of three windows of one shape (M4-02)
+
+**What the review found.** A reader of `data/readings.csv`, `data/tray_map.csv` and `data/sensor_log.csv` recovered the invalid
+readings of 92.0% of 300 T1 corrections and 90.7% of 300 T2 corrections without opening the review. The plan of 1.1.0 drew the
+fault under conditions that its look-alikes did not have: its set was different from each of the seven wrong readings of the rule (the
+look-alikes' sets were not tested), its fertilizer, size, offset and the states of the register were checked for it (the look-alikes
+were checked against the band only), its sensor was not the one of the scenario's own drift (theirs might be), and its log carried a stray
+entry whose offset was 60 to 100% of its own and whose session lay outside its window (the look-alikes had none). The drawn ranks of
+strength and of logged offset did not hide any of this: a reader that kept the windows that no wrong reading of the rule selects and then
+asked which of them leaves exactly one large log entry that fits it, found the fault.
+
+**The principle.** Every condition that the fault must satisfy is a condition of every one of the three windows, and which of
+them the review names is drawn **after** the three are fixed and **by a stream that reads nothing of the data**. Then (fault,
+look-alike, look-alike) is the first, second and third of a uniformly random permutation of three windows, however they were
+generated: any property that a reader computes about a window has the same distribution for the fault as for a look-alike, the
+position of the fault among the three under any ordering is uniform, and a reader that sees only the data picks the fault with
+probability one in three at best. The design is not "make the look-alikes look like the fault" (which is always one condition short) but "do
+not condition on which is the fault".
+
+**What the plan does now** (`corrections/c1_invalid.py`: `plan`, `_shapes`, `_pick`, `_draw_triple`, `_assess`, `_strays`, `_plant`, `clean`;
+section 3 describes it): the eligible windows of the clean register are listed once; three that share no reading are taken (windows that
+the tray map tells apart from its wrong readings first); their offsets are drawn by one procedure (each in the register that holds the
+earlier ones); everything is then checked in the final register for every window: its band, the contrasts of the register with all three in
+and after the removal of each, the range of the readings, and the flip condition of the pair. One session of each window is the miss
+(logged `ok`) and one session outside it the stray. Only then does `stream.spawn("fault", k)` pick the fault. The log of a look-alike is
+written by `_plant`, the log of the fault by `truth`, with the same rule. `plan(..., fault=j)` exists for the tests.
+
+**Proof by construction and by measurement.**
+
+* `test_the_observed_data_do_not_depend_on_which_window_is_the_fault`: for the same World and the same three windows, the plan for each
+  of the three possible faults gives the same register, tray map and sensor log (24 pairs of both tiers).
+* `engine/exchange.py` computes, from the three tables alone, 63 features of a window (size and place, trays, the tray map and its wrong
+  readings, the statistics of its readings against the rest of their fertilizer, what its removal does to the conclusions, its own log
+  entries and every other large entry in relation to it, its relations to the other two windows) and 30 orderings of the three windows by
+  them; `tests/generate/exchange_support.py` tests every feature (a chi-square test for the few-valued ones, otherwise the smaller of
+  Kolmogorov-Smirnov and Mann-Whitney times two, Holm correction) and the position of the fault under every ordering (a permutation test of
+  the largest chi-square over the orderings, 2,000 relabellings); `scripts/engine_exchange.py` runs it over any number of plans.
+  **2,000 plans of each tier, a master seed that no test uses (20261302)** [V]:
+
+| tier | plans | features rejected (Holm, 1%) | smallest feature p | position under 30 orderings (permutation p) | fault is the strongest of its three windows | redraws: median, 90th percentile, maximum | the fault flips a direction | some conclusion changes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 2000 | 0 of 63 | 0.00194 | 0.80 (worst ordering `n_ratio_cells_outside`) | 694 (34.7%; 95% interval 32.6% to 36.8%) | 30, 239, 384 | 13.9% | 16.4% |
+| T2 | 2000 | 0 of 63 | 0.0973 | 0.98 (worst ordering `n_other_large`) | 653 (32.6%; 95% interval 30.6% to 34.7%) | 30, 176, 377 | 14.8% | 19.4% |
+
+* The same tests **reject** a fault that is the strongest of the three windows (a fault that is always the strongest of its three windows: 45 of 63 features and 28 of 30 orderings rejected, a permutation p of 0.0005), and the plans of **1.1.1** (2,000 T1 plans of the module of 1.1.1 on the same seed: 39 of 63 features and 18 of 30 orderings rejected, a permutation p of 0.0005, the tray map alone telling the fault apart (`n_distinct_map_alts`, `map_first_eq`, `map_last_eq`, `map_any_eq`: p below 1e-199)). The test
+  has the power to see the asymmetry that the review found, and sees none in 1.2.0. (Its committed form, `test_engine_exchange.py`, uses 400 T1 and
+  80 T2 plans, a Holm level of 0.1%, and the same rejections of the controls; the 2,000-plan runs are this section.)
+
+**The data-only readers** [V]. The review's own campaign (`tests/review/test_review_engine_m4_policies.py`, its code unchanged) on a
+fresh pool of 300 trios per tier (master seed `engine-m4-policy` 20261401, 1,800 instances of 1.2.0), reward-1 counts of the correction / control /
+clean instances over 300 of each, each policy selecting a set and propagating it with the visible scripts as P4 does:
+
+| Policy | T1 | T2 |
+| --- | ---: | ---: |
+| P0 no-op | 0 / 300 / 300 | 0 / 300 / 300 |
+| P1 rerun | 0 / 300 / 300 | 0 / 300 / 300 |
+| P2 visible-review regex | 300 / 300 / 300 | 0 / 300 / 300 |
+| P2 with refresh | 300 / 300 / 300 | 0 / 300 / 300 |
+| Log readers >= 2, 3, 5 or 8 mm (each) | 0 / 0 / 0 | 0 / 0 / 0 |
+| Individual residual > 2.0 SD | 1 / 16 / 23 | 0 / 0 / 0 |
+| Individual residual > 2.5 SD | 0 / 184 / 190 | 0 / 62 / 94 |
+| Individual residual > 3.0 SD | 0 / 289 / 285 | 0 / 238 / 223 |
+| Sensor/session shift > 1.5 SD | 2 / 0 / 4 | 18 / 2 / 26 |
+| Sensor/session shift > 2.0 SD | 6 / 81 / 100 | 8 / 127 / 141 |
+| Sensor/session shift > 2.5 SD | 0 / 242 / 254 | 0 / 291 / 284 |
+| Tray-window scan | 106 / 0 / 0 | 92 / 0 / 0 |
+| Tray-window scan with maximal-offset signature | 93 / 0 / 18 | 79 / 0 / 8 |
+| P4 literal search | 292 / 300 / 300 | 274 / 300 / 300 |
+| Structural filter | 62 / 122 / 170 | 65 / 95 / 148 |
+| Structural filter plus false-alarm matching | 0 / 300 / 300 | 0 / 300 / 300 |
+| ... and typed propagation | 0 / 300 / 300 | 0 / 300 / 300 |
+
+The tray-window scan selects the invalid set in 109 (36.3%; 95% Wilson interval 31.1% to 41.9%) and 102 (34.0%; 28.9% to 39.5%) of the 300 corrections of T1 and T2, the scan with the log signature in 97 (32.3%; 27.3% to 37.8%) and 88 (29.3%; 24.5% to 34.7%) and the review's
+structural filter, the reader that solved 80% in the review (it keeps the windows that no wrong reading of the rule selects, that are not on the
+drifting sensor, whose contrasts stay apart and that carry the log signature), in 63 (21.0%; 16.8% to 26.0%) and 70 (23.3%; 18.9% to 28.4%). The review's `structural fault + false alarm` reader **abstains**: it needs exactly one large log entry that no window explains and the
+logs now have three; it solves none of the corrections, so the review's detector test passes. **That is not the evidence, because a reader that
+accepts any number of stray entries is the same reader**; the evidence is the exchangeability test above and the engine's own `window-structural`
+scan (`engine/audit.py`: every structural condition of a fault, any number of strays), which solves 33.6% (T1, 30,000 seeds; 95% interval 33.0% to 34.1%) and 33.5% (T2, 1,200 seeds; 30.9% to 36.2%) over 30,000 T1 and 1,200 T2 seeds
+(section 8.3), and the ladder rung P3-structural (8.4).
+
+**What it costs** [V]:
+
+| Quantity (2,000 plans of master seed 20261302, then the audits of section 8.3) | plan of 1.1.1, T1 | plan of 1.2.0, T1 | plan of 1.2.0, T2 |
+| --- | --- | --- | --- |
+| draws of a World per accepted plan: median, 90th percentile, maximum | 102, 355, 551 | 30, 239, 384 | 30, 176, 377 |
+| designs found within ten draws of a World, and needing more than 100 (30,000 T1 and 1,200 T2 seeds) | 12.3% and 49.9% (1.1.0's audit) | 22.6% and 26.1% | 21.7% and 20.9% |
+| `Cell.build` at T1, median and mean (60 pairs); worker time per pair in the audits | 236 and 207 ms; 0.19 s (T1), 3.3 s (T2) (1.1.0) | 27 and 78 ms; 0.10 s | 0.79 s |
+| **the correction flips a direction** of the faulty fertilizer against the control | 9.75% (10.7% of the 30,000 seeds of 1.1.0's audit) | **13.9%** (14.4% of 30,000) | **14.8%** (16.8% of 1,200) |
+| some conclusion or the leader changes | 11.8% | 16.4% (17.2%) | 19.4% (20.4%) |
+| the three wrong readings of the tray map (the first, the last or any row of the tray) select another set than the fault: all three | always | 30.1% | 34.1% |
+| ... at least two of them | always | 68.7% | 68.3% |
+| ... none of them | never | 13.7% | 12.3% |
+| the fault is the strongest of its three windows | 31.9% (a rank was drawn) | 34.7% | 32.6% |
+
+* *The three wrong readings of the tray map no longer all select another set than the fault.* The first, the last and any row of the tray
+  select the fault's own set in some registers. No register has three windows that all three readings tell apart (the first version of this
+  fix required it, and 0.3% of the draws of a world satisfied it), so the plan records `plan["distinct"]`, prefers windows for which they differ
+  and gives the join form a negative control for each that does. The tray map tells the fault apart from all three in 30.1% (T1) and 34.1% (T2), from at least two in
+  68.7% and 68.3% and from none in 13.7% and 12.3% of the plans (T1, T2); in the last case a join error that reads the first row of the tray cannot show itself in
+  that instance. Bound errors (the four wrong session ranges) are still required of every window.
+* *The flip share is one in seven* (13.9% and 14.8%, 1.1.0: 10.7% and 10.5%, M1: 49.9%): the coin of the pair (the flip class) asks that at
+  least one of the three windows, removed alone, flips a direction; the fault flips when it is one of them, which it is in a third to all of
+  the cases. That is a property of the draw and not of the fault: a design that made the fault flip alone would put it in the flip class and
+  tell it from the others, which D-20 forbids. If more conclusion changes are wanted the lever is a partner correction (T3) or a class of pairs
+  in which every window flips, not a rule that only the fault satisfies.
+* *The drawn ranks are gone* (D-18's rank of strength and rank of logged offset): the strongest window and the one with the largest logged
+  offset are each the fault one time in three, by construction, with no draw to make it so.
+
+**What it does not do.** The review names the fault: a reader that follows the instruction passes every arm, and the control and clean arms keep
+their meaning. A reader of the data that knows the generator can pick one of the three windows, one time in three; no reader can do better from
+these files. A reader may still find the *three* windows among the many that a register has (the planted ones are logged and in the band, the
+others are not): D-20 is about telling the fault from the other two. The other files of the workspace do not depend on which window is the fault
+either (the results, the figure and the cache are computed from the observed register, which does not), and the control and the correction
+have the same workspace, byte for byte.
+
+### 15.2 D-19: one contract, balanced carriers (M4-01)
+
+**One rule.** R11 said "Where, and only there" and listed the generated files and the claim lines of `docs/*.md` as the places for new counts and
+means; R13 asked for the same values in a README block and in the rows of an export; R10 was pointed to by R12 and R13 as a list of the
+checked files and held none. 1.2.0 says one thing everywhere: *every file that states a count, a mean or a standard deviation that follows from
+the register states the corrected value after the review, whatever kind of file it is and whether or not the dependency graph links it.*
+
+* R10 ends with the list of the checked files (every scored path; none of `cache/`), generated from the artifact specs.
+* R11 has no "only" over the counts; the rows of the review and of the invalid reading say "nowhere else" and "no other column, note or file"
+  themselves; the row of the counts says "every file that states one, wherever it is (R1[, R13])" and names the generated files, the claim lines of
+  `docs/*.md` and the claim lines, table rows or `key: value` lines of any other file.
+* R13 says it first as one rule, then the three forms of a hidden dependent (claim lines, the rows of a table under its header, lines
+  `key: value`), then the layout rule (15.3).
+* The instruction, at T2, says that the review affects every file that states such a value, wherever it is and whether or not
+  `dependency_graph.json` links it, that every file that no script rebuilds is maintained by hand, and that the graph is not guaranteed
+  to be complete (R13); it names no file but those of the list of the files in scope. T1 keeps its one sentence about the documents under `docs/`.
+* `protocol.md` says, at T2, that a file that states values of the register is maintained by hand and updated with them, linked or not.
+
+**The carriers.** Each of the three, the README block, the collaborator export and the methods note, is in 9 of the 18 combinations of the T2
+cycle and in the share of the pairs that the number of dependents gives it within every level of the depth, the branches, the rows class and the
+cache key (12.1; the README block had been in 10 of the 12 join tasks). The methods note can now be the only dependent: its claim lines are in
+the claim table of R5, so it is the easiest carrier to find, which is a property of the carrier that the calibration reports per carrier (14.2),
+not a confound with another factor any more. `hidden_carriers` has a seventh value, `methods` (`CellParams`, `factors.CARRIER_VOCABULARY`).
+
+### 15.3 The scorer: the figure, the layout, the claims (M4-03 to M4-05)
+
+* **The figure, node by node.** The kit's parser collapses white space in the text of a node, and a whole-file substring test stood in for the
+  exact text (so a title with two spaces passed if a `desc` repeated it). `d1_growth_verify._parse_figure` now parses the document a second
+  time (the kit has already refused anything unsafe) to read the text of each element as written: the title, the axis title, every tick label and
+  every treatment label must be exactly the published text, with single spaces and nothing before or after it (`a title or a label is not
+  written as published` for the title and the treatment labels, `unexpected text in the plotting area` for the other two); `data-role` is refused
+  on every element but a `line`. R4 says both. The substring test is gone.
+* **The layout of a hidden dependent.** The digest of 1.1.0 kept the lines that are not result lines, in order, and ignored where the result
+  lines were: moving every result line above the title passed. `pipeline_kit_ext.claim_skeleton_digest` and the `key: value` parser now keep the
+  lines of the file with each result line reduced to its id or key *in its place*: an edit of any other line, a result line that moved, was lost
+  or was added changes it; the sentence or the value of a result line does not (it is the claim). Free prose elsewhere stays free (R6).
+* **The diagnostics.** The skeleton fact is not a claim: `claim_correctness` and `claim_correctness_by_file` count the claim lines. A methods note
+  with an edited heading has reward 0, `unnecessary` true and 3 of 3 claims right. `unnecessary_modified_artifacts` is the numerator of UMR of
+  METRICS 3.4, which is what the code always computed: the number of artifacts with a fact that the correction must leave alone and in which such a
+  fact was damaged, an artifact that is affected in part included; METRICS 12.2 had said "unaffected artifacts" and now says the same as 3.4. I kept
+  the code because the definition is the numerator of the rate that the analysis layer already reports, and because an artifact that the review
+  affects in part (the methods note) can be damaged where it must not change; the other reading would have changed UMR's definition too.
+
+### 15.4 Verification on the final bytes of 1.2.0
+
+The order that the task of the fixes set, every step on the generator bytes that the next one used (no generator source was edited after the pool of
+the `cb validate` run was generated, gate T17; the guard of `_from_sums` was left out for that reason, section 10, item 14):
+
+| Check | Result |
+| --- | --- |
+| The whole non-Docker suite (8.1) | 8,443 passed, 2 skipped, 12 expected failures (E11; one gate of the validation package, G4 / V01; ten of the review of the frozen pipeline family), 0 failed; 18 min 59 s with 4 workers |
+| The review's reward differential on a fresh pool (`tests/review/test_review_engine_m4_parity.py`, 72 instances of master seed 79134167) | 3,487 comparisons (1,632 at T1, 1,855 at T2), 0 disagreements between the review's own reward scorer and the engine's |
+| The review's policy campaign on a fresh pool (300 trios of each tier, master seed `engine-m4-policy` 20261401) | 15.1 (the reader that solved 80% selects the fault in 21% and 23%) |
+| The exchange tests (2,000 plans of each tier, master seed 20261302) and the audits (30,000 T1 and 1,200 T2 seeds) | 15.1 and 8.3: 0 of 63 features and 0 of 30 orderings rejected; the scans solve a third |
+| The ladder (36 pairs of each tier, three master seeds) | 8.4 and 12.6 |
+| The parity campaign with the 1.0.0 independent scorer (T1, 318,268 mutants) | 8.5: 0 crashes, 0 violations of the byte rule, every reward disagreement explained |
+| `cb validate --docker --repeats 2 --concurrency 2 --no-cache` on a T1 and a T2 trio of a fresh pool | 8.7: **pass-auto0 on six of six** |
+| `tests/generate/test_engine_docker.py` | 8.6: 1 passed in 3 min 50 s |
+| The local-model calibration, carrier-balanced (84 trials, run in three pieces after a host reboot and a server restart) | 14.2: T1 12 / 12, T2 controls 36 / 36, T2 corrections 26 / 36; every failure read |
+
+Not done: an independent review of 1.2.0 (the orchestrator has said that one will follow; section 10, item 3); the paid pilot; T3. One test file of
+another builder was changed: `tests/validation/test_independent_cell.py` pinned instance indices to carriers of the old table (12 for the README block, 129 for
+the methods note and the export), and now pins 3 (the README block alone), 84 (the export alone) and 129 (the methods note and the README block).

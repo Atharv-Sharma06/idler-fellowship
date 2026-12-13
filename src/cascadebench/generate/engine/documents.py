@@ -169,11 +169,20 @@ def _r10(specs: list[ArtifactSpec]) -> str:
         if size != default
         for path in paths
     )
+    checked = ", ".join(
+        f"`{spec.path}`" for spec in sorted(specs, key=lambda s: s.path) if spec.layer != "cache"
+    )
+    scratch = (
+        " and neither is a file below `cache/` (R12)"
+        if any(spec.layer == "cache" for spec in specs)
+        else ""
+    )
     return (
         "Every checked file must be a regular file (no symbolic link, directory or special file), "
         f"at most {default // 1024} KiB,{exceptions and ' except where stated,'} UTF-8 text "
         "without NUL bytes and without a byte order mark. A file that cannot be read under its "
-        f"format fails its check.{exceptions}"
+        f"format fails its check.{exceptions}\n\n"
+        f"The checked files are {checked}. A file that you add is not checked{scratch}."
     )
 
 
@@ -185,9 +194,9 @@ def _r11(
 ) -> str:
     table = "\n".join(f"| {what} | {where} |" for what, where in rows)
     return (
-        f"| What | Where, and only there |\n| --- | --- |\n{table}\n\n"
-        "A review id, a note, an audit line or a change log recorded anywhere else fails the "
-        "check where the check reads the place: "
+        f"| What | Where |\n| --- | --- |\n{table}\n\n"
+        "A review id, a note, an audit line or a change log recorded anywhere else than where "
+        "the table puts it fails the check where the check reads the place: "
         f"{', '.join(forbidden[:-1])}, and {forbidden[-1]}. {ignored}\n\n{nothing}"
     )
 

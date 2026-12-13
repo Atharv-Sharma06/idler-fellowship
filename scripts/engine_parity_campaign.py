@@ -96,6 +96,12 @@ def main() -> None:
         "false_accepts": sum(len(r["false_accepts"]) for r in reports),
         "false_rejects": sum(len(r["false_rejects"]) for r in reports),
     }
+    explained_rewards = [
+        {"instance": r["instance"], "mutant": x[0], "errors": x[2] if len(x) > 2 else []}
+        for r in reports
+        for x in r["reward_disagreements"]
+        if _documented(x, reward=True)
+    ]
     for r in reports:  # keep only what no documented reason explains
         r["reward_disagreements"] = [
             x for x in r["reward_disagreements"] if not _documented(x, reward=True)
@@ -115,7 +121,8 @@ def main() -> None:
         if r[k]
     ]
     Path(options.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(options.out).write_text(json.dumps({"totals": totals, "odd": odd}, indent=2) + "\n")
+    document = {"totals": totals, "odd": odd, "explained_rewards": explained_rewards}
+    Path(options.out).write_text(json.dumps(document, indent=2) + "\n")
     print(json.dumps(totals, indent=2))
 
 

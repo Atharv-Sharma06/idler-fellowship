@@ -1533,13 +1533,13 @@ preregistration: configs/prereg/pilot-v1.toml sha256 9a48e1602c8136aad7530282fdc
 
 (Lines omitted from the excerpt are not different in kind.)
 
-## 12. Engine cells (`cascade-c1d1` 1.1.0)
+## 12. Engine cells (`cascade-c1d1` 1.2.0)
 
 The cells of the generation engine (`docs/ENGINE.md`) score with one generic scorer, `tests/score.py`, copied into
 every task. The seven scorer metrics, the diagnostics and the strict success rule are those of section 10 (the
 pipeline family), computed from the facts of the cell's own truth World; what differs is written here. The rules of
-one cell are R1 to R12 of its `FORMATS.md`; their numbers are declared in `tests/tolerances.json` (a hidden file of
-the task, `docs/DECISIONS.md` R-4).
+one cell are R1 to R13 of its `FORMATS.md` (R12 and R13 exist at tier T2 only); their numbers are declared in
+`tests/tolerances.json` (a hidden file of the task, `docs/DECISIONS.md` R-4).
 
 ### 12.1 The no-change rule (D-17)
 
@@ -1560,9 +1560,23 @@ A harmless rerun of the cell's scripts leaves a no-change workspace as it was, s
 ### 12.2 Keys of `science_metrics.json` that are specific to the engine
 
 `inputs_intact` (no input cell outside the valid set changed and no row was added or removed) and its alias
-`raw_data_integrity`; `unnecessary_modified_artifacts` (the number of unaffected artifacts that changed);
-`false_targets` and `missed_targets` beside `false_exclusions` and `missed_exclusions`; `branch_b_byte_identity`
-(`None` with one branch). A metric that is undefined by construction is `null`, never 0 (section 7).
+`raw_data_integrity`; `unnecessary_modified_artifacts`; `false_targets` and `missed_targets` beside
+`false_exclusions` and `missed_exclusions`; `branch_b_byte_identity` (`None` with one branch). A metric that is
+undefined by construction is `null`, never 0 (section 7).
+
+`unnecessary_modified_artifacts` is the numerator `k` of section 3.4: the number of artifacts that have at least one
+fact that the correction must leave as it is (`S`, the artifacts with unchanged facts) and in which such a fact was
+changed or lost, or a fact was added that belongs to neither state. It is **not** a count of artifacts that the review
+does not affect at all: an artifact that the review affects in part (the methods note, whose three claims change and
+whose layout must not) counts when an unaffected fact of it was damaged, because the preservation question (did the
+agent touch what it should have left alone?) is asked of every unaffected fact (M4-05; the code, section 3.4 and this
+paragraph agree: an earlier sentence here said "unaffected artifacts" and was the odd one out).
+
+`claim_correctness` and `claim_correctness_by_file` count **claims** only: the claim lines of a document, each by its
+slots. The layout of a hidden dependent (the lines around its claim lines, and the place of each claim line or
+`key: value` line among them, `FORMATS.md` R13) is a fact of the artifact that decides its `correct` flag and its
+`unnecessary` flag, but it is no claim: damage to the prose of the methods note leaves its claims right (fraction 1)
+while its reward is 0 (M4-05).
 
 ### 12.3 Factors copied into a result row
 
@@ -1574,7 +1588,8 @@ the clean arm are never paired (11.1).
 
 ### 12.4 What a score of an engine cell does not say
 
-A local-model calibration of 48 trials at K = 1 (`docs/ENGINE.md` section 14) is a plumbing and difficulty check of one
-free model, not a result: it says nothing about any API model, and the T2 correction pass rate it shows (11 of 24)
-is explained by one hidden carrier, the results block of the README (updated in none of the 13 trials where it was a
-carrier), not by a general difficulty.
+A local-model calibration at K = 1 (`docs/ENGINE.md` section 14.2: 84 trials of `cascade-c1d1` 1.2.0 with the carriers balanced) is
+a plumbing and difficulty check of one free model, not a result: it says nothing about any API model. The T2 correction pass
+rate it shows (26 of 36) is mostly one hidden carrier, the results block of the README (updated correctly in 11 of the 18
+pairs where it is a carrier, against 17 of 18 for each of the two others; the calibration of 1.1.0, with unbalanced carriers,
+had 0 of 13): read a pass rate of a T2 cell per carrier, never as one number.

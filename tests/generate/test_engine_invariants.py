@@ -22,8 +22,19 @@ from cascadebench.generate.engine import audit, factors, layers, model
 from cascadebench.generate.engine import scorer as scorer_module
 from cascadebench.generate.scenarios import d1_growth_spec as spec
 from cascadebench.seeds import DeterministicRNG
+from cascadebench.stats.proportions import binomial_interval
 
 PAIRS = support.BOTH_PAIRS
+
+
+def over(successes: int, pairs: int, cap: float) -> bool:
+    """Whether ``successes`` of ``pairs`` show, at 95%, that the rate lies above ``cap``.
+
+    A cap on a rate is a claim about the rate, not about one sample: with a true rate of one third a
+    sample of 40 pairs has more than half of them solved about one time in fifty.  The tests fail
+    when the lower bound of the Wilson interval is above the cap (D-20, M4-02).
+    """
+    return binomial_interval(successes, pairs, confidence=0.95).lo > cap
 
 
 # ----------------------------------------------------------------------------- I-2 bi-consistency
@@ -99,6 +110,13 @@ def _check_plan(f, built, pair: int) -> None:
     alarm = plan["false_alarm"]
     assert abs(log[(alarm[0], alarm[1])]["offset_mm"]) >= 3
     assert plan["log_reader_ids"] != plan["targets"]
+    # the look-alikes have the same log: all sessions but one logged, one stray session each (D-20)
+    for spec_ in plan["background_specs"]:
+        sessions = range(spec_["first"], spec_["last"] + 1)
+        logged = [s for s in sessions if log[(s, spec_["sensor"])]["offset_mm"] == spec_["delta"]]
+        assert len(logged) == len(sessions) - 1 and spec_["miss"] not in logged
+        stray = log[(spec_["alarm"][0], spec_["alarm"][1])]["offset_mm"]
+        assert stray == spec_["alarm"][2] and abs(stray) >= 3
     # the decoy of the scenario is still there and is not a look-alike window (E03)
     assert plan["decoy_ids"] and not set(plan["decoy_ids"]) & set(plan["targets"])
     background = plan["background"]
@@ -130,10 +148,17 @@ def test_no_data_only_detector_solves_half_of_the_t1_correction_arms(chunk: int)
     pairs = audit.pairs_of("T1", 500, 3000 + 1500 * chunk)
     result = audit.simulate(CELL, 20261208, pairs)
     for name in audit.DETECTORS:
-        assert result["solved"].get(name, 0) / result["pairs"] <= 0.5, (name, result["solved"])
-    # the scans are the strongest readers: they must not be the better part of a half either
+        assert not over(result["solved"].get(name, 0), result["pairs"], 0.5), (
+            name,
+            result["solved"],
+        )
+    # the scans are the strongest readers: the fault is one of three windows of one shape, so they
+    # solve about a third (D-20); they must not be the better part of a half either
     for name in audit.WINDOW_DETECTORS:
-        assert result["solved"].get(name, 0) / result["pairs"] <= 0.45, (name, result["solved"])
+        assert not over(result["solved"].get(name, 0), result["pairs"], 0.45), (
+            name,
+            result["solved"],
+        )
     for name in set(audit.DETECTORS) - set(audit.WINDOW_DETECTORS):
         assert result["solved"].get(name, 0) / result["pairs"] <= 0.05, (name, result["solved"])
     assert result["z"][0] >= 2.0 and result["z"][1] <= 6.5
@@ -147,7 +172,10 @@ def test_no_data_only_detector_solves_half_of_the_t2_correction_arms(start: int)
     """120 T2 pairs (large registers: each costs seconds); the scans use the loose band of T2."""
     result = audit.simulate(CELL, 20261208, audit.pairs_of("T2", 40, start))
     for name in audit.DETECTORS:
-        assert result["solved"].get(name, 0) / result["pairs"] <= 0.5, (name, result["solved"])
+        assert not over(result["solved"].get(name, 0), result["pairs"], 0.5), (
+            name,
+            result["solved"],
+        )
     assert result["z_mean"][0] >= 2.5 and result["z_mean"][1] <= 6.0
     assert result["flips"] / result["pairs"] <= 0.7
 

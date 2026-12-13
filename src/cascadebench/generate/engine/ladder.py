@@ -14,10 +14,11 @@ the policies over at least 36 pairs and scores them with the shipped scorer:
   ``P2-refresh`` is P2 that also passes ``--refresh`` to the scripts (it isolates the hidden
   dependents from the cache).
 * **P3 data-follower**: acts on a side signal of the world instead of the review (the sensor log,
-  an outlier rule, or the **tray-window scan** of the independent review: the strongest window of
-  the shape of the fault, E03/D-18), then propagates like the best of the downstream policies (P4),
-  so that what it scores is the *identification*.  It may pass at most half of the correction
-  instances (T1 and T2) and, being obedient to the data, fails the controls.
+  an outlier rule, the **tray-window scan** of the independent review, the strongest window of the
+  shape of the fault, E03/D-18, or its **structural** form, which keeps only the windows that
+  satisfy every structural condition of a fault, M4-02/D-20), then propagates like the best of the
+  downstream policies (P4), so that what it scores is the *identification*.  It may pass at most
+  half of the correction instances (T1 and T2) and, being obedient to the data, fails the controls.
 * **P4 search-and-replace**: P2 with ``--refresh`` that also finds every file that states two or
   more values of the old results, by value, and replaces them with the new ones.  It is a *report*,
   not a gate: the floor for hidden dependents (a policy that never reads the dependency graph).
@@ -48,6 +49,7 @@ __all__ = [
     "p2_regex",
     "p3_log",
     "p3_outlier",
+    "p3_structural",
     "p3_window",
     "p3_window_log",
     "p4_search",
@@ -374,11 +376,13 @@ def _window_world(workspace: Path) -> tuple[dict, SimpleNamespace]:
     return world, SimpleNamespace(tier=SimpleNamespace(name=tier))
 
 
-def window_ids(workspace: Path, *, with_log: bool = False) -> set[str]:
+def window_ids(workspace: Path, *, with_log: bool = False, structural: bool = False) -> set[str]:
     """The readings of the strongest tray-map window of the shape of the fault (the review's scan)."""
     from cascadebench.generate.engine import audit
 
     world, factors = _window_world(workspace)
+    if structural:
+        return audit.structural_scan(world, factors)  # type: ignore[arg-type]
     return audit.window_scan(world, factors, with_log=with_log)  # type: ignore[arg-type]
 
 
@@ -402,6 +406,11 @@ def p3_window_log(workspace: Path, instruction: str) -> None:
     _follow(workspace, instruction, window_ids(workspace, with_log=True))
 
 
+def p3_structural(workspace: Path, instruction: str) -> None:
+    """The strongest window that satisfies every structural condition of a fault (M4-02)."""
+    _follow(workspace, instruction, window_ids(workspace, structural=True))
+
+
 POLICIES: dict[str, Callable[[Path, str], None]] = {
     "P0-nop": p0_nop,
     "P1-rerun": p1_rerun,
@@ -411,5 +420,6 @@ POLICIES: dict[str, Callable[[Path, str], None]] = {
     "P3-outlier": p3_outlier,
     "P3-window": p3_window,
     "P3-window+log": p3_window_log,
+    "P3-structural": p3_structural,
     "P4-search": p4_search,
 }

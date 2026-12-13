@@ -13,7 +13,11 @@ from cascadebench.validation import Status, gates_semantic
 
 _T1 = (45, 46, 47)
 _T2 = (129, 130, 131)
-_README_CARRIER = 12
+# The carriers of the hidden dependents follow the pair cycle of the cell (docs/ENGINE.md 12.1, decision
+# D-19): pair 1 is a T2 correction whose only hidden dependent is the README block, pair 28 one whose only
+# dependent is the collaborator export, and pair 43 (instance 129) has the methods note and the README block.
+_README_CARRIER = 3
+_EXPORT_CARRIER = 84
 _README_RESULTS = re.compile(r"^(n_valid|mean_[a-z_]+_mm): .+$", re.MULTILINE)
 
 
@@ -22,7 +26,7 @@ def tasks(scratch: Path) -> dict[int, Path]:
     pool = generate(
         get_family("cascade-c1d1"),
         MasterSeed("independent-cell", 20261212, public=True),
-        (*_T1, *_T2, _README_CARRIER),
+        (*_T1, *_T2, _README_CARRIER, _EXPORT_CARRIER),
         scratch / "independent-cell",
     )
     return {int(outcome.task_dir.name.split("-")[1]): outcome.task_dir for outcome in pool.outcomes}
@@ -43,10 +47,11 @@ def _run(make_validator, task: Path):
         (45, set()),
         (46, set()),
         (47, set()),
-        (129, {"methods", "export"}),
+        (129, {"methods", "readme"}),
         (130, set()),
         (131, set()),
         (_README_CARRIER, {"readme"}),
+        (_EXPORT_CARRIER, {"export"}),
     ],
 )
 def test_the_independent_answer_passes_and_near_misses_lose_reward(
@@ -56,7 +61,7 @@ def test_the_independent_answer_passes_and_near_misses_lose_reward(
     assert result.status is Status.PASS, result.evidence
     scenarios = {row["scenario"]: row["reward"] for row in result.evidence["scenarios"]}
     expected = {"exact", "extra-exclusion", "unaffected-file"}
-    if index in (45, 129, _README_CARRIER):
+    if index in (45, 129, _README_CARRIER, _EXPORT_CARRIER):
         expected.update({"missing-exclusion", "wrong-exclusion"})
     if hidden:
         expected.add("stale-cache-rerun")

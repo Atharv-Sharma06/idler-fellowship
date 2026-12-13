@@ -16,8 +16,15 @@ measures
   keeps those that lie in the published band of 2.0 to 6.5 SDs from the rest of their fertilizer
   and takes the one whose mean z times the root of its size is the largest (``window-scan``), or
   the one that also carries the log signature of the fault (``window-scan+log``: the same maximal
-  offset in every session of the window but one).  Invariant I-4 requires that none of them solves
-  the correction arm in more than half of the instances.
+  offset in every session of the window but one) and the **structural scan** (``window-structural``,
+  M4-02): the windows that also satisfy every structural condition that a reader of the three CSV
+  files can check (no misreading of the session range selects the same set, the scenario's own
+  harmless drift is not on the sensor, the contrasts of the register stay apart once it is removed)
+  and that a large entry of the log which no window explains fits (outside the window's sessions,
+  60 to 100% of its offset).  Invariant I-4 requires that none of them solves the correction arm in
+  more than half of the instances; since D-20 the fault is a window drawn at random from three of
+  the same shape, so the best of them solves about one in three
+  (``tests/generate/test_engine_exchange.py`` tests the claim itself).
 
 At T2 a window has tens or hundreds of readings, whose spread is wider than the band: the scan
 accepts a window whose *mean* lies 2.5 to 6.0 SDs out with nine in ten readings in the band, the
@@ -46,6 +53,7 @@ __all__ = [
     "merge",
     "pairs_of",
     "simulate",
+    "structural_scan",
     "window_scan",
     "z_values",
 ]
@@ -53,7 +61,7 @@ __all__ = [
 LOG_THRESHOLDS = (2, 3, 5, 8)
 OUTLIER_Z = (2.0, 2.5, 3.0)
 GROUP_Z = (1.5, 2.0, 2.5)
-WINDOW_DETECTORS = ("window-scan", "window-scan+log")
+WINDOW_DETECTORS = ("window-scan", "window-scan+log", "window-structural")
 DETECTORS = (
     *(f"log>={t}" for t in LOG_THRESHOLDS),
     *(f"outlier>{z}" for z in OUTLIER_Z),
@@ -95,15 +103,12 @@ def _in_band(z: list[float], loose: bool) -> bool:
     return False
 
 
-def window_scan(world: model.World, f: model.Factors, *, with_log: bool = False) -> set[str]:
-    """The tray-window scan of the independent review: the readings of the strongest window.
+def _windows(world: model.World, f: model.Factors) -> list[dict[str, Any]]:
+    """Every window of the shape of the fault that lies in the band, with what a reader can say.
 
     Every window of ``c1_invalid.WINDOW_LENGTHS`` sessions of one sensor, with as many readings as
-    the generator allows, all of one fertilizer other than the control, is a candidate; its z is
-    measured against the mean and the sample SD of the *other* readings of that fertilizer.  A
-    candidate whose readings are in the band competes with the strength ``|mean z| * sqrt(n)``.
-    With ``with_log`` only candidates with the log signature of the fault compete: all but one
-    session logged with the same offset, the largest of the log, on the side of the shift.
+    the generator allows, all of one fertilizer other than the control; its z is measured against
+    the mean and the sample SD of the *other* readings of that fertilizer.
     """
     rows = world["tables"]["readings"]
     sensor_of = c1_invalid._sensor_map(world)
@@ -113,12 +118,7 @@ def window_scan(world: model.World, f: model.Factors, *, with_log: bool = False)
     cells: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for r in rows:
         cells.setdefault((sensor_of[r["record_id"]], r["session"]), []).append(r)
-    large = {
-        (r["session"], r["sensor_id"]): r["offset_mm"]
-        for r in world["tables"]["sensor_log"]
-        if abs(r["offset_mm"]) >= LARGE_OFFSET
-    }
-    best: tuple[float, tuple[str, ...]] = (0.0, ())
+    out = []
     for sensor in sorted({r["sensor_id"] for r in world["tables"]["sensor_log"]}):
         for length in sorted(set(c1_invalid.WINDOW_LENGTHS)):
             for first in range(2, sessions - length + 1):
@@ -144,23 +144,139 @@ def window_scan(world: model.World, f: model.Factors, *, with_log: bool = False)
                 z = [(r["growth_mm"] - mean) / sd for r in hit]
                 if not _in_band(z, loose):
                     continue
-                if with_log:
-                    values = [large.get((s, sensor), 0) for s in range(first, last + 1)]
-                    given = [v for v in values if v]
-                    if not (
-                        len(given) == length - 1
-                        and len(set(given)) == 1
-                        and large
-                        and abs(given[0]) == max(abs(v) for v in large.values())
-                        and given[0] * sum(z) > 0
-                    ):
-                        continue
-                strength = abs(sum(z) / len(z)) * len(z) ** 0.5
-                if with_log:  # the reading must also fit its treatment once the offset is removed
-                    strength = 1 / (1 + sum((v - given[0] / sd) ** 2 for v in z) / len(z))
-                if strength > best[0]:
-                    best = (strength, tuple(sorted(ids)))
+                out.append(
+                    {
+                        "sensor": sensor,
+                        "first": first,
+                        "last": last,
+                        "length": length,
+                        "ids": ids,
+                        "treatment": treatment,
+                        "z": z,
+                        "sd": sd,
+                        "strength": abs(sum(z) / len(z)) * len(z) ** 0.5,
+                    }
+                )
+    return out
+
+
+def window_scan(world: model.World, f: model.Factors, *, with_log: bool = False) -> set[str]:
+    """The tray-window scan of the independent review: the readings of the strongest window.
+
+    A candidate whose readings are in the band competes with the strength ``|mean z| * sqrt(n)``.
+    With ``with_log`` only candidates with the log signature of the fault compete: all but one
+    session logged with the same offset, the largest of the log, on the side of the shift.
+    """
+    large = {
+        (r["session"], r["sensor_id"]): r["offset_mm"]
+        for r in world["tables"]["sensor_log"]
+        if abs(r["offset_mm"]) >= LARGE_OFFSET
+    }
+    best: tuple[float, tuple[str, ...]] = (0.0, ())
+    for window in _windows(world, f):
+        z, sd = window["z"], window["sd"]
+        strength = window["strength"]
+        if with_log:
+            sensor, first, last, length = (
+                window["sensor"],
+                window["first"],
+                window["last"],
+                window["length"],
+            )
+            values = [large.get((s, sensor), 0) for s in range(first, last + 1)]
+            given = [v for v in values if v]
+            if not (
+                len(given) == length - 1
+                and len(set(given)) == 1
+                and large
+                and abs(given[0]) == max(abs(v) for v in large.values())
+                and given[0] * sum(z) > 0
+            ):
+                continue
+            # the reading must also fit its treatment once the offset is removed
+            strength = 1 / (1 + sum((v - given[0] / sd) ** 2 for v in z) / len(z))
+        if strength > best[0]:
+            best = (strength, tuple(sorted(window["ids"])))
     return set(best[1])
+
+
+def structural_scan(world: model.World, f: model.Factors) -> set[str]:
+    """The strongest window that satisfies every structural condition of a fault (M4-02).
+
+    A reader of the three CSV files who knows the design keeps the windows of the shape of the
+    fault in the band that (1) carry the log signature (all sessions but one logged with one offset
+    of 3 mm or more, on the side of the shift), (2) are not on the sensor of the scenario's own
+    small drift, (3) are selected by none of the four misreadings of the session range, (4) leave
+    the three means of the register 1.5 mm apart once removed; and then, of those, the ones that a
+    large entry of the log which no kept window explains *fits* (outside the window's sessions, 60
+    to 100% of its offset).  It takes the strongest of the last set (or of the first, if the last
+    is empty).  The review's own detector is stricter than this (it needs exactly one such entry);
+    this one needs none and accepts any number, so that it is not a detector of one design.
+    """
+    rows = world["tables"]["readings"]
+    log = world["tables"]["sensor_log"]
+    sensor_of = c1_invalid._sensor_map(world)
+    large = {
+        (r["session"], r["sensor_id"]): r["offset_mm"]
+        for r in log
+        if abs(r["offset_mm"]) >= LARGE_OFFSET
+    }
+    small = {r["sensor_id"] for r in log if 0 < abs(r["offset_mm"]) < LARGE_OFFSET}
+    kept = []
+    for window in _windows(world, f):
+        sensor, first, last, length = (
+            window["sensor"],
+            window["first"],
+            window["last"],
+            window["length"],
+        )
+        if sensor in small:
+            continue
+        cells = [(s, sensor) for s in range(first, last + 1) if (s, sensor) in large]
+        values = {large[c] for c in cells}
+        if (
+            len(cells) != length - 1
+            or len(values) != 1
+            or next(iter(values)) * sum(window["z"]) <= 0
+        ):
+            continue
+        ids = window["ids"]
+
+        def selected(a: int, b: int, sensor: str = sensor) -> set[str]:
+            return {
+                r["record_id"]
+                for r in rows
+                if sensor_of[r["record_id"]] == sensor and a <= r["session"] <= b
+            }
+
+        if any(
+            selected(a, b) == ids
+            for a, b in ((first + 1, last), (first, last - 1), (first - 1, last), (first, last + 1))
+        ):
+            continue
+        means = []
+        for treatment in sorted({r["treatment"] for r in rows}):
+            kept_values = [
+                r["growth_mm"]
+                for r in rows
+                if r["treatment"] == treatment and r["record_id"] not in ids
+            ]
+            means.append(sum(kept_values) / len(kept_values))
+        if min(abs(a - b) for i, a in enumerate(means) for b in means[i + 1 :]) < 1.5:
+            continue
+        kept.append({**window, "offset": next(iter(values)), "cells": set(cells)})
+    owned = set().union(*(k["cells"] for k in kept)) if kept else set()
+    strays = {c: o for c, o in large.items() if c not in owned}
+
+    def fits(k: dict[str, Any]) -> bool:
+        return any(
+            not k["first"] <= c[0] <= k["last"] and 0.6 <= abs(o) / abs(k["offset"]) <= 1.0
+            for c, o in strays.items()
+        )
+
+    pool = [k for k in kept if fits(k)] or kept
+    best = max(pool, key=lambda k: (k["strength"], sorted(k["ids"])), default=None)
+    return set(best["ids"]) if best else set()
 
 
 def detector_sets(world: model.World, f: model.Factors | None = None) -> dict[str, set[str]]:
@@ -200,6 +316,7 @@ def detector_sets(world: model.World, f: model.Factors | None = None) -> dict[st
     if f is not None:
         out["window-scan"] = window_scan(world, f)
         out["window-scan+log"] = window_scan(world, f, with_log=True)
+        out["window-structural"] = structural_scan(world, f)
     return out
 
 

@@ -71,6 +71,31 @@ byte of any instance of a family is a new version of the family and a new golden
   by the engine's C1D1 cell; the two design findings and six scorer departures of its independent review
   are not fixed in 1.0.0 but become design rules of the engine. There is no human validation.
 
+## cascade-c1d1 1.2.0 (2026-12-08)
+
+* **Documented (`docs/ENGINE.md` section 15, `docs/DECISIONS.md` D-19 and D-20; uncommitted when this
+  entry was written, built and tested, not yet reviewed again):** the fixes of the independent review of
+  1.1.0 (`docs/reviews/engine_m4_review.md`, commit 6ac8bed, verdict: hold the pilot). M4-02 (critical): the
+  fault window and its two look-alike windows are drawn by one procedure under the same conditions and the
+  same log relations (one session of each window logged `ok`, one stray session logged high, a
+  look-alike's included), and the review names one of the three by a draw that reads nothing of the data, so
+  that nothing computable from `data/readings.csv`, `data/tray_map.csv` and `data/sensor_log.csv` tells the
+  fault from a look-alike (the observed data are equal whichever window is the fault; 2,000 plans of each
+  tier pass a test of every computable feature and of the position under every ordering). It costs the
+  guarantee that the three wrong readings of the tray map select another set than the fault (all three do in
+  about a third of the plans, at least two in about two thirds, none in about one in eight), and the drawn
+  ranks of D-18 are gone (the strongest window is the fault one
+  time in three by construction). M4-01: one contract for every file that states a count, a mean or a
+  standard deviation (R10 lists the files that are checked, R11 and R13 and the instruction say the same
+  thing, no rule says "only"), and the carriers of the hidden dependents are balanced over the T2 cycle (each
+  in 9 of 18 pairs; the methods note may now stand alone, `hidden_carriers` has a seventh value). M4-03: the
+  text of the title and of every label of the figure is the text of its own element, exactly, and
+  `data-role` is on axes and error bars only. M4-04: the layout of the README block and of the methods
+  note (where each result line is among the other lines) is checked. M4-05: the layout is no claim in
+  `claim_correctness`; `unnecessary_modified_artifacts` is the numerator of UMR (METRICS 3.4 and 12.2 agree).
+  Because the instance seed depends on the family version and the bytes of every instance changed, the
+  golden pins of `tests/generate/test_engine_determinism.py` were written again.
+
 ## cascade-c1d1 1.1.1 (2026-12-08)
 
 * **Documented (`docs/ENGINE.md` sections 4 and 8.7, `docs/VALIDATION.md` section 5):** every instance
@@ -90,8 +115,9 @@ byte of any instance of a family is a new version of the family and a new golden
   E16"):** tiers T1 and T2 (pair `p` is T1 for `p % 3 == 0` and T2 for `p % 3 == 1`; the pairs with
   `p % 3 == 2` raise `UnimplementedTier` until milestone M5): large registers, the stale-cache trap and the
   hidden dependents at T2, and the fixes E01 to E16 of the M1 review. **Documented (`docs/ENGINE.md`):**
-  built and tested; M4 had an independent review (`docs/reviews/engine_m4_review.md`, commit 6ac8bed: hold the pilot, one critical finding, fixes in progress). It is a draft family in the card: B07 only warns
-  about it, and only when a task of it is in the set.
+  built and tested; M4 had an independent review (`docs/reviews/engine_m4_review.md`, commit 6ac8bed: hold the pilot, one
+  critical, seven major and three minor findings), whose engine findings are fixed in 1.2.0 (above). It is a draft
+  family in the card: B07 only warns about it, and only when a task of it is in the set.
 
 ## cascade-c1d1 1.0.0 (2026-12-08)
 

@@ -77,16 +77,21 @@ METRIC_KEYS = (
 #: docs/ENGINE.md section 8.5.
 DOCUMENTED: tuple[str, ...] = ("huge-number", "label-lost", "label-swapped")
 #: The errors of the engine's scorer that are rules of 1.1.0 which the 1.0.0 independent scorer does
-#: not have (docs/ENGINE.md section 12.9): a mutant that triggers one is rejected by the engine
+#: not have (docs/ENGINE.md sections 8.5 and 13): a mutant that triggers one is rejected by the engine
 #: (reward 0) and may be accepted by the independent scorer, or credited more in a partial-credit
 #: metric.  E09: exactly one space follows ``]`` of a claim line and a carriage return needs a line
 #: feed; E14: the title and the labels of the figure are compared as written; E02 and E08: a fill or
-#: a stroke is a colour of the published palette and a size is greater than zero.  An error is one
-#: of these rules when it contains one of the parts below.
+#: a stroke is a colour of the published palette and a size is greater than zero; M4-03 (1.2.0): the
+#: axis title and every tick label are compared as written too, so that a space, a tab or a line
+#: break around or inside such a text is a different text (the engine says "unexpected text in the
+#: plotting area"; the 1.0.0 scorer collapses white space and accepts, which is how a reward
+#: disagreement with that error comes about: if the independent scorer accepts, the two texts differ
+#: only in white space).  An error is one of these rules when it contains one of the parts below.
 RULE_CHANGES: tuple[str, ...] = (
     "exactly one space follows the claim id",
     "a carriage return must be followed by a line feed",
     "a title or a label is not written as published",
+    "unexpected text in the plotting area",
     "is not a visible colour of the palette",
     "must be greater than 0",
 )

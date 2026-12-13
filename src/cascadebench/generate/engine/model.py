@@ -221,8 +221,10 @@ class ArtifactSpec:
     lists ``(name, type)`` with type ``int``, ``decimal``, ``str`` or ``bool`` for a table, and
     ``key`` its key columns.  ``in_graph=False`` marks a hidden dependent (T2 and up): it exists and
     is scored, but ``dependency_graph.json`` does not list it.  ``exact_prose`` (``claims`` only):
-    every line that is not a claim line must stay as it is, so that an edit of a sentence is a
-    change that the check sees (the family's published free text names no such file).
+    the skeleton of the file stays as it is: every line that is not a claim line, and each claim
+    line in its own place among them (its sentence is the claim; its position is part of the
+    layout), so that an edit of a sentence or a claim line moved out of its section is a change
+    that the check sees (FORMATS.md R13).  The layout is no claim and no claim metric counts it.
     """
 
     path: str

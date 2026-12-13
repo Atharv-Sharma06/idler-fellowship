@@ -223,17 +223,23 @@ def test_task_metadata_cannot_reconstruct_a_held_out_answer():
 
 
 def test_clean_has_no_large_audit_offset_except_in_the_background_windows(tmp_path):
-    """D-18: every instance carries legitimate look-alikes of the fault, logged as drifts;
-    the clean one has no other large offset (no fault, no false alarm)."""
+    """D-18, D-20: every instance carries legitimate look-alikes of the fault, logged as drifts and
+    each with one stray session logged high like the fault's own; the clean one has no other large
+    offset (no fault, so no logged fault and no stray of a fault)."""
     _, reference = install(instance(2), tmp_path)
     _, log = observed(tmp_path)
     planted = {
         (r["session"], r["sensor_id"]) for r in reference["world_obs"]["tables"]["background"]
     }
-    assert planted
+    specs = reference["plan"]["background_specs"]
+    strays = {(spec["alarm"][0], spec["alarm"][1]) for spec in specs}
+    assert planted and len(specs) == len(strays) == 2
+    for spec in specs:  # the whole window is logged, a session without a reading of it included
+        planted |= {(s, spec["sensor"]) for s in range(spec["first"], spec["last"] + 1)}
     for row in log:
         if abs(int(row["offset_mm"])) > 2:
-            assert (int(row["session"]), row["sensor_id"]) in planted, row
+            cell = (int(row["session"]), row["sensor_id"])
+            assert cell in planted or cell in strays, row
 
 
 def test_as_built_distinguishes_clean_log_decoys(tmp_path):

@@ -26,6 +26,10 @@ from cascadebench.generate.families.cells import CascadeC1D1Family
 
 SEED = MasterSeed("review-m4-parity", 79134167, public=True)
 FAMILY = CascadeC1D1Family()
+#: A T2 correction whose hidden dependents are the methods note and the README block: pair 22, the
+#: eighth of the T2 cycle.  The review pinned index 57; the carrier table was balanced in 1.2.0
+#: (decision D-19) and index 57 no longer has a methods note.
+BOTH = 66
 
 
 def generated(index, root):
@@ -60,12 +64,8 @@ def run_analysis(workspace, script, *options):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-01 R11 excludes the manually maintained result formats required by R13",
-)
 def test_recording_rule_allows_required_hidden_carriers(tmp_path):
-    work, _ = generated(57, tmp_path)
+    work, _ = generated(BOTH, tmp_path)
     formats = (work / "FORMATS.md").read_text()
     assert "## Results of the last analysis" in (work / README).read_text()
     row = next(line for line in formats.splitlines() if line.startswith("| new counts, means"))
@@ -73,12 +73,8 @@ def test_recording_rule_allows_required_hidden_carriers(tmp_path):
     assert re.search(r"R13|hidden dependent|README", row + section), row
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-01 R12 and R13 direct the reader to a checked-file list absent from R10",
-)
 def test_checked_file_scope_cross_reference_points_to_a_list(tmp_path):
-    work, _ = generated(57, tmp_path)
+    work, _ = generated(BOTH, tmp_path)
     formats = (work / "FORMATS.md").read_text()
     instruction = (tmp_path / "instruction.md").read_text()
     files = formats.split("## R10", 1)[1].split("## R11", 1)[0]
@@ -87,10 +83,6 @@ def test_checked_file_scope_cross_reference_points_to_a_list(tmp_path):
         assert "README.md" in files and "docs/methods_note.md" in files
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-02 the sensor log and tray-map structure disclose the true correction without the review",
-)
 @pytest.mark.parametrize("tier_offset", [0, 3], ids=["T1", "T2"])
 def test_data_only_fault_signature_stays_below_detection_gate(tmp_path, tier_offset):
     solved = 0
@@ -105,9 +97,6 @@ def test_data_only_fault_signature_stays_below_detection_gate(tmp_path, tier_off
     assert solved <= pairs / 2, f"{solved}/{pairs} targets recovered from published CSV files alone"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4-03 SVG text and data-role are accepted outside the R4 rules"
-)
 @pytest.mark.parametrize("mutate", [padded_title_with_description, extra_role_on_bar])
 def test_figure_rejects_invalid_node_even_if_required_text_exists_elsewhere(tmp_path, mutate):
     work, reference = generated(3, tmp_path)
@@ -120,13 +109,9 @@ def test_figure_rejects_invalid_node_even_if_required_text_exists_elsewhere(tmp_
     assert score_instance(work, reference)["reward"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4-04 R13 requires the result block and the claims to retain their positions",
-)
 @pytest.mark.parametrize(("relative", "mutate"), [(README, moved_readme), (METHODS, moved_methods)])
 def test_hidden_facts_cannot_be_detached_from_their_sections(tmp_path, relative, mutate):
-    work, reference = generated(57, tmp_path)
+    work, reference = generated(BOTH, tmp_path)
     solve(tmp_path, work)
     file = work / relative
     original = file.read_text()
@@ -135,11 +120,8 @@ def test_hidden_facts_cannot_be_detached_from_their_sections(tmp_path, relative,
     assert score_instance(work, reference)["reward"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4-05 the methods note's prose digest is counted as a claim"
-)
 def test_methods_prose_damage_does_not_change_claim_correctness(tmp_path):
-    work, reference = generated(57, tmp_path)
+    work, reference = generated(BOTH, tmp_path)
     solve(tmp_path, work)
     methods = work / METHODS
     methods.write_text(methods.read_text().replace("# Methods note", "# Planning note"))
@@ -192,7 +174,7 @@ def test_bundle_metrics_and_independent_reward_on_each_arm(tmp_path, index):
 
 
 def test_rerun_leaves_each_manual_carrier_untouched(tmp_path):
-    for index in (57, 129):
+    for index in (BOTH, 21):  # the methods note and the README block; the export alone
         task = tmp_path / str(index)
         work, reference = generated(index, task)
         manual = {
@@ -220,11 +202,6 @@ def test_rerun_leaves_each_manual_carrier_untouched(tmp_path):
         assert score_instance(work, reference)["reward"] == 0
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="REVIEW M4-11 the measured T2 task size table describes earlier bytes (1.1.1 moved the "
-    "draw so that it passes by chance; the table is refreshed from the final bytes in the fix round)",
-)
 def test_documented_t2_size_max_covers_the_published_measurement_instance():
     docs = (Path(__file__).resolve().parents[2] / "docs/ENGINE.md").read_text()
     sizes = docs.split("### 12.2 ", 1)[1].split("### 12.3 ", 1)[0]

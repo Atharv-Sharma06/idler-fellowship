@@ -116,8 +116,6 @@ def test_the_t2_and_t3_parameters_follow_their_tiers() -> None:
             carriers = r["hidden_carriers"].split("+")
             assert len(carriers) == r["hidden_dependents"] and len(set(carriers)) == len(carriers)
             assert set(carriers) <= {"methods", "export", "readme"}
-            assert carriers != ["methods"], "at least one carrier holds no claim tag"
-            assert set(carriers) - {"methods"}, r
         if r["tier"] == "T3":
             assert r["partner"] == "criterion" and r["code_fault"] == "lite"
             assert r["correction_form"] in ("join", "inference")
@@ -185,23 +183,65 @@ def test_pair_indices_lists_the_instances_of_the_pairs_whose_tier_is_built() -> 
     assert len(factors.pair_indices(range(60))) == 3 * 40
 
 
-def test_the_carrier_table_is_balanced_and_not_aliased() -> None:
-    rows = [factors.factors_for_pair(p, ALL).as_params() for p in range(54) if p % 3 == 1]
-    assert len(rows) == 18
+CARRIERS = ("export", "readme", "methods")
+OTHER_FACTORS = ("dependency_depth", "branches", "correction_form", "rows_class", "cache_key")
+
+
+def _t2_rows(pairs: int) -> list[dict]:
+    """The factor records of the first ``pairs`` pairs of tier T2 (pair ``3j + 1``)."""
+    return [factors.factors_for_pair(3 * j + 1, ALL).as_params() for j in range(pairs)]
+
+
+def _has(row: dict, carrier: str) -> bool:
+    return carrier in row["hidden_carriers"].split("+")
+
+
+def test_each_carrier_is_in_half_of_the_t2_pairs_and_the_table_repeats() -> None:
+    """Decision D-19: over 72 pairs (four cycles) each carrier is in exactly half of them; with one
+    dependent each carrier is the dependent equally often, with two each pair of carriers is."""
+    rows = _t2_rows(72)
+    assert len(rows) == 72 and rows[:18] == rows[18:36] == rows[36:54] == rows[54:72]
+    for carrier in CARRIERS:
+        assert sum(_has(r, carrier) for r in rows) == 36, carrier
     one = Counter(r["hidden_carriers"] for r in rows if r["hidden_dependents"] == 1)
     two = Counter(r["hidden_carriers"] for r in rows if r["hidden_dependents"] == 2)
-    assert one == {"export": 5, "readme": 4}
-    assert two == {"methods+readme": 3, "export+readme": 3, "methods+export": 3}
-    # the search that found the table left one empty cell over 25 cross-tables: it must stay one
-    empty = 0
-    for name in ("dependency_depth", "branches", "correction_form", "rows_class", "cache_key"):
+    assert one == {"export": 12, "readme": 12, "methods": 12}
+    assert two == {"methods+readme": 12, "export+readme": 12, "methods+export": 12}
+
+
+def test_the_presence_of_a_carrier_says_nothing_about_another_factor() -> None:
+    """M4-01: within every level of the depth, the branches, the form, the rows class and the cache
+    key, each carrier is in the share of the pairs that the number of dependents gives it (the
+    sum of the dependents of the level divided by three: half, when the level holds as many pairs of
+    one dependent as of two).  The first table had the README block in 10 of the 12 join tasks."""
+    rows = _t2_rows(72)
+    for name in OTHER_FACTORS:
+        for level in sorted({r[name] for r in rows}, key=str):
+            group = [r for r in rows if r[name] == level]
+            expected = sum(r["hidden_dependents"] for r in group) / 3
+            for carrier in CARRIERS:
+                count = sum(_has(r, carrier) for r in group)
+                assert abs(count - expected) <= 0.1 * len(group), (name, level, carrier, count)
+                assert 0.35 <= count / len(group) <= 0.65, (name, level, carrier, count)
+    for level in (1, 2):  # and within the number of dependents itself, exactly
+        group = [r for r in rows if r["hidden_dependents"] == level]
+        for carrier in CARRIERS:
+            assert sum(_has(r, carrier) for r in group) == len(group) * level // 3
+    join = [r for r in rows if r["correction_form"] == "join"]
+    assert 0.4 <= sum(_has(r, "readme") for r in join) / len(join) <= 0.6
+
+
+def test_no_two_carriers_are_aliased_and_no_cross_table_cell_is_empty() -> None:
+    rows = _t2_rows(18)
+    for name in (*OTHER_FACTORS, "hidden_dependents"):
         levels = {r[name] for r in rows}
-        for carriers in set(one) | set(two):
-            for level in levels:
-                empty += not any(
-                    r["hidden_carriers"] == carriers and r[name] == level for r in rows
-                )
-        assert len({(r["hidden_carriers"], r[name]) for r in rows}) > len(levels)
+        for carriers in {r["hidden_carriers"] for r in rows}:
+            seen = {r[name] for r in rows if r["hidden_carriers"] == carriers}
+            if name != "hidden_dependents":  # a set of carriers has the size of its dependents
+                assert len(seen) >= 2, (name, carriers)
         for level in levels:  # no single level of another factor fixes the carriers
             assert len({r["hidden_carriers"] for r in rows if r[name] == level}) > 1
-    assert empty <= 1, empty
+        for carrier in CARRIERS:  # a carrier is present and absent in every level
+            for level in levels:
+                group = [_has(r, carrier) for r in rows if r[name] == level]
+                assert any(group) and not all(group), (name, level, carrier)

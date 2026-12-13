@@ -119,7 +119,7 @@ def _generic_parse(
             raise InvalidArtifact("exactly one space follows the claim id")
         facts = kit_parse.parse_claim_lines(text, path, grammar, zone)
         if art.exact_prose:  # a hidden dependent: every sentence stays as it is
-            facts[("prose",)] = kit_ext.claim_prose_digest(text)
+            facts[("prose",)] = kit_ext.claim_skeleton_digest(text)
         return Parsed(facts)
     if art.kind == "keyvalue":
         return Parsed(kit_ext.parse_key_values(text, scn.key_value_kinds(path), prose=True))
@@ -207,8 +207,14 @@ def score(candidate_dir: Path, reference: dict[str, Any], scn: Any, cor: Any) ->
     conclusions = scn.conclusions(factors)
     correct_conclusions = sum(right(path, key) for path, key in conclusions)
     documents = [p for p in paths if specs[p].kind == "claims"]
+    # the layout fact of a hidden dependent is no claim: damage to prose is not a wrong claim
     reports = {
-        p: kit_score.claim_report(p, expected[p], parsed[p].facts if p in parsed else {}, same)
+        p: kit_score.claim_report(
+            p,
+            {k: v for k, v in expected[p].items() if k != ("prose",)},
+            parsed[p].facts if p in parsed else {},
+            same,
+        )
         for p in documents
     }
     claim_total = sum(total for total, _ in reports.values())

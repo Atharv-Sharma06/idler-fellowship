@@ -12,7 +12,8 @@ SHA-256 digests); every function below is a superset of what it extends:
 * :func:`parse_key_values` reads README-style blocks of ``key: value`` lines (a hidden dependent
   that is a collaborator note, T2 of docs/ENGINE_DESIGN.md C.1).
 
-Public names: ``read_candidate``, ``parse_key_values``, ``KEY_RE``, ``HARD_LIMIT``.
+Public names: ``read_candidate``, ``parse_key_values``, ``claim_skeleton_digest``,
+``prose_digest``, ``KEY_RE``, ``HARD_LIMIT``.
 """
 
 from __future__ import annotations
@@ -94,18 +95,24 @@ def prose_digest(text: str, keys: Mapping[str, str]) -> str:
     return parse_key_values(text, keys, prose=True)[("prose",)]  # type: ignore[no-any-return]
 
 
-def claim_prose_digest(text: str) -> str:
-    """The SHA-256 of the lines of a document that are not claim lines, joined by LF.
+def claim_skeleton_digest(text: str) -> str:
+    """The SHA-256 of the skeleton of a document: its lines, a claim line reduced to its id.
 
     A claim line starts in the first column with ``- [claim:``, wherever it is (a fenced block
-    included, as the claim grammar counts it); a carriage return before a line feed is dropped.
+    included, as the claim grammar counts it); the digest holds its id and not its sentence, in
+    the place where the line is.  Every other line is in it as it is, in order, so an edit of a
+    sentence of prose, a claim line moved above the title or into another section, and a lost or
+    added line all change it; the sentence of a claim line does not.  A carriage return before a
+    line feed is dropped.
     """
-    others = [
-        line[:-1] if line.endswith("\r") else line
-        for line in text.split("\n")
-        if not line.startswith("- [claim:")
-    ]
-    return kit_io.sha256_hex("\n".join(others).encode())
+    lines = []
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if line.startswith("- [claim:"):
+            lines.append("\0" + line[len("- [claim:") :].partition("]")[0])
+        else:
+            lines.append(line)
+    return kit_io.sha256_hex("\n".join(lines).encode())
 
 
 def parse_key_values(text: str, keys: Mapping[str, str], *, prose: bool = False) -> kit_parse.Facts:
@@ -120,9 +127,11 @@ def parse_key_values(text: str, keys: Mapping[str, str], *, prose: bool = False)
     line, so the document is not exact; a declared key that never appears is a missing fact.
     Lines end at LF (a CR before it is dropped); nothing is evaluated.
 
-    With ``prose=True`` every other line is *prose* and must stay as it is: the fact
-    ``("prose",)`` is the SHA-256 of the prose lines joined by LF, so an edit of any line that is
-    not a result line changes it (the order of the result lines does not matter).
+    With ``prose=True`` every other line is *prose* and must stay as it is, and every result
+    line must stay in its place among them: the fact ``("prose",)`` is the SHA-256 of the lines of
+    the text joined by LF with each result line reduced to its key, so an edit of a line that is
+    not a result line, a result line that moved, was lost or was added all change it, and the value
+    of a result line does not.
     """
     for name, kind in keys.items():
         if kind not in KINDS or KEY_RE.fullmatch(name) is None:
@@ -147,6 +156,8 @@ def parse_key_values(text: str, keys: Mapping[str, str], *, prose: bool = False)
             facts[(key,)] = _value(keys[key], value)
         except (kit_io.InvalidArtifact, ValueError):
             extras.append(line)
+        else:
+            others.append("\0" + key)  # the result line stays where it is: its value is free
     facts.update({("extra", i): line for i, line in enumerate(extras)})
     if prose:
         facts[("prose",)] = kit_io.sha256_hex("\n".join(others).encode())

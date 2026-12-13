@@ -242,13 +242,7 @@ def _svg_ops(text: str) -> list[Mutation]:
 
 def _claims_ops(text: str) -> list[Mutation]:
     lines = text.split("\n")
-    claim = next(
-        i
-        for i, ln in enumerate(lines)
-        if ln.startswith("- [claim:growth_n]")
-        or ln.startswith("- [claim:summary_growth_n]")
-        or ln.startswith("- [claim:headline_growth]")
-    )
+    claim = next(i for i, ln in enumerate(lines) if ln.startswith("- [claim:"))
     numeric = next(
         (
             i
@@ -303,6 +297,14 @@ def _claims_ops(text: str) -> list[Mutation]:
         ("claims.line-deleted", "\n".join(lines[:claim] + lines[claim + 1 :]).encode(), "reject"),
         ("claims.line-duplicated", "\n".join([*lines, lines[claim]]).encode(), "reject"),
         ("claims.grammar-drift", replace(claim, lines[claim] + " Approximately."), "reject"),
+        (  # free prose may be arranged as the author likes (R6); the methods note may not (R13)
+            "claims.claims-moved-first",
+            "\n".join(
+                [ln for ln in lines if ln.startswith("- [claim:")]
+                + [ln for ln in lines if not ln.startswith("- [claim:")]
+            ).encode(),
+            "accept",
+        ),
         (
             "claims.unknown-id",
             (text + "\n- [claim:invented] Valid growth observations: 3.\n").encode(),
@@ -385,6 +387,14 @@ def _keyvalue_ops(text: str, baseline: str, exact: dict | None = None) -> list[M
         ("kv.key-deleted", replace(count, None), "reject"),
         ("kv.key-duplicated", replace(count, lines[count] + "\n" + lines[count]), "reject"),
         ("kv.key-indented", replace(count, " " + lines[count]), "reject"),
+        (
+            "kv.block-moved-first",
+            "\n".join(
+                [lines[i] for i in keyed]
+                + [ln for i, ln in enumerate(lines) if i not in set(keyed)]
+            ).encode(),
+            "reject",
+        ),
         ("kv.prose-edited", replace(prose, lines[prose] + " (revised)"), "reject"),
         ("kv.prose-deleted", replace(prose, None), "reject"),
         ("kv.prose-added", (text + "\nA new sentence.\n").encode(), "reject"),
@@ -442,7 +452,12 @@ def _structured(
         if (
             art.exact_prose
         ):  # a hidden dependent: every line that is not a claim line stays as it is
-            changed = {"claims.prose-added", "claims.heading-with-digit", "claims.fence-with-digit"}
+            changed = {
+                "claims.prose-added",
+                "claims.heading-with-digit",
+                "claims.fence-with-digit",
+                "claims.claims-moved-first",
+            }
             ops = [(n, c, "reject" if n in changed else v) for n, c, v in ops]
         return ops
     if art.kind == "keyvalue":
@@ -559,8 +574,10 @@ def test_random_byte_mutants_never_crash_the_scorer_and_accepted_ones_are_re_der
     for instance, arm in zip(support.trio(pair), support.ARMS, strict=True):
         ref = support.reference(instance)
         tier = ref["factors"]["tier"]
-        task = indep.Task(
-            support.workspace_bytes(instance), support.text(instance, "instruction.md")
+        task = (  # the independent scorer of 1.0.0 knows no T2 file (its grammar has no methods claim)
+            indep.Task(support.workspace_bytes(instance), support.text(instance, "instruction.md"))
+            if tier == "T1"
+            else None
         )
         with support.scratch() as root:
             workspace = support.solved(instance, root)
@@ -620,7 +637,8 @@ def test_the_generic_parsers_cover_the_key_value_kind() -> None:
     parsed = scorer._generic_parse(
         "notes/readme.md", "Prose.\nn: 40\nmean: 31.250\nleader: B\n", art, Scenario, None, {}
     )
-    prose = hashlib.sha256(b"Prose.\n").hexdigest()  # the lines that are not result lines
+    # the lines of the text, each result line reduced to its key (a NUL and the key)
+    prose = hashlib.sha256(b"Prose.\n\0n\n\0mean\n\0leader\n").hexdigest()
     assert parsed.facts == {("n",): 40, ("mean",): 31.25, ("leader",): "B", ("prose",): prose}
     bad = scorer._generic_parse("notes/readme.md", "n: 4\nn: 5\n", art, Scenario, None, {})
     assert ("extra", 0) in bad.facts and bad.facts[("n",)] == 4

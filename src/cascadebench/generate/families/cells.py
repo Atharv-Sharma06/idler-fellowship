@@ -43,7 +43,7 @@ class CellParams(BaseModel):
     cache_key: Literal["-", "name", "name_rows"]
     hidden_dependents: Literal[0, 1, 2]
     hidden_carriers: Literal[
-        "-", "export", "readme", "methods+export", "methods+readme", "export+readme"
+        "-", "export", "readme", "methods", "methods+export", "methods+readme", "export+readme"
     ]
     partner: Literal["-", "criterion", "units"]
     code_fault: Literal["-", "lite", "full"]

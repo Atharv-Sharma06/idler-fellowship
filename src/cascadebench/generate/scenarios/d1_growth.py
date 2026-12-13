@@ -464,7 +464,8 @@ which files each one depends on and whether each link is rebuilt by a script (ge
 maintained by hand (manual)."""
 GRAPH_PARTIAL = """dependency_graph.json lists the direct dependencies of the main
 artifacts and whether each link is rebuilt by a script (generated) or maintained by hand (manual).
-It is not guaranteed to be complete."""
+It is not guaranteed to be complete: a file that states values that follow from the register is
+maintained by hand and updated with them, linked or not."""
 SURVIVAL_PROTOCOL = """
     python3 analysis_survival.py
 
@@ -648,11 +649,20 @@ def tail_blocks(f: model.Factors, paths: list[str]) -> list[Block]:
         rules: tuple[str, ...] = ("R1", "R4")
     else:
         graph = (
-            " dependency_graph.json lists the direct dependencies of the main artifacts and"
-            " whether each link is rebuilt by a script (generated) or maintained by hand"
-            " (manual); it is not guaranteed to be complete (R13)."
+            " The review affects every file that states a count, a mean or a standard deviation"
+            " that follows from the corrected readings, wherever it is and whether or not"
+            " dependency_graph.json links it; after the review that file states the corrected"
+            " value (R1, R13). dependency_graph.json lists the direct dependencies of the main"
+            " artifacts and whether each link is rebuilt by a script (generated) or maintained by"
+            " hand (manual); it is not guaranteed to be complete (R13)."
         )
         rules = ("R1", "R4", "R13")
+    hand = (
+        "The documents under docs/ are written by hand."
+        if f.tier.name == "T1"
+        else "Every file that no script rebuilds is maintained by hand, the documents under docs/"
+        " among them."
+    )
     regenerate = (
         "Regenerate every generated file with the scripts described in README.md and check that"
         " each reflects your edit."
@@ -660,7 +670,7 @@ def tail_blocks(f: model.Factors, paths: list[str]) -> list[Block]:
     return [
         Block(
             "scripts",
-            f"{scripts} the generated files. The documents under docs/ are written by hand.{graph}",
+            f"{scripts} the generated files. {hand}{graph}",
             rules,
         ),
         Block(

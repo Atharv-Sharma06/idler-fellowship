@@ -1,4 +1,4 @@
-"""Tier T2 of ``cascade-c1d1`` 1.1.0: large registers, the stale-cache trap, hidden dependents.
+"""Tier T2 of ``cascade-c1d1`` 1.2.0: large registers, the stale-cache trap, hidden dependents.
 
 docs/ENGINE_DESIGN.md C.1 and G (M4).  One test per mechanism, over the 18 pairs of the T2 cycle
 (two or three of them each: the large registers are the expensive instances):
@@ -12,7 +12,7 @@ docs/ENGINE_DESIGN.md C.1 and G (M4).  One test per mechanism, over the 18 pairs
 * **hidden dependents**: one or two files (a methods note with claim lines, a collaborator export,
   a README block of ``key: value`` lines) state values of the results and are *not* in
   ``dependency_graph.json``; each holds at least two numbers that the correction changes, so that
-  a search for the old values finds it; the carriers rotate over the pairs.
+  a search for the old values finds it; the carriers are balanced over the pairs (D-19).
 """
 
 from __future__ import annotations
@@ -297,3 +297,55 @@ def test_every_line_of_the_methods_note_that_is_not_a_claim_line_stays_as_it_is(
         )  # CRLF is a line ending, not a change
         (workspace / path).write_text(original, encoding="utf-8")
         assert support.score(workspace, instance)["reward"] == 1
+
+
+# ----------------------------------------------------------------------------- the documented sizes
+
+
+def _measured(master_name: str = "measure", master: int = 20261208) -> dict[str, dict[str, list]]:
+    """Rows and task sizes (KiB) of the 54 instances of the 18 T2 pairs of the measurement seed of
+    ``scripts/engine_t2_measure.py``, by rows class."""
+    from cascadebench.generate import MasterSeed
+    from cascadebench.generate.instance import render_instance
+
+    seed = MasterSeed(master_name, master, public=True)
+    out: dict[str, dict[str, list]] = {n: {"rows": [], "sizes": []} for n in ROWS}
+    for j in range(18):
+        for role in range(3):
+            instance = render_instance(
+                support.FAMILY, seed, 3 * support.t2(j) + role, support.CONFIG
+            )
+            ref = support.reference(instance)
+            group = out[ref["factors"]["rows_class"]]
+            group["sizes"].append(sum(len(item.content) for item in instance.files.values()) / 1024)
+            if role == 0:
+                group["rows"].append(len(ref["world_obs"]["tables"]["readings"]))
+    return out
+
+
+def test_the_documented_task_sizes_are_the_measured_ones() -> None:
+    """M4-11: the size table of docs/ENGINE.md 12.2 is the one that ``scripts/engine_t2_measure.py``
+    prints for the bytes of the cell: the rows, the median and the largest task of each rows class.
+    Any change of a byte of a T2 task that moves a size by a KiB fails here until the table is
+    measured again (the review found the table one version behind)."""
+    import statistics
+
+    docs = (support.ROOT / "docs" / "ENGINE.md").read_text(encoding="utf-8")
+    table = docs.split("### 12.2 ", 1)[1].split("### 12.3 ", 1)[0]
+    documented: dict[str, tuple[str, str, str, str]] = {}
+    for line in table.splitlines():
+        cells = [c.strip().replace(",", "") for c in line.strip().strip("|").split("|")]
+        if cells and cells[0] in ROWS:
+            low, high = re.fullmatch(r"(\d+) to (\d+)", cells[2]).groups()  # type: ignore[union-attr]
+            median, largest = re.fullmatch(r"(\d+) \(max (\d+)\)", cells[4]).groups()  # type: ignore[union-attr]
+            documented[cells[0]] = (low, high, median, largest)
+    assert set(documented) == set(ROWS), documented
+    for name, group in _measured().items():
+        sizes = group["sizes"]
+        measured = (
+            str(min(group["rows"])),
+            str(max(group["rows"])),
+            f"{statistics.median(sizes):.0f}",
+            f"{max(sizes):.0f}",
+        )
+        assert documented[name] == measured, (name, documented[name], measured)

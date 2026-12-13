@@ -279,9 +279,17 @@ METHODS_TAIL: Final = (
 )
 
 
-def methods_prose_text() -> str:
-    """The methods note without its claim lines (the text whose lines must stay as they are)."""
-    return "\n".join([*METHODS_HEAD, *METHODS_TAIL, ""])
+METHODS_CLAIMS: Final = ("methods_n", "methods_sd_a", "methods_sd_b")
+
+
+def methods_skeleton_text() -> str:
+    """The methods note with a stub in each claim line: the layout that must stay as it is.
+
+    Its digest (``pipeline_kit_ext.claim_skeleton_digest``) holds the prose lines and the id of
+    each claim line in its place, so a claim line moved out of its section changes it.
+    """
+    stubs = [f"- [claim:{claim_id}] x" for claim_id in METHODS_CLAIMS]
+    return "\n".join([*METHODS_HEAD, *stubs, *METHODS_TAIL, ""])
 
 
 def readme_prose(f: model.Factors) -> list[str]:
@@ -398,7 +406,7 @@ def optional_artifacts(f: model.Factors) -> list[model.ArtifactSpec]:
                 METHODS,
                 "claims",
                 "manual",
-                claims=("methods_n", "methods_sd_a", "methods_sd_b"),
+                claims=METHODS_CLAIMS,
                 in_graph=False,
                 max_bytes=MAX_BYTES,
                 exact_prose=True,
@@ -671,16 +679,35 @@ RECORD_ROWS: Final = (
     (
         "the review that excluded readings",
         f"`review_id` in `{METADATA}`, with `excluded_ids` and `included_n` (R4); `null` when no "
-        "reading is excluded; the script writes it, or you write the same values by hand",
+        "reading is excluded; the script writes it, or you write the same values by hand; "
+        "nowhere else",
         f"{METADATA} carries the review id in `review_id` (`python3 analysis_growth.py "
         "--review-id <id>` writes it whenever it excludes readings; otherwise it is `null`)",
     ),
     (
-        "new counts, means, directions",
-        "the generated files (R4) and the claim lines of `docs/*.md` (R5)",
+        "new counts, means, standard deviations, directions",
+        "every file that states one, wherever it is (R1): the generated files (R4), the claim "
+        "lines of `docs/*.md` (R5), and the claim lines, table rows or `key: value` lines of any "
+        "other file that states one",
         "",
     ),
 )
+
+
+def record_rows(f: model.Factors) -> tuple[tuple[str, str, str], ...]:
+    """The rows of FORMATS.md R11 for these factors: ``RECORD_ROWS``, and at T2 a pointer to R13.
+
+    The counts, means and standard deviations that follow from the register go into every file
+    that states them: with a complete graph (T1) that is what R1 says, and where the graph is not
+    complete (T2) R13 says which files and in what form.
+    """
+    if f.tier.name == "T1":
+        return RECORD_ROWS
+    return tuple(
+        (what, where.replace("(R1)", "(R1, R13)"), clause) for what, where, clause in RECORD_ROWS
+    )
+
+
 #: ``(instruction phrase, FORMATS phrase)`` of places where recording something fails the check.
 FORBIDDEN_PLACES: Final = (
     (
@@ -814,8 +841,10 @@ def figure_paragraph() -> str:
         "`data-lower` (mean minus sd), `data-upper` (mean plus sd), `x1 = x2 = x + 30`, "
         "`y1 = 240 - 2 * upper` and `y2 = 240 - 2 * lower`, and a `text` with `data-label` (the "
         "treatment key) and the label `Control`, `Fertilizer A` or `Fertilizer B`, centred at "
-        '`x + 30`, `y` 265 (`text-anchor="middle"`). The title and the labels are compared as '
-        "written, with single spaces. "
+        '`x + 30`, `y` 265 (`text-anchor="middle"`). The text of the title, of the axis title, of '
+        "every tick label and of every treatment label is compared as written: the text of its "
+        "own element is exactly the published text, with single spaces and nothing before or after "
+        "it (a `desc` or any other element cannot stand in for it). "
         "Nothing else is drawn: exactly one title, one axis title, two axes, six tick labels, "
         "three bars, three error bars and three treatment labels (a `desc`, a `g` and any "
         "attribute of the list above are free; `data-role` is `errorbar` on an error bar, may be `axis` "
@@ -907,10 +936,15 @@ CACHE_RULE: Final = (
 GRAPH_RULE: Final = (
     f"`{GRAPH}` lists the direct dependencies of the main artifacts, link by link (`from`, `to`, "
     "`kind`). It is not guaranteed to be complete: a file can state values that follow from the "
-    "register without being linked to it. Such a file is a file like the others: it is in the "
-    "list of R10 and the check compares its values with the corrected ones (R1). It states them "
-    "as claim lines (R5), as the rows of a table under its own header, or as lines `key: value`. "
-    "Keep its structure (the claim lines, the header and the rows, the keys) and change only the "
-    "values, which are the values of the analysis (R4) to three decimals (R3). In a text file "
-    "that holds claim lines or `key: value` lines, every other line stays as it is."
+    "register without being linked to it.\n\n"
+    "One rule covers every file that states a count, a mean or a standard deviation that follows "
+    "from the register: after the review it states the corrected value, to three decimals (R3), "
+    "whatever kind of file it is and whether or not the graph links it. The generated files "
+    "(R4), the claim lines of `docs/*.md` (R5) and every other such file are all checked; each is "
+    "in the list of R10 and is compared with the corrected values (R1).\n\n"
+    "Such a file states its values in the form that it already has: as claim lines (R5), as the "
+    "rows of a table under its own header, or as lines `key: value`. Keep its structure and "
+    "change only the values: the same lines in the same order, the same header, the same rows and "
+    "keys, each claim line and each `key: value` line where it was among the other lines. Every "
+    "other line of such a file stays as it is."
 )

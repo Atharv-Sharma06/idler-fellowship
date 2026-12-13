@@ -21,6 +21,7 @@ import copy
 import math
 from fractions import Fraction
 from typing import Any
+from xml.etree import ElementTree
 
 try:
     from cascadebench.generate.engine import model
@@ -374,7 +375,7 @@ def _hidden_dependents(
             for claim_id, slots in values.items()
             for slot, value in slots.items()
         }
-        out[spec.METHODS][("prose",)] = kit_ext.claim_prose_digest(spec.methods_prose_text())
+        out[spec.METHODS][("prose",)] = kit_ext.claim_skeleton_digest(spec.methods_skeleton_text())
     if "export" in names:
         out[spec.EXPORT] = {
             (t, column): value
@@ -451,6 +452,7 @@ def _place(mapping: dict[str, Any], key: str, value: Any) -> None:
 def _svg_text(
     attrs: dict[str, str], label: str, fields: dict, labels: dict, ticks: set[str]
 ) -> None:
+    """One ``text`` element: ``label`` is its own text exactly as written (R4)."""
     x, y = (kit_parse.svg_number(attrs[name]) for name in ("x", "y"))
     treatment = attrs.get("data-label")
     if treatment:
@@ -461,6 +463,8 @@ def _svg_text(
             or not spec.LABEL_Y_RANGE[0] <= y <= spec.LABEL_Y_RANGE[1]
         ):
             raise InvalidArtifact("unexpected treatment label position")
+        if label != spec.LABELS[treatment]:
+            raise InvalidArtifact("a title or a label is not written as published")
         _place(labels, treatment, label)
     elif label == spec.Y_LABEL:
         if not (
@@ -514,6 +518,9 @@ def _parse_figure(text: str) -> Parsed:
     document = kit_parse.parse_svg(
         text, set(spec.SVG_ELEMENTS), set(spec.SVG_ATTRIBUTES), spec.MAX_STROKE_WIDTH
     )
+    # the kit collapses white space in the text of a node; R4 compares the text as written, node
+    # by node (the document was parsed once by the kit, so this second parse cannot fail)
+    written = [element.text or "" for element in ElementTree.fromstring(text).iter()]
     number = kit_parse.svg_number
     for attrs in (document.root, *(node.attrs for node in document.nodes)):
         _visible(attrs)  # fill, stroke, sizes: wherever they appear (FORMATS.md R4)
@@ -526,8 +533,10 @@ def _parse_figure(text: str) -> Parsed:
     errors: dict[str, Any] = {}
     ticks: set[str] = set()
     axes: set[tuple[float, ...]] = set()
-    for node in document.nodes:
+    for node, own_text in zip(document.nodes, written, strict=True):
         attrs = node.attrs
+        if "data-role" in attrs and node.tag != "line":
+            raise InvalidArtifact("data-role belongs on an axis or an error bar only")
         if node.tag == "line":
             ends = tuple(number(attrs[key]) for key in ("x1", "y1", "x2", "y2"))
             if attrs.get("data-role") == "errorbar":
@@ -549,7 +558,9 @@ def _parse_figure(text: str) -> Parsed:
                     raise InvalidArtifact("unexpected chart axis")
                 axes.add(axis)
         elif node.tag == "title":
-            _place(fields, "title", node.text)
+            if own_text != spec.TITLE:
+                raise InvalidArtifact("a title or a label is not written as published")
+            _place(fields, "title", own_text)
         elif node.tag == "rect":
             treatment = attrs.get("data-treatment", "")
             if treatment not in spec.TREATMENTS:
@@ -563,12 +574,9 @@ def _parse_figure(text: str) -> Parsed:
                 },
             )
         elif node.tag == "text":
-            _svg_text(attrs, node.text, fields, labels, ticks)
+            _svg_text(attrs, own_text, fields, labels, ticks)
     if axes != set(spec.AXES) or ticks != set(spec.TICKS):
         raise InvalidArtifact("missing chart axes or tick labels")
-    for needed in (spec.TITLE, spec.Y_LABEL, *spec.LABELS.values()):
-        if needed not in text:  # the kit collapses white space: the written text must be exact
-            raise InvalidArtifact("a title or a label is not written as published")
     return Parsed(
         kit_parse.flatten_facts({**fields, "labels": labels, "bars": bars, "errorbars": errors})
     )

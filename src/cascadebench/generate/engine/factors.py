@@ -22,10 +22,15 @@ A cell that enables a single tier (version 1.0.0: ``tiers = ("T1",)``) maps ever
   factor to be a function of another (``tests/generate/test_engine_factors.py`` repeats the check
   over the 54 pairs of the three tiers).  The cross-tables are balanced only to within a count of
   two to six per cell: effects of single within-tier factors are not separable at 18 pairs.
-  The carriers of the hidden dependents (which kinds of file hold them) follow a table found by the
-  same kind of search (one empty cell in all cross-tables with the other factors; one dependent:
-  an export five times and a README block four times; two dependents: each of the three pairs of
-  carriers three times).
+  The carriers of the hidden dependents (which kinds of file hold them) follow a table found by a
+  search for balance (docs/reviews/engine_m4_review.md M4-01, decision D-19): each of the three
+  carriers is in 9 of the 18 pairs; with one dependent each carrier is the dependent three times,
+  with two each of the three pairs of carriers occurs three times; and within every level of depth,
+  branches, rows class, cache key and number of dependents each carrier is in exactly the share of
+  the pairs that the number of dependents gives it (a third of the single-dependent pairs, two
+  thirds of the others), within one pair of the form's levels.  The review found the README block in
+  10 of the 12 join tasks of the first table: the presence of a carrier must not say anything about
+  another factor, or the pass rate of a carrier is confounded with it.
 
 ``partner`` and ``code_fault`` are fixed by tier and category (they are functions of the tier, by
 design), ``long_stage`` is off in version 1 of every cell.
@@ -69,14 +74,14 @@ HIDDEN_DEPENDENTS: Final = (1, 2)
 #: number of carriers of a pair is its ``hidden_dependents`` (found by a search, see the module
 #: docstring).
 CARRIER_TABLE: Final = (
-    "export", "readme", "export", "readme", "export", "readme",
-    "methods+readme", "methods+readme", "methods+readme",
-    "readme", "export", "export",
-    "export+readme", "export+readme", "methods+export", "methods+export", "methods+export",
-    "export+readme",
+    "readme", "methods", "export", "methods", "readme", "readme",
+    "export+readme", "methods+readme", "export+readme",
+    "export", "export", "methods",
+    "methods+export", "methods+export", "methods+readme", "methods+readme",
+    "export+readme", "methods+export",
 )  # fmt: skip
 CARRIER_VOCABULARY: Final = (
-    "-", "export", "readme", "methods+export", "methods+readme", "export+readme",
+    "-", "export", "readme", "methods", "methods+export", "methods+readme", "export+readme",
 )  # fmt: skip
 CATEGORY_NAMES: Final = {
     1: "invalid-measurements",

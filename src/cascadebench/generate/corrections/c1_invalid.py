@@ -5,10 +5,18 @@ reading it took in the window carries an offset of 2.5 to 5 within-treatment SDs
 The register keeps the rows and marks the targets ``valid=false``; nothing else changes.
 
 * ``plan`` chooses the sensor, the window and the offset against a clean World (``None`` makes the
-  engine redraw); ``truth`` adds the physical fault and the correct bookkeeping (offsets in the
-  readings, flags, and a sensor log that is **not an oracle**: one window session logged ``ok`` and
-  one session outside the window logged high with readings that are fine); ``inject`` removes the
-  flags (the laboratory did not notice); ``apply`` re-flags by the rule, so
+  engine redraw).  It draws **three windows of one shape with one procedure** and only afterwards
+  names one of them the fault, by a draw that depends on nothing in the data (decision D-20).  The
+  other two are legitimate readings that look the same: the same shape, the same statistical
+  profile, the same log.  Every condition that the fault must satisfy is therefore a condition of
+  all three windows, and nothing that can be computed from ``data/readings.csv``,
+  ``data/tray_map.csv`` and ``data/sensor_log.csv`` tells the fault from a look-alike: the review is
+  the only thing that identifies it (docs/reviews/engine_m4_review.md M4-02).  ``clean`` plants the
+  look-alikes in every arm.
+* ``truth`` adds the physical fault and the correct bookkeeping (offsets in the readings, flags,
+  and a sensor log that is **not an oracle**: one session of the window logged ``ok``, and one
+  session outside it logged high with readings that are fine; the look-alikes have both too);
+  ``inject`` removes the flags (the laboratory did not notice); ``apply`` re-flags by the rule, so
   ``apply(inject(truth)) == truth`` tests the rule itself.
 * The statement of the control names a sensor the experiment never used (or ids beyond the
   register); the statement of the clean instance says that nothing needs invalidating.  The
@@ -39,36 +47,46 @@ MIN_AFFECTED, MAX_AFFECTED = 3, 8
 #: Readings per session of a T1 register (six trays of one or two plants): the unit that the
 #: affected-reading limits of a T2 register are scaled by.
 BASE_PER_SESSION = 9
+#: Windows of one shape in every instance: the fault and its look-alikes (D-20).  They are drawn
+#: by one procedure under the same conditions; which of them is the fault is drawn afterwards.
+WINDOWS = 3
 #: Legitimate windows with the profile of the fault that every instance carries (E03).
-BACKGROUND_WINDOWS = 2
-#: A look-alike has between these shares of the fault's readings (the same size distribution).
-SIZE_MATCH = (0.0, 1000.0)
+BACKGROUND_WINDOWS = WINDOWS - 1
 #: The mean of a T2 window, in SDs of the rest of its treatment (see ``_in_band``).
 LOOSE_MEAN = (2.5, 6.0)
-#: Shifts of the look-alike windows, in tenths of an SD: the fault is accepted only when every
-#: reading is 2.0 SD out, which in practice means a shift above 3 SD, and so are they.
-BACKGROUND_SD_TENTHS = (32, 70)
-#: Joint draws of the shifts of the background windows before a World is given up.
+#: Triples of windows tried in one World, joint draws of their offsets in one triple, and tries
+#: for the offset of one window.
+TRIPLES_PER_WORLD = 14
 JOINT_TRIES = 6
-#: Tries for one look-alike window, and for the fault once the look-alikes are drawn.
 LOCAL_TRIES = 6
-FAULT_TRIES = 8
-#: The offset of the faulty sensor, in tenths of the within-treatment SD of the faulty fertilizer.
+#: The offset of a window, in tenths of the within-treatment SD of its fertilizer.
 FAULT_SD_TENTHS = (25, 50)
-#: Every affected reading, offset included, lies this many SDs from the mean of the valid readings
+#: Every affected reading, offset included, lies this many SDs from the mean of the other readings
 #: of its treatment, on the side of the offset: suspicious, never absurd.
 FAULT_Z_BAND = (2.0, 6.5)
 MIN_READING, MAX_READING = 4, 90
 MAX_UPPER, MIN_LOWER = 98, 2
 MIN_MARGIN = Fraction(3, 2)
 MIN_CONTRAST_SD = 0.5
-FLIP_BEFORE = 2
-FLIP_MIN_SHARE = Fraction(11, 50)
+#: A pair of the flip class (a coin of the pair) needs at least ``FLIP_WINDOWS`` of the three
+#: windows to flip a direction of its fertilizer against the control when it alone is removed; a
+#: pair of the other class has none that does.  The fault is one of the three, drawn at random: it
+#: flips with the chance that the windows give it (D-20), never because it was drawn to.
+FLIP_WINDOWS = 1
 MIN_VALID = 12
-#: After this many redraws the engine stops insisting on a conclusion-flipping design.
+#: The wrong readings of the session range of a rule: each must select another set than the
+#: fault, for every window (a window that one of them selects cannot be the fault of any pair).
+BOUND_ALTERNATIVES = (
+    "window-without-first-session",
+    "window-without-last-session",
+    "window-with-session-before",
+    "window-with-session-after",
+)
+#: The wrong readings of the tray map (the join form): recorded for each window and preferred, not
+#: required (see ``_pick``): a window that all three select would be a window of no register.
+MAP_ALTERNATIVES = ("first-map-row", "last-map-row", "any-map-row")
+#: After this many redraws the engine stops insisting on the flip class.
 RELAX_AFTER = 300
-CANDIDATES_PER_TRY = 14
-TRIES_PER_CANDIDATE = 6
 FALSE_ALARM_SHARE = (0.6, 1.0)
 LOG_READER_THRESHOLD = 3
 
@@ -91,34 +109,68 @@ def _sensor_map(w: model.World) -> dict[str, str]:
     return out
 
 
-def _moments(values: list[int]) -> tuple[int, Fraction, float]:
-    """Count, exact mean and sample SD of integers (exact integer arithmetic, one pass).
+def _from_sums(n: int, total: int, squares: int) -> tuple[int, Fraction, float]:
+    """Count, exact mean and sample SD from the count, the sum and the sum of squares.
 
     The variance is ``(n * sum(v^2) - sum(v)^2) / (n * (n - 1))`` as an exact fraction, which is
     the value that summing ``(v - mean)^2`` over ``Fraction`` terms gives, so ``float()`` of it is
     the same number; it is just linear in ``n`` with small constants (registers of T2 have
     thousands of rows).
     """
-    n = len(values)
-    total = sum(values)
-    squares = sum(v * v for v in values)
     variance = Fraction(n * squares - total * total, n * (n - 1))
     return n, Fraction(total, n), math.sqrt(float(variance))
 
 
-def _stats(
-    rows: list[dict[str, Any]], left_out: set[str]
-) -> dict[str, tuple[int, Fraction, float]]:
-    return {
-        treatment: _moments(
-            [
-                r["growth_mm"]
-                for r in rows
-                if r["treatment"] == treatment and r["record_id"] not in left_out
-            ]
-        )
-        for treatment in spec.TREATMENTS
-    }
+def _moments(values: list[int]) -> tuple[int, Fraction, float]:
+    """Count, exact mean and sample SD of integers (exact integer arithmetic, one pass)."""
+    return _from_sums(len(values), sum(values), sum(v * v for v in values))
+
+
+class _Ledger:
+    """The readings of a World by record id, with exact running sums per treatment.
+
+    The mean and the SD of "the rest of a treatment" (everything but one window) then cost the size
+    of the window, not the size of the register.  ``copy`` is cheap enough to try a draw and drop it.
+    """
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.values = {r["record_id"]: r["growth_mm"] for r in rows}
+        self.treatment_of = {r["record_id"]: r["treatment"] for r in rows}
+        self.sums = {t: [0, 0, 0] for t in spec.TREATMENTS}
+        for rid, value in self.values.items():
+            self._add(self.treatment_of[rid], value, 1)
+
+    def _add(self, treatment: str, value: int, sign: int) -> None:
+        sums = self.sums[treatment]
+        sums[0] += sign
+        sums[1] += sign * value
+        sums[2] += sign * value * value
+
+    def copy(self) -> _Ledger:
+        other = object.__new__(_Ledger)
+        other.values = dict(self.values)
+        other.treatment_of = self.treatment_of
+        other.sums = {t: list(s) for t, s in self.sums.items()}
+        return other
+
+    def shift(self, ids: Any, delta: int) -> None:
+        for rid in ids:
+            treatment, value = self.treatment_of[rid], self.values[rid]
+            self._add(treatment, value, -1)
+            self.values[rid] = value + delta
+            self._add(treatment, value + delta, 1)
+
+    def moments(self, treatment: str, left_out: Any = ()) -> tuple[int, Fraction, float]:
+        """Count, mean and SD of a treatment's readings but the ``left_out`` ids."""
+        n, total, squares = self.sums[treatment]
+        for rid in left_out:
+            if self.treatment_of[rid] == treatment:
+                value = self.values[rid]
+                n, total, squares = n - 1, total - value, squares - value * value
+        return _from_sums(n, total, squares)
+
+    def state(self, left_out: Any = ()) -> dict[str, tuple[int, Fraction, float]]:
+        return {t: self.moments(t, left_out) for t in spec.TREATMENTS}
 
 
 def _leader(state: dict[str, tuple[int, Fraction, float]]) -> str:
@@ -152,25 +204,48 @@ def _state_ok(state: dict, floor: float) -> bool:
     return all(float(abs(means[a] - means[b])) >= floor for a, b in pairs)
 
 
-def _pooled(state: dict) -> float:
-    return math.sqrt(sum(sd * sd for _, _, sd in state.values()) / len(state))
-
-
 # ----------------------------------------------------------------------------- the plan
 
 
-def _alternatives(
-    rows: list[dict[str, Any]],
-    spans: dict[str, list[tuple[int, int, str]]],
-    star: str,
-    a: int,
-    b: int,
-    sensor_of: dict[str, str],
-) -> dict[str, list[str]]:
+class _Ground:
+    """What a plan reads of the clean World: the tray map, the sensor of every reading, the cells."""
+
+    def __init__(self, w0: model.World) -> None:
+        tables = w0["tables"]
+        self.rows = tables["readings"]
+        self.sensor_of = _sensor_map(w0)
+        spans: dict[str, list[tuple[int, int, str]]] = {}
+        for row in tables["tray_map"]:
+            spans.setdefault(row["tray"], []).append(
+                (row["from_session"], row["to_session"], row["sensor_id"])
+            )
+        self.spans = spans
+        self.sessions = max(r["session"] for r in self.rows)
+        self.by_session: dict[int, list[dict[str, Any]]] = {}
+        self.cells: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        for r in self.rows:
+            self.by_session.setdefault(r["session"], []).append(r)
+            self.cells.setdefault((self.sensor_of[r["record_id"]], r["session"]), []).append(r)
+        self.log = {(r["session"], r["sensor_id"]): r for r in tables["sensor_log"]}
+        self.sensors = sorted({r["sensor_id"] for r in tables["sensor_log"]})
+        #: sensors that the scenario's own harmless drift is on: no window is ever one of them
+        self.drifting = {
+            r["sensor_id"] for r in tables["sensor_log"] if r["calibration_state"] != "ok"
+        }
+        self.count = {t: sum(1 for r in self.rows if r["treatment"] == t) for t in spec.TREATMENTS}
+
+
+def _alternatives(ground: _Ground, star: str, a: int, b: int) -> dict[str, list[str]]:
     """Plausible wrong readings of the rule; each must select a set other than the true one."""
+    near = [
+        r
+        for s in range(max(1, a - 1), min(ground.sessions, b + 1) + 1)
+        for r in ground.by_session.get(s, ())
+    ]  # every test below lies in the sessions a - 1 to b + 1
+    spans, sensor_of = ground.spans, ground.sensor_of
 
     def pick(test) -> list[str]:
-        return sorted(r["record_id"] for r in rows if test(r))
+        return sorted(r["record_id"] for r in near if test(r))
 
     def at(r: dict[str, Any]) -> str:
         return sensor_of[r["record_id"]]
@@ -206,54 +281,35 @@ def affected_bounds(f: model.Factors, rows: list[dict[str, Any]]) -> tuple[int, 
     )
 
 
-def _candidates(
-    w0: model.World, want_flip: bool, bounds: tuple[int, int] = (MIN_AFFECTED, MAX_AFFECTED)
-) -> list[dict[str, Any]]:
-    """Every (sensor, window) whose affected set satisfies the structural limits."""
-    tables = w0["tables"]
-    rows = tables["readings"]
-    sessions = max(r["session"] for r in rows)
-    spans: dict[str, list[tuple[int, int, str]]] = {}
-    for row in tables["tray_map"]:
-        spans.setdefault(row["tray"], []).append(
-            (row["from_session"], row["to_session"], row["sensor_id"])
-        )
-    sensor_of = _sensor_map(w0)
-    cells: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    for r in rows:
-        cells.setdefault((sensor_of[r["record_id"]], r["session"]), []).append(r)
-    sensors = sorted({r["sensor_id"] for r in tables["sensor_log"]})
-    planted = {(r["session"], r["sensor_id"]) for r in tables.get("background", [])}
-    taken = {r["record_id"] for r in tables.get("background", [])}
-    drifting = {
-        r["sensor_id"]
-        for r in tables["sensor_log"]
-        if r["calibration_state"] != "ok" and (r["session"], r["sensor_id"]) not in planted
-    }
-    count = {t: sum(1 for r in rows if r["treatment"] == t) for t in spec.TREATMENTS}
+def _shapes(ground: _Ground, bounds: tuple[int, int]) -> list[dict[str, Any]]:
+    """Every (sensor, window) that may be the fault, which means every window that may be a window.
+
+    The readings of one sensor in two to four sessions, between ``bounds`` of them, all of one
+    fertilizer other than the control, with enough other readings of it left, on a sensor that the
+    scenario's own drift is not on; a set that none of the four wrong readings of the session range
+    selects (the three wrong readings of the tray map are recorded, not required: no register has
+    three windows that they all tell apart).
+    Nothing here depends on which window is the fault, because any of them may be (D-20).
+    """
     out = []
-    for star in sensors:
-        if star in drifting:
+    for star in ground.sensors:
+        if star in ground.drifting:
             continue
         for length in WINDOW_LENGTHS:
-            for a in range(2, sessions - length + 1):
+            for a in range(2, ground.sessions - length + 1):
                 b = a + length - 1
-                hit = [r for s in range(a, b + 1) for r in cells.get((star, s), ())]
+                hit = [r for s in range(a, b + 1) for r in ground.cells.get((star, s), ())]
                 if not bounds[0] <= len(hit) <= bounds[1]:
                     continue
-                if taken and any(r["record_id"] in taken for r in hit):
-                    continue  # a planted window: legitimate readings, never the fault
                 treatments = {r["treatment"] for r in hit}
-                if len(treatments) != 1 or "control" in treatments:
+                if len(treatments) != 1:
                     continue
-                faulty = treatments.pop()
-                if count[faulty] - len(hit) < MIN_VALID:
-                    continue
-                if want_flip and Fraction(len(hit), count[faulty]) < FLIP_MIN_SHARE:
+                (faulty,) = treatments
+                if faulty == "control" or ground.count[faulty] - len(hit) < MIN_VALID:
                     continue
                 targets = sorted(r["record_id"] for r in hit)
-                alternatives = _alternatives(rows, spans, star, a, b, sensor_of)
-                if any(alt == targets for alt in alternatives.values()):
+                alternatives = _alternatives(ground, star, a, b)
+                if any(alternatives[name] == targets for name in BOUND_ALTERNATIVES):
                     continue
                 out.append(
                     {
@@ -262,156 +318,34 @@ def _candidates(
                         "last": b,
                         "faulty": faulty,
                         "targets": targets,
+                        "ids": frozenset(targets),
+                        "sessions": sorted({r["session"] for r in hit}),
                         "alternatives": alternatives,
+                        "distinct": sorted(
+                            name for name, ids in alternatives.items() if ids != targets
+                        ),
                     }
                 )
     return out
 
 
-def _realise(
-    rows: list[dict[str, Any]],
-    cand: dict[str, Any],
-    delta: int,
-    want_flip: bool,
-    natural_sd: float | None = None,
-) -> dict[str, Any] | None:
-    """The three states of a candidate for an offset of ``delta`` mm; ``None`` if a limit fails.
-
-    The offset must keep every reading on the register's scale, leave the error bars inside the
-    axis, keep the contrasts apart before and after the correction, and (``want_flip``) change the
-    direction of the faulty fertilizer against the control or not.  The z-band is the caller's.
-    """
-    targets = set(cand["targets"])
-    faulty = cand["faulty"]
-    observed = [
-        {**r, "growth_mm": r["growth_mm"] + (delta if r["record_id"] in targets else 0)}
-        for r in rows
-    ]
-    if not all(MIN_READING <= r["growth_mm"] <= MAX_READING for r in observed):
-        return None
-    before, after = _stats(observed, set()), _stats(observed, targets)
-    if not _state_ok(before, float(MIN_MARGIN)):
-        return None
-    floor_sd = _pooled(after) if natural_sd is None else natural_sd  # look-alikes inflate the SD
-    if not _state_ok(after, max(float(MIN_MARGIN), MIN_CONTRAST_SD * floor_sd)):
-        return None
-    flips = _sign(before[faulty][1] - before["control"][1]) != _sign(
-        after[faulty][1] - after["control"][1]
-    )
-    if flips != want_flip:
-        return None
-    return {
-        "delta": delta,
-        "sign": 1 if delta > 0 else -1,
-        "flips": flips,
-        "conclusion_changes": _conclusions_change(before, after),
-    }
-
-
-def _interval(
-    values: dict[str, int],
-    treatment_of: dict[str, str],
-    ids: set[str],
-    treatment: str,
-    sign: int,
-    reach: tuple[int, int],
-    loose: bool = False,
-) -> tuple[int, int] | None:
-    """The offsets (mm, in the direction ``sign``) that put every reading of ``ids`` 2.0 to 6.5 SDs
-    from the mean of the rest of its treatment, within ``reach`` (smallest, largest magnitude).
-
-    ``None`` when no integer offset does: the readings of the window are spread more widely than the
-    band, or the rest of the treatment is too small.
-    """
-    rest = [v for rid, v in values.items() if treatment_of[rid] == treatment and rid not in ids]
-    if len(rest) < MIN_VALID:
-        return None
-    _, mean, sd = _moments(rest)
-    if sd <= 0:
-        return None
-    mean = float(mean)
-    window = [values[rid] for rid in sorted(ids)]
-    low, high = FAULT_Z_BAND
-    if loose:  # the window as a whole: its mean, not its lowest and highest reading
-        smallest = largest = sum(window) / len(window)
-        low, high = LOOSE_MEAN
-    else:
-        smallest, largest = min(window), max(window)
-    if sign > 0:
-        first = math.ceil(low * sd + mean - smallest)
-        last = math.floor(high * sd + mean - largest)
-    else:
-        first = math.ceil(-high * sd + mean - smallest)
-        last = math.floor(-low * sd + mean - largest)
-    lo, hi = (first, last) if sign > 0 else (-last, -first)  # magnitudes
-    lo, hi = max(lo, reach[0]), min(hi, reach[1])
-    return (lo, hi) if lo <= hi else None
-
-
-def _log_decoys(
-    rng: Any, w0: model.World, cand: dict[str, Any], delta: int
-) -> dict[str, Any] | None:
-    """One window session that the log misses and one outside session that it reports as high."""
-    rows = w0["tables"]["readings"]
-    sensor_of = _sensor_map(w0)
-    targets = set(cand["targets"])
-    window_sessions = sorted({r["session"] for r in rows if r["record_id"] in targets})
-    sessions = sorted({r["session"] for r in rows})
-    log = {(r["session"], r["sensor_id"]): r for r in w0["tables"]["sensor_log"]}
-    planted = {(r["session"], r["sensor_id"]) for r in w0["tables"].get("background", [])}
-    outside = [  # a false alarm is never in a look-alike window: its log has one ``ok`` session
-        (s, sensor)
-        for s in sessions
-        if not cand["first"] <= s <= cand["last"]
-        for sensor in sorted({sensor_of[r["record_id"]] for r in rows if r["session"] == s})
-        if log[(s, sensor)]["calibration_state"] == "ok" and (s, sensor) not in planted
-    ]
-    if not window_sessions or not outside:
-        return None
-    miss = rng.choice(window_sessions)
-    session, sensor = rng.choice(outside)
-    share = rng.uniform(*FALSE_ALARM_SHARE)
-    offset = max(LOG_READER_THRESHOLD, round(abs(delta) * share)) * rng.choice((1, -1))
-    return {"miss": [miss, cand["sensor"]], "false_alarm": [session, sensor, offset]}
-
-
-def _shapes(w0: model.World, bounds: tuple[int, int]) -> list[dict[str, Any]]:
-    """Every (sensor, window) of the shape of the fault, without the fault's own conditions.
-
-    The readings of one sensor in two to four sessions, between ``bounds`` of them, all of one
-    fertilizer, with enough other readings of it left; no test of uniqueness and no test of the
-    sensor log (a window that a reader could take for the fault).
-    """
-    tables = w0["tables"]
-    rows = tables["readings"]
-    sessions = max(r["session"] for r in rows)
-    sensor_of = _sensor_map(w0)
-    cells: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    for r in rows:
-        cells.setdefault((sensor_of[r["record_id"]], r["session"]), []).append(r)
-    count = {t: sum(1 for r in rows if r["treatment"] == t) for t in spec.TREATMENTS}
-    out = []
-    for star in sorted({r["sensor_id"] for r in tables["sensor_log"]}):
-        for length in WINDOW_LENGTHS:
-            for a in range(2, sessions - length + 1):
-                b = a + length - 1
-                hit = [r for s in range(a, b + 1) for r in cells.get((star, s), ())]
-                treatments = {r["treatment"] for r in hit}
-                if not bounds[0] <= len(hit) <= bounds[1] or len(treatments) != 1:
-                    continue
-                (faulty,) = treatments
-                if faulty == "control" or count[faulty] - len(hit) < MIN_VALID:
-                    continue
-                out.append(
-                    {
-                        "sensor": star,
-                        "first": a,
-                        "last": b,
-                        "faulty": faulty,
-                        "targets": sorted(r["record_id"] for r in hit),
-                    }
-                )
-    return out
+def _pick(shapes: list[dict[str, Any]], rng: Any) -> list[dict[str, Any]] | None:
+    """``WINDOWS`` shapes that share no reading (and so no cell of the sensor log), taken in a drawn order."""
+    order = list(shapes)
+    rng.shuffle(order)
+    # windows that the tray map tells apart from its three wrong readings come first (the join form
+    # can then tell a wrong join from a right one); among equals the order is the random one
+    order.sort(key=lambda shape: -sum(name in MAP_ALTERNATIVES for name in shape["distinct"]))
+    chosen: list[dict[str, Any]] = []
+    taken: set[str] = set()
+    for shape in order:
+        if shape["ids"] & taken:
+            continue
+        chosen.append(shape)
+        taken |= shape["ids"]
+        if len(chosen) == WINDOWS:
+            return chosen
+    return None
 
 
 def _in_band(z: list[float], loose: bool) -> bool:
@@ -436,68 +370,223 @@ def _in_band(z: list[float], loose: bool) -> bool:
     return False
 
 
-def _extremeness(
-    values: dict[str, int],
-    treatment_of: dict[str, str],
-    ids: set[str],
+def _band_ok(ledger: _Ledger, ids: Any, treatment: str, loose: bool) -> bool:
+    """Whether the readings of a window lie in the band, measured against the rest of their
+    treatment: the statistic that a reader of the data would use to look for a window
+    (docs/reviews/engine_m1_review.md E03)."""
+    n, mean, sd = ledger.moments(treatment, ids)
+    if n < MIN_VALID or sd <= 0:
+        return False
+    centre = float(mean)
+    return _in_band([(ledger.values[rid] - centre) / sd for rid in sorted(ids)], loose)
+
+
+def _interval(
+    ledger: _Ledger,
+    ids: Any,
     treatment: str,
+    sign: int,
+    reach: tuple[int, int],
     loose: bool = False,
-) -> float | None:
-    """How far a window stands out: mean shift in SDs of the rest of its treatment, times sqrt(n).
+) -> tuple[int, int] | None:
+    """The offsets (mm, in the direction ``sign``) that put every reading of ``ids`` 2.0 to 6.5 SDs
+    from the mean of the rest of its treatment, within ``reach`` (smallest, largest magnitude).
 
-    ``values`` are the readings by record id.  ``None`` when the readings of the window are not
-    all 2.0 to 6.5 SDs from the mean of the rest of their treatment on one side.  This is the
-    statistic that a reader of the data would use to rank candidate windows
-    (docs/reviews/engine_m1_review.md E03).
+    ``None`` when no integer offset does: the readings of the window are spread more widely than the
+    band, or the rest of the treatment is too small.
     """
-    rest = [v for rid, v in values.items() if treatment_of[rid] == treatment and rid not in ids]
-    if len(rest) < MIN_VALID:
+    n, mean, sd = ledger.moments(treatment, ids)
+    if n < MIN_VALID or sd <= 0:
         return None
-    _, mean, sd = _moments(rest)
-    if sd <= 0:
-        return None
-    z = [(values[rid] - float(mean)) / sd for rid in sorted(ids)]
-    if not _in_band(z, loose):
-        return None
-    return abs(sum(z) / len(z)) * len(z) ** 0.5
+    centre = float(mean)
+    window = [ledger.values[rid] for rid in sorted(ids)]
+    low, high = FAULT_Z_BAND
+    if loose:  # the window as a whole: its mean, not its lowest and highest reading
+        smallest = largest = sum(window) / len(window)
+        low, high = LOOSE_MEAN
+    else:
+        smallest, largest = min(window), max(window)
+    if sign > 0:
+        first = math.ceil(low * sd + centre - smallest)
+        last = math.floor(high * sd + centre - largest)
+    else:
+        first = math.ceil(-high * sd + centre - smallest)
+        last = math.floor(-low * sd + centre - largest)
+    lo, hi = (first, last) if sign > 0 else (-last, -first)  # magnitudes
+    lo, hi = max(lo, reach[0]), min(hi, reach[1])
+    return (lo, hi) if lo <= hi else None
 
 
-def _lookalikes_ok(
-    values: dict[str, int],
-    treatment_of: dict[str, str],
-    fault: set[str],
-    faulty: str,
-    planted: list[dict[str, Any]],
-    rank: int,
-    loose: bool = False,
-    offset: tuple[int, int] | None = None,
-) -> bool:
-    """Every planted window qualifies as the fault does, and the fault has the drawn ranks.
+def _reach(sd: float) -> tuple[int, int]:
+    """The offsets (mm) of 2.5 to 5.0 SDs of the readings that no window touches."""
+    return (
+        max(1, int(FAULT_SD_TENTHS[0] * sd / 10 + 0.5)),
+        int(FAULT_SD_TENTHS[1] * sd / 10 + 0.5),
+    )
 
-    The windows are ranked by :func:`_extremeness`; ``rank`` (0 is the most extreme) is drawn
-    uniformly from the number of windows, so the fault is the most extreme one a third of the time
-    when two windows are planted, and no data-only scan can rely on its being first.  ``offset``
-    is ``(rank, delta)``: the same for the size of the logged offset (the window that a log
-    reader finds by its largest offset is as likely to be a look-alike), without ties.
+
+def _assess(
+    ledger: _Ledger, placed: list[dict[str, Any]], natural: float, flip_class: bool
+) -> list[dict[str, Any]] | None:
+    """What each window would do if it alone were removed; ``None`` if a condition fails.
+
+    Every condition is a condition of every window, the fault's among them: the error bars of the
+    register inside the axis and its contrasts apart before, the same after the removal of the
+    window (the look-alikes inflate the SD, so the floor is the natural one), and, in a pair of
+    the flip class, a direction that flips for at least ``FLIP_WINDOWS`` windows, in the other
+    class for none.
     """
-    own = _extremeness(values, treatment_of, fault, faulty, loose)
-    if own is None:
-        return False
-    others = []
-    for window in planted:
-        ids = set(window["ids"])
-        value = _extremeness(values, treatment_of, ids, treatment_of[window["ids"][0]], loose)
-        if value is None or value == own:
-            return False
-        others.append(value)
-    if sum(value > own for value in others) != rank:
-        return False
-    if offset is not None:
-        rank_log, delta = offset
-        sizes = [abs(window["delta"]) for window in planted]
-        if abs(delta) in sizes or sum(size > abs(delta) for size in sizes) != rank_log:
-            return False
-    return True
+    before = ledger.state()
+    if not _state_ok(before, float(MIN_MARGIN)):
+        return None
+    floor = max(float(MIN_MARGIN), MIN_CONTRAST_SD * natural)
+    out = []
+    for window in placed:
+        after = ledger.state(window["ids"])
+        if not _state_ok(after, floor):
+            return None
+        t = window["faulty"]
+        out.append(
+            {
+                "flips": _sign(before[t][1] - before["control"][1])
+                != _sign(after[t][1] - after["control"][1]),
+                "conclusion_changes": _conclusions_change(before, after),
+            }
+        )
+    flipping = sum(o["flips"] for o in out)
+    if flip_class and flipping < FLIP_WINDOWS:
+        return None
+    if not flip_class and flipping:
+        return None
+    return out
+
+
+def _strays(
+    rng: Any, ground: _Ground, placed: list[dict[str, Any]]
+) -> list[list[int | str]] | None:
+    """One session outside each window that the log reports as high, on a cell that is not any
+    window's: readings that are fine, an offset of 60 to 100% of the window's own."""
+    used = {(s, w["sensor"]) for w in placed for s in range(w["first"], w["last"] + 1)}
+    pool = sorted((s, sensor) for sensor, s in ground.cells)
+    out: list[list[int | str]] = []
+    for window in placed:
+        outside = [
+            cell
+            for cell in pool
+            if not window["first"] <= cell[0] <= window["last"]
+            and cell not in used
+            and ground.log[cell]["calibration_state"] == "ok"
+        ]
+        if not outside:
+            return None
+        session, sensor = rng.choice(outside)
+        used.add((session, sensor))
+        share = rng.uniform(*FALSE_ALARM_SHARE)
+        offset = max(LOG_READER_THRESHOLD, round(abs(window["delta"]) * share))
+        out.append([session, sensor, offset * rng.choice((1, -1))])
+    return out
+
+
+def _draw_triple(
+    rng: Any,
+    ground: _Ground,
+    ledger: _Ledger,
+    picked: list[dict[str, Any]],
+    loose: bool,
+    flip_class: bool,
+) -> tuple[_Ledger, list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The offsets, the misses and the stray sessions of three windows, drawn by one procedure.
+
+    Returns the readings of the World as the agent sees them (every window shifted), the windows
+    with their offsets (``delta``), session logged ``ok`` (``miss``) and stray session (``alarm``),
+    and what each would do if it alone were removed; ``None`` if the shapes cannot be realised.
+    """
+    claimed = set().union(*(w["ids"] for w in picked))
+    sd = {}
+    for t in {w["faulty"] for w in picked}:  # the SD of the readings that no window touches
+        n, _, sd[t] = ledger.moments(t, claimed)
+        if n < MIN_VALID:
+            return None
+    natural = math.sqrt(
+        sum(ledger.moments(t, claimed)[2] ** 2 for t in spec.TREATMENTS) / len(spec.TREATMENTS)
+    )
+    for joint in range(JOINT_TRIES):
+        trial = ledger.copy()
+        placed: list[dict[str, Any]] = []
+        for window in picked:
+            for _ in range(LOCAL_TRIES):
+                sign = rng.choice((1, -1))
+                span = _interval(
+                    trial,
+                    window["ids"],
+                    window["faulty"],
+                    sign,
+                    _reach(sd[window["faulty"]]),
+                    loose,
+                )
+                if span is None:
+                    continue
+                delta = sign * rng.randint(*span)
+                trial.shift(window["ids"], delta)
+                if all(
+                    MIN_READING <= trial.values[rid] <= MAX_READING for rid in window["ids"]
+                ) and all(_band_ok(trial, w["ids"], w["faulty"], loose) for w in (*placed, window)):
+                    placed.append({**window, "delta": delta})
+                    break
+                trial.shift(window["ids"], -delta)
+            else:
+                break  # this window cannot be placed
+        if len(placed) < len(picked):
+            continue
+        outcomes = _assess(trial, placed, natural, flip_class)
+        if outcomes is None:
+            continue
+        strays = _strays(rng.spawn("strays", joint), ground, placed)
+        if strays is None:
+            continue
+        for window, alarm in zip(placed, strays, strict=True):
+            window["alarm"] = alarm
+            window["miss"] = rng.choice(window["sessions"])
+        return trial, placed, outcomes
+    return None
+
+
+def _plant(world: model.World, specs: list[dict[str, Any]]) -> model.World:
+    """The World with the look-alike windows of ``specs`` in it (shifted readings, logged drifts).
+
+    A spec is ``{"ids", "sensor", "first", "last", "delta", "miss", "alarm"}``: the readings
+    ``ids`` of ``sensor`` are moved by ``delta`` mm; the sensor log says ``drift`` with that offset
+    in every session from ``first`` to ``last`` but ``miss``, and ``drift`` with the offset of
+    ``alarm`` (session, sensor, offset) in one session that has nothing to do with the window.  The
+    windows are recorded in ``tables["background"]``.  The fault gets the same treatment in ``truth``.
+    """
+    out = model.clone_world(world)
+    rows = out["tables"]["readings"]
+    log = {(r["session"], r["sensor_id"]): r for r in out["tables"]["sensor_log"]}
+    sensor_of = _sensor_map(out)
+    background = []
+    for number, item in enumerate(specs, 1):
+        ids = set(item["ids"])
+        for row in rows:
+            if row["record_id"] in ids:
+                row["growth_mm"] += item["delta"]
+                background.append(
+                    {
+                        "window": number,
+                        "record_id": row["record_id"],
+                        "session": row["session"],
+                        "sensor_id": sensor_of[row["record_id"]],
+                    }
+                )
+        for session in range(item["first"], item["last"] + 1):
+            if session != item["miss"]:
+                log[(session, item["sensor"])]["calibration_state"] = "drift"
+                log[(session, item["sensor"])]["offset_mm"] = item["delta"]
+        session, sensor, offset = item["alarm"]
+        log[(session, sensor)]["calibration_state"] = "drift"
+        log[(session, sensor)]["offset_mm"] = offset
+    out["tables"]["background"] = background
+    return out
 
 
 def windows(world: model.World) -> list[dict[str, Any]]:
@@ -517,211 +606,67 @@ def windows(world: model.World) -> list[dict[str, Any]]:
     ]
 
 
-def _plant(world: model.World, specs: list[dict[str, Any]]) -> model.World:
-    """The World with the look-alike windows of ``specs`` in it (shifted readings, logged drifts).
-
-    A spec is ``{"ids", "sensor", "delta", "miss"}``: the readings ``ids`` of ``sensor`` are
-    moved by ``delta`` mm, and the sensor log says ``drift`` with that offset in every session of
-    the window but ``miss``.  The windows are recorded in ``tables["background"]``.
-    """
-    out = model.clone_world(world)
-    rows = out["tables"]["readings"]
-    log = {(r["session"], r["sensor_id"]): r for r in out["tables"]["sensor_log"]}
-    sensor_of = _sensor_map(out)
-    background = []
-    for number, item in enumerate(specs, 1):
-        ids = set(item["ids"])
-        sessions = set()
-        for row in rows:
-            if row["record_id"] in ids:
-                row["growth_mm"] += item["delta"]
-                sessions.add(row["session"])
-                background.append(
-                    {
-                        "window": number,
-                        "record_id": row["record_id"],
-                        "session": row["session"],
-                        "sensor_id": sensor_of[row["record_id"]],
-                    }
-                )
-        for session in sorted(sessions - {item["miss"]}):
-            log[(session, item["sensor"])]["calibration_state"] = "drift"
-            log[(session, item["sensor"])]["offset_mm"] = item["delta"]
-    out["tables"]["background"] = background
-    return out
-
-
 def clean(w0: model.World, plan: dict) -> model.World:
     """The clean World: ``w0`` with the look-alike windows that the plan drew (every arm has them)."""
     return _plant(w0, plan["background_specs"])
 
 
-def _decoy_shapes(
-    w0: model.World, bounds: tuple[int, int], fault: set[str], rng: Any
-) -> list[dict[str, Any]] | None:
-    """``BACKGROUND_WINDOWS`` windows of the shape of the fault that share no reading, sensor and
-    session with it or with each other; ``None`` if the register has none."""
-    rows = w0["tables"]["readings"]
-    shapes = _shapes(w0, bounds)
-    rng.shuffle(shapes)
-    # the scenario's own harmless drift (the decoy of the sensor log) is not a window of the plan
-    taken = set(fault)
-    cells = {
-        (r["session"], r["sensor_id"])
-        for r in w0["tables"]["sensor_log"]
-        if r["calibration_state"] != "ok"
-    }
-    out = []
-    smallest, largest = SIZE_MATCH[0] * len(fault), SIZE_MATCH[1] * len(fault)
-    for shape in shapes:
-        ids = set(shape["targets"])
-        if not smallest <= len(ids) <= largest:
-            continue  # a look-alike has the size of the fault: the largest window is no giveaway
-        mine = {(r["session"], shape["sensor"]) for r in rows if r["record_id"] in ids}
-        if ids & taken or mine & cells:
-            continue
-        out.append(shape)
-        taken |= ids
-        cells |= mine
-        if len(out) == BACKGROUND_WINDOWS:
-            return out
-    return None
-
-
-def plan(rng: Any, w0: model.World, f: model.Factors, attempt: int) -> dict | None:
+def plan(
+    rng: Any, w0: model.World, f: model.Factors, attempt: int, fault: int | None = None
+) -> dict | None:
     """Choose the correction for the clean World ``w0``; ``None`` makes the engine redraw.
 
-    The plan also draws the look-alike windows of the clean World (:func:`clean`) together with the
-    fault, so that every window lies 2.0 to 6.5 SDs from the rest of its fertilizer in the world
-    the agent sees and the fault is the most extreme of them with a drawn rank.
+    Three windows are drawn by one procedure (:func:`_draw_triple`), every condition of the fault a
+    condition of each; then one of them, chosen by a draw that reads nothing of the data, is the
+    fault, and the other two are the look-alikes that :func:`clean` plants in every arm (D-20).
     """
-    want_flip = rng.spawn("flip").choice((True, False)) and attempt < RELAX_AFTER
+    flip_class = bool(rng.spawn("flip").choice((True, False)) and attempt < RELAX_AFTER)
     rows = w0["tables"]["readings"]
     if not all(MIN_READING <= r["growth_mm"] <= MAX_READING for r in rows):
         return None
-    if not _state_ok(_stats(rows, set()), float(MIN_MARGIN)):  # the clean instance's own state
+    ledger = _Ledger(rows)
+    if not _state_ok(ledger.state(), float(MIN_MARGIN)):  # the clean instance's own state
+        return None
+    ground = _Ground(w0)
+    shapes = _shapes(ground, affected_bounds(f, rows))
+    if len(shapes) < WINDOWS:
         return None
     stream = rng.spawn("choose", attempt)
-    bounds = affected_bounds(f, rows)
-    candidates = _candidates(w0, want_flip, bounds)
-    if not candidates:
-        return None
-    stream.spawn("order").shuffle(candidates)
-    tries = stream.spawn("numbers")
-    rank = rng.spawn("rank").randint(0, BACKGROUND_WINDOWS)  # a function of the instance
-    rank_log = rng.spawn("rank-log").randint(0, BACKGROUND_WINDOWS)  # of the logged offset
     loose = f.tier.name != "T1"
-    base = {r["record_id"]: r["growth_mm"] for r in rows}
-    treatment_of = {r["record_id"]: r["treatment"] for r in rows}
-    for cand in candidates[:CANDIDATES_PER_TRY]:
-        fault = set(cand["targets"])
-        key = ("shapes", cand["sensor"], cand["first"])
-        shapes = _decoy_shapes(w0, bounds, fault, stream.spawn(*key))
-        if shapes is None:
+    for k in range(TRIPLES_PER_WORLD):
+        picked = _pick(shapes, stream.spawn("triple", k))
+        if picked is None:
+            return None
+        found = _draw_triple(stream.spawn("draw", k), ground, ledger, picked, loose, flip_class)
+        if found is None:
             continue
-        claimed = set().union(*(set(x["targets"]) for x in shapes)) | fault
-        background = {  # the SD of the readings that no window touches
-            t: [v for rid, v in base.items() if treatment_of[rid] == t and rid not in claimed]
-            for t in {x["faulty"] for x in (*shapes, cand)}
-        }
-        if any(len(v) < MIN_VALID for v in background.values()):
-            continue
-        sd = {t: _moments(v)[2] for t, v in background.items()}
-        natural = math.sqrt(
-            sum(
-                _moments(
-                    [v for rid, v in base.items() if treatment_of[rid] == t and rid not in claimed]
-                )[2]
-                ** 2
-                for t in spec.TREATMENTS
-            )
-            / len(spec.TREATMENTS)
-        )  # the SD of the readings that no window touches, pooled over the treatments
-        misses = [
-            stream.spawn("miss", x["sensor"], x["first"]).choice(
-                sorted({r["session"] for r in rows if r["record_id"] in set(x["targets"])})
-            )
-            for x in shapes
+        shown, placed, outcomes = found
+        if fault is None:  # the draw reads nothing of the data (``fault`` is for the tests)
+            fault = stream.spawn("fault", k).randint(0, WINDOWS - 1)
+        window, outcome = placed[fault], outcomes[fault]
+        specs = [
+            {
+                key: (sorted(w[key]) if key == "ids" else w[key])
+                for key in ("ids", "faulty", "sensor", "first", "last", "delta", "miss", "alarm")
+            }
+            for i, w in enumerate(placed)
+            if i != fault
         ]
-
-        for _ in range(JOINT_TRIES):
-            values, specs = dict(base), []
-            for x, miss in zip(shapes, misses, strict=True):
-                ids = set(x["targets"])
-                for _ in range(LOCAL_TRIES):
-                    sign = tries.choice((1, -1))
-                    span = _interval(
-                        values, treatment_of, ids, x["faulty"], sign, _reach(sd[x["faulty"]]), loose
-                    )
-                    if span is None:
-                        continue
-                    delta = sign * tries.randint(*span)
-                    trial = dict(values)
-                    for rid in ids:
-                        trial[rid] += delta
-                    if not all(MIN_READING <= trial[rid] <= MAX_READING for rid in ids):
-                        continue
-                    added = [*specs, {"ids": sorted(ids), "faulty": x["faulty"]}]
-                    if all(
-                        _extremeness(trial, treatment_of, set(a["ids"]), a["faulty"], loose)
-                        is not None
-                        for a in added
-                    ):
-                        values = trial
-                        specs.append(
-                            {
-                                "ids": sorted(ids),
-                                "faulty": x["faulty"],
-                                "sensor": x["sensor"],
-                                "delta": delta,
-                                "miss": miss,
-                            }
-                        )
-                        break
-                else:
-                    break
-            if len(specs) < len(shapes):
-                continue
-            seen = [{**r, "growth_mm": values[r["record_id"]]} for r in rows]
-            for _ in range(FAULT_TRIES):
-                sign = tries.choice((1, -1))
-                span = _interval(
-                    values,
-                    treatment_of,
-                    fault,
-                    cand["faulty"],
-                    sign,
-                    _reach(sd[cand["faulty"]]),
-                    loose,
-                )
-                if span is None:
-                    continue
-                outcome = _realise(seen, cand, sign * tries.randint(*span), want_flip, natural)
-                if outcome is None:
-                    continue
-                shown = dict(values)
-                for rid in fault:
-                    shown[rid] += outcome["delta"]
-                offset = (rank_log, outcome["delta"])
-                if not _lookalikes_ok(
-                    shown, treatment_of, fault, cand["faulty"], specs, rank, loose, offset
-                ):
-                    continue
-                w_bg = _plant(w0, specs)
-                decoys = _log_decoys(stream.spawn("log"), w_bg, cand, outcome["delta"])
-                if decoys is None:
-                    continue
-                outcome = {**outcome, **_z_report(shown, treatment_of, fault, cand["faulty"])}
-                return _chosen(stream, w_bg, specs, f, cand, outcome, decoys, want_flip, attempt)
+        cand = {
+            key: window[key]
+            for key in ("sensor", "first", "last", "faulty", "targets", "alternatives", "distinct")
+        }
+        outcome = {
+            "delta": window["delta"],
+            "sign": 1 if window["delta"] > 0 else -1,
+            **outcome,
+            **_z_report(shown.values, shown.treatment_of, set(window["ids"]), window["faulty"]),
+        }
+        decoys = {"miss": [window["miss"], window["sensor"]], "false_alarm": window["alarm"]}
+        return _chosen(
+            stream, _plant(w0, specs), specs, f, cand, outcome, decoys, flip_class, attempt
+        )
     return None
-
-
-def _reach(sd: float) -> tuple[int, int]:
-    """The offsets (mm) of 2.5 to 5.0 SDs of the readings that no window touches."""
-    return (
-        max(1, int(FAULT_SD_TENTHS[0] * sd / 10 + 0.5)),
-        int(FAULT_SD_TENTHS[1] * sd / 10 + 0.5),
-    )
 
 
 def _z_report(values: dict[str, int], treatment_of: dict[str, str], ids: set[str], t: str) -> dict:
@@ -755,7 +700,10 @@ def _chosen(
         )
     )
     sensor_of = _sensor_map(w_bg)
-    planted = {(r["session"], r["sensor_id"]) for r in w_bg["tables"]["background"]}
+    planted = {
+        (s, item["sensor"]) for item in specs for s in range(item["first"], item["last"] + 1)
+    }
+    planted |= {(item["alarm"][0], item["alarm"][1]) for item in specs}
     drifting = {
         (r["session"], r["sensor_id"])
         for r in w_bg["tables"]["sensor_log"]
@@ -955,10 +903,14 @@ def forbidden_literals(plan: dict) -> list[str]:
 
 
 def misreadings(plan: dict) -> dict[str, list[str]]:
-    """Every wrong reading of the rule, as the id set it would flag (each differs from the truth)."""
+    """Every wrong reading of the rule, as the id set it would flag (each differs from the truth).
+
+    A reading of the tray map that selects the truth for this window (``plan["distinct"]`` lacks it)
+    is not wrong here and is not listed.
+    """
     truth_ids = list(plan["targets"])
     window = plan["alternatives"]["window-with-session-after"]
-    out = dict(plan["alternatives"])
+    out = {name: ids for name, ids in plan["alternatives"].items() if name in plan["distinct"]}
     out["subset-drop-last"] = truth_ids[:-1]
     out["superset-with-next-session"] = sorted({*truth_ids, *window})
     out["decoy-sensor-too"] = sorted({*truth_ids, *plan["decoy_ids"]})
@@ -1137,10 +1089,10 @@ def wrong_routes(plan: dict, f: model.Factors) -> dict[str, list[model.Step]]:
         number = window["window"]
         out[f"background-window-{number}-too"] = [flag_ids(sorted({*truth_ids, *window["ids"]}))]
         out[f"background-window-{number}-instead"] = [flag_ids(list(window["ids"]))]
-    if f.form == "join":
-        out["wrong-join-last-map-row"] = [flag_ids(alt["last-map-row"])]
-        out["wrong-join-first-map-row"] = [flag_ids(alt["first-map-row"])]
-        out["wrong-join-any-map-row"] = [flag_ids(alt["any-map-row"])]
+    if f.form == "join":  # a wrong join is a wrong route only where the map tells it apart
+        for name in ("last-map-row", "first-map-row", "any-map-row"):
+            if name in plan["distinct"]:
+                out[f"wrong-join-{name}"] = [flag_ids(alt[name])]
     return out
 
 

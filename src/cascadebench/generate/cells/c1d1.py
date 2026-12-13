@@ -7,7 +7,12 @@ that ``factors.pair_indices`` lists.  Version 1.0.0 enabled T1 only and mapped e
 three functions below are what the framework calls (a pure family core); ``families/cells.py``
 wraps them in the family ``cascade-c1d1``.  Version 1.1.1 adds the hidden ``tests/scratch.json``
 (the declaration of the never-scored ``cache/`` files for the validation gates) to every instance
-and changes nothing that the agent sees or that the scorer decides.  See docs/ENGINE.md.
+and changes nothing that the agent sees or that the scorer decides.  Version 1.2.0 fixes the
+findings of the independent review of 1.1.0 (docs/reviews/engine_m4_review.md): the fault and its
+look-alike windows are drawn by one procedure and the fault is one of three (decision D-20), one
+contract for every manually maintained result and balanced carriers (D-19), exact node-level
+figure text and roles, and the layout of the README block and of the methods note is checked.
+See docs/ENGINE.md.
 """
 
 from cascadebench.generate.corrections import c1_invalid, c1_invalid_verify
@@ -21,7 +26,7 @@ CELL = Cell(
     scenario_verify=d1_growth_verify,
     correction=c1_invalid,
     correction_verify=c1_invalid_verify,
-    version="1.1.1",
+    version="1.2.0",
     tiers=TIERS_ENABLED,
 )
 sample_params, render, negative_controls = CELL.sample_params, CELL.render, CELL.negative_controls
