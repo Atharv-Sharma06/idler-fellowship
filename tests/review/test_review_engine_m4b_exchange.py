@@ -74,10 +74,6 @@ def admission_attack(master, j, use_truth_menu=False):
     return f.form, first == real, filtered == real, rejected, real in [set(w["ids"]) for w in kept]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4b-01 T2 admission after selecting the fault destroys exchangeability",
-)
 def test_every_counterfactual_fault_can_be_admitted_for_the_same_t2_workspace():
     _, _, _, rejected, actual_eligible = admission_attack(WORLD_SEED, 69, use_truth_menu=True)
     assert actual_eligible
@@ -97,9 +93,6 @@ def test_matched_workspace_and_non_review_instruction_are_equal(index):
 
 
 @pytest.mark.parametrize("mode,tier", [("ids", "T1"), ("rule", "T2"), ("join", "T2")])
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4b-02 null review reveals a matched fault's size or range"
-)
 def test_null_review_carries_no_matched_fault_constraint(mode, tier):
     controls = []
     for j in range(6):

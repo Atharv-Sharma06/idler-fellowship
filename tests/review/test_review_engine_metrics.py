@@ -67,7 +67,8 @@ CLAIM_PATTERNS = {
     "summary_growth_a": rf"Fertilizer A: growth {WORD} than control\.",
     "summary_growth_b": rf"Fertilizer B: growth {WORD} than control\.",
     "headline_growth": (
-        rf"Based on {COUNT} valid growth observations, Fertilizer ([AB]) grew most: "
+        rf"Based on {COUNT} valid growth observations, among the two fertilizers Fertilizer ([AB]) "
+        rf"had the higher mean growth: "
         rf"Fertilizer [AB] {WORD} than control, Fertilizer [AB] {WORD} than control\."
     ),
 }

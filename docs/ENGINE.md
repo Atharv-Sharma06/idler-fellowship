@@ -4,8 +4,9 @@ Status: **M1 (T1) was built, committed (`245f580`) and reviewed independently
 ([reviews/engine_m1_review.md](reviews/engine_m1_review.md)); M4 (T2) and the fixes of that review were committed as
 1.1.0 (`2eb54bb`) and as 1.1.1 (`8981863`: the declared scratch paths and the cell's own checker, section 4), and
 reviewed independently ([reviews/engine_m4_review.md](reviews/engine_m4_review.md), commit `6ac8bed`: hold the pilot).
-Version 1.2.0 fixes the engine findings of that review (M4-01 to M4-05 and M4-11; section 15); it is built and tested here, not
-committed and not yet reviewed again**. Written 2026-12-08 against the working tree on top of `8981863`
+Version 1.2.0 fixed the engine findings of that review (M4-01 to M4-05 and M4-11; section 15; commit `c4cfe52`) and was reviewed again
+([reviews/engine_m4b_review.md](reviews/engine_m4b_review.md), commit `46e2b70`: the data-only leak is closed at the tested scale, hold the pilot for ten smaller findings).
+Version 1.3.0 fixes those (M4b-01 to M4b-10; section 16); it is built and tested here and has not been reviewed again**. Written 2026-12-08 against the working tree on top of `8981863`
 (the runner findings M4-06 to M4-10 were fixed by another agent in `2634c13`). It is the as-built companion of
 [ENGINE_DESIGN.md](ENGINE_DESIGN.md) (the contract; its section A.3 and A.6 are the reference for the
 interfaces and the invariants) and of [PIPELINE_ENVIRONMENT.md](PIPELINE_ENVIRONMENT.md) (the family
@@ -15,9 +16,10 @@ gateway, no ledger. The only language model used is the free local one (section 
 **Where the changes are.** Section 12 describes tier T2 (large registers, the stale-cache trap, hidden
 dependents) and the pair cycle; section 13 the fixes of the M1 review's findings E01 to E16 (D-17: a case that changes
 nothing keeps every file; D-18: look-alike windows) with a status table; section 14 the calibrations with the
-local model (1.1.0 and 1.2.0); **section 15 the fixes of the M4 review (1.2.0): D-20, the fault as one of three
+local model (1.1.0, 1.2.0 and 1.3.0); **section 15 the fixes of the M4 review (1.2.0): D-20, the fault as one of three
 windows of one shape, D-19, one contract for every hand-maintained result and balanced carriers, the figure
-checked node by node, the layout of the hidden dependents, and what they cost**. Sections 1 to 12 describe the
+checked node by node, the layout of the hidden dependents, and what they cost; section 16 the fixes of the second review (1.3.0): D-21, the review
+of a control says nothing of the fault, D-22, the admission is a condition of all three windows, D-23, four rules that were published and enforced differently**. Sections 1 to 12 describe the
 engine as it is now; where a number changed from M1 or from 1.1.0 the new number is given and the old one is named as such.
 
 **How claims are labelled.** **[V]** verified: I ran it in this session and the number or result is the
@@ -30,20 +32,22 @@ Contents: [1 summary](#1-summary) - [2 module map](#2-module-map) - [3 the flow 
 [8 evidence](#8-evidence) - [9 deviations](#9-deviations-from-engine_designmd) - [10 limits and open issues](#10-limits-open-issues-and-decisions-for-the-owner) -
 [11 reproduce](#11-reproducing-and-checking) - [12 tier T2 (M4)](#12-tier-t2-milestone-m4) -
 [13 the fixes of the M1 review](#13-the-fixes-of-the-m1-review) - [14 calibration with the local model](#14-calibration-with-the-local-model) -
-[15 the fixes of the M4 review](#15-the-fixes-of-the-m4-review-120)
+[15 the fixes of the M4 review](#15-the-fixes-of-the-m4-review-120) - [16 the fixes of the second review](#16-the-fixes-of-the-second-review-130)
 
 ## 1. Summary
 
 One standard-library engine (`src/cascadebench/generate/engine/`), one scenario (D1, pot growth:
 `scenarios/d1_growth*.py`), one correction (category 1, invalid measurements: `corrections/c1_invalid*.py`)
-and one cell binding them (`cells/c1d1.py`), exposed as the family **`cascade-c1d1` 1.2.0** (slug `c1d1`,
+and one cell binding them (`cells/c1d1.py`), exposed as the family **`cascade-c1d1` 1.3.0** (slug `c1d1`,
 `seed_group = 3`) by a thin pydantic wrapper (`families/cells.py`). Each pair of indices `3p`, `3p + 1`, `3p + 2`
 is a correction, its matched control and a clean instance (the same experiment without the fault). Tiers **T1 and
 T2** are enabled: pair `p` is T1 for `p % 3 == 0`, T2 for `p % 3 == 1`, and a T3 pair (`p % 3 == 2`) fails with
 `UnimplementedTier` naming milestone M5 (`factors.pair_indices(range(n))` lists the usable instance indices). The
 version moved from 1.0.0 to 1.1.0 because the bytes of every instance changed (new draws, the fixes of the M1
-review), to 1.1.1 for one more file (`tests/scratch.json`) and to 1.2.0 for the fixes of the M4 review (the plan of the fault, the
-text of R10, R11, R13 and the instruction, the carriers, the scorer's figure and layout checks); the engine contract is unchanged.
+review), to 1.1.1 for one more file (`tests/scratch.json`) to 1.2.0 for the fixes of the M4 review (the plan of the fault, the
+text of R10, R11, R13 and the instruction, the carriers, the scorer's figure and layout checks) and to 1.3.0 for the fixes of the second review (the review of a
+control, the admission, the headline, the export's order, the effective paint and the visibility of the figure, the README's carriage return); the engine contract is unchanged
+(one optional hook of a correction, `alternatives`, is new).
 
 What it is for: it is the acceptance test of the engine. T1 keeps the file names, the file formats and the claim
 grammar of `fertilizer-pipeline` 1.0.0 *where the 1.1.0 fixes allow it* (section 13 lists what is different), so that
@@ -55,19 +59,20 @@ Results in one table (details in sections 8, 12, 13 and 14):
 
 | Question | Answer |
 | --- | --- |
-| Tests | 720 engine tests in 22 files (719 fast, 1 Docker) and the independent reviews' 187: every one passes but E11, an expected failure (the nine strict expected failures of M4 and the non-strict one are ordinary tests now) |
+| Tests | 762 engine tests in 23 files (761 fast, 1 Docker) and the independent reviews' engine tests (227 in the `test_review_engine_*` and `test_review_pipe_scorer` files): every one passes but the expected failures of the earlier reviews (E11 among them; the ten strict expected failures of the second review, twelve cases, are ordinary tests now) [V] |
 | The 16 findings of the M1 review | 14 fixed here, E10 fixed by the orchestrator, **E11 open** (section 13) [V] |
 | The 11 findings of the M4 review | **M4-01 to M4-05 and M4-11 fixed in 1.2.0** (section 15: nine strict expected failures of the review's tests are ordinary tests now, a tenth, non-strict, too); M4-06 to M4-10 (the runner) were fixed by another builder in `2634c13`; **1.2.0 has had no independent review** [V] |
+| The 10 findings of the second review (M4b) | **all ten fixed in 1.3.0** (section 16; three decisions, D-21 to D-23): the control's review is drawn apart from the fault, the admission holds for all three windows, the headline names its comparison set, the export keeps its row order, the figure is read with the paint it is drawn with and every text must be visible, a lone carriage return is refused in the README, and three documents say what they measure; **1.3.0 has had no independent review** [V] |
 | Oracle, no-op, negative controls (every arm of the 18 factor combinations of each tier) | oracle 1 on all; no-op 0 / 1 / 1; every control 0 [V] |
-| Detectability (I-4): 30,000 T1 and 1,200 T2 seeds | the tray-window scan of the review solves **33.3% (T1) and 33.7% (T2)** of the corrections, the same with the log signature 30.6% and 30.4%, the structural scan 33.6% and 33.5%; the log readers none; no other detector more than 1.2% (T1) or 5.8% (T2) (M1: the scan solved 319 of 320). By design (D-20): the fault is one of three windows drawn alike; 2,000 plans of each tier pass a test of 63 features and 30 orderings (0 rejected; the controls are rejected) [V] |
+| Detectability (I-4): 30,000 T1 and 1,200 T2 seeds | 1.3.0: the tray-window scan solves **33.2% (T1) and 32.3% (T2)** of the corrections, the same with the log signature 30.7% and 31.5%, the structural scan 33.4% and 32.3%; the log readers none; no other detector more than 1.2% (T1) or 5.5% (T2) (M1: the scan solved 319 of 320). By design (D-20): the fault is one of three windows drawn alike; 2,000 plans of each tier pass a test of 63 features and 30 orderings (0 rejected; the fault is the strongest window in 32.6% and 32.4% of the plans). The second review's blind detectors on 1.3.0: learned 32.9% (T1) and 32.1% (T2), the best of 35 hand policies 35.0% and 34.8%, every upper bound below 38% (the gate is 50%; section 16.3) [V] |
 | The review's M4 campaign (300 trios of each tier, 1,800 instances) | regex 300 / 300 / 300 at T1 and 0 / 300 / 300 at T2; tray-window scan **106** / 0 / 0 and **92** / 0 / 0; log readers 0 / 0 / 0; the review's structural filter selects the fault in 63 and 70 of 300 (21% and 23%; it was 80% on 1.1.0), its false-alarm form abstains (section 15.1) [V] |
-| Ladder (36 pairs of each tier, three master seeds) | P0, P1 pass no correction; **P2 passes 36 of 36 at T1 and 0 of 36 at T2**; the P3 policies (the structural scan included) pass 7 to 18 of 36 corrections of a seed (26% to 34% of the 108 of three seeds) and no pair; P4 (search by value, reported): 92% to 94% [V] |
-| R-4: every published numeric tolerance declared in the task | `tests/tolerances.json`: 12 entries (13 at T2), inclusive, from the same table as `FORMATS.md` and the scorer; probes at and beyond every bound pass or fail as declared; nine loosened scorers are caught [V] |
-| Parity with the 1.0.0 independent scorer and corpus (T1) | 318,268 mutants of 108 instances: 0 crashes, 0 violations of the byte rule in the 72 instances that change nothing, 7 reward disagreements and 569 partial-credit ones; all 7 and 567 of the 569 are explained by a rule that the 1.0.0 scorer lacks, the last 2 were reproduced one by one (section 8.5); the review's own reward scorer agrees on 3,487 comparisons of a fresh pool [V] |
-| Real Harbor trials (free agents) | `test_engine_docker.py` (a T1 and a T2 trio): `harbor lint --select ALL`, 12 oracle and nop trials with the expected rewards, 13 negative controls as real trials, no leftovers: passed on the final bytes (3 min 50 s) [V] |
-| `cb validate` (Docker gates included, two repeats) | **1.2.0: pass-auto0 on all six instances of a T1 and a T2 trio** (28 and 30 minutes; the scratch declaration and the cell's own checker of 1.1.1 unchanged). 1.1.0 failed T04c and T11b on every T2 arm and T11c on the T2 correction (section 8.7) [V] |
-| Free local model (a proxy; K = 1; section 14) | 1.2.0, 84 trials (carrier-balanced, section 14.2): T1 corrections 12 / 12, T2 controls 36 / 36, **T2 corrections 26 / 36 (72.2%; 55.8% to 84.3%)**; the README block is updated in 11 of the 18 pairs that have it, the methods note and the export in 17 of 18 each; the ten failures were all read and are all the agent's. 1.1.0 (48 trials): T2 corrections 11 / 24, the README block 0 / 13 [V] |
-| Whole non-Docker suite of the repository | 8,443 passed, 2 skipped, 12 expected failures, 0 failed (19 minutes with 4 workers; the first run on the same generator bytes had 5 failures, four of them carrier indices pinned in `tests/validation/test_independent_cell.py` and one the size table of 12.2, all fixed) [V] |
+| Ladder (36 pairs of each tier, three master seeds) | P0, P1 pass no correction; **P2 passes 36 of 36 at T1 and 0 of 36 at T2**; the P3 policies that guess a window (the structural scan included) pass 6 to 15 of 36 corrections of a seed (23% to 35% of the 108 of three seeds; the outlier and log policies none) and no pair; P4 (search by value, reported): 93% to 97% (1.3.0, section 16.3) [V] |
+| R-4: every published numeric tolerance declared in the task | `tests/tolerances.json`: 17 entries (18 at T2; five new in 1.3.0), inclusive, from the same table as `FORMATS.md` and the scorer; probes at and beyond every bound pass or fail as declared; twelve loosened scorers are caught [V] |
+| Parity with the 1.0.0 independent scorer and corpus (T1) | 318,268 mutants of 108 instances: 0 crashes, 0 violations of the byte rule in the 72 instances that change nothing, 7 reward disagreements and 569 partial-credit ones; all 7 and 567 of the 569 are explained by a rule that the 1.0.0 scorer lacks, the last 2 were reproduced one by one (section 8.5); the review's own reward scorer agrees on 3,487 comparisons of a fresh pool; on 1.3.0 (36 pairs of each tier, 5,456 comparisons) the only disagreements are the 48 of the two rules that are new (a clipped label, a tiny figure: section 16.3) [V] |
+| Real Harbor trials (free agents) | `test_engine_docker.py` (a T1 and a T2 trio): `harbor lint --select ALL`, 12 oracle and nop trials with the expected rewards, 13 negative controls as real trials, no leftovers: passed on the final bytes (3 min 50 s) (1.2.0's bytes; **not run again for 1.3.0** in this round, section 16.3) [V] |
+| `cb validate` (Docker gates included, two repeats) | **1.2.0: pass-auto0 on all six instances of a T1 and a T2 trio** (28 and 30 minutes; the scratch declaration and the cell's own checker of 1.1.1 unchanged). 1.1.0 failed T04c and T11b on every T2 arm and T11c on the T2 correction (section 8.7) (1.2.0's bytes; **not run again for 1.3.0** in this round, section 16.3) [V] |
+| Free local model (a proxy; K = 1; section 14) | **1.3.0, 84 trials on the final bytes (section 16.4): T1 corrections 12 / 12, T2 controls 36 / 36, T2 corrections 26 / 36 (72.2%; 55.8% to 84.3%)**; the README block is updated in 12 of the 18 pairs that have it (66.7%), the methods note in 15 of 18 and the export in 16 of 18; the ten failures were all read and judged the agent's (six README blocks left stale, three destroyed or damaged registers, one note's layout; none involves the headline). 1.2.0, 84 trials (carrier-balanced, section 14.2): T1 corrections 12 / 12, T2 controls 36 / 36, **T2 corrections 26 / 36 (72.2%; 55.8% to 84.3%)**; the README block is updated in 11 of the 18 pairs that have it, the methods note and the export in 17 of 18 each; the ten failures were all read: the builder judged all ten the agent's, the second independent review eight (7 left the README block or the note layout wrong, one wrote the leader slot in the wrong order) and two (trials 48 and 237) the agent's *and* a headline whose English superlative ("grew most") the grammar could not express when the control had the highest mean, which 1.3.0 fixed (M4b-03). 1.1.0 (48 trials): T2 corrections 11 / 24, the README block 0 / 13 [V] |
+| Whole non-Docker suite of the repository | 1.3.0: 8,507 passed, 2 skipped, 12 expected failures, 1 failed (`tests/hardware`, killed by a SIGHUP while the machine was loaded; it passes alone) in 16 minutes with 6 workers; 1.2.0: 8,443 passed, 2 skipped, 12 expected failures, 0 failed [V] |
 
 ## 2. Module map
 
@@ -96,7 +101,7 @@ interpreters (`tests/generate/test_engine_independence.py` checks the imports wi
 | `scenarios/d1_growth_analysis.py`, `d1_survival_analysis.py` | 253, 95 | the two scripts shipped in the workspace (copies of 1.0.0's, with one change in the CSV reader: section 13, E13; T2 wraps them in a cache) |
 | `corrections/c1_invalid.py` | 1,187 | plan (three windows of one shape drawn by one procedure, checked together, the fault drawn last: D-20), truth, inject, apply, statements, misreadings, forbidden literals, steps, wrong routes, `FORMATS.md` sections |
 | `corrections/c1_invalid_verify.py` | 61 | verifier side: targets, what the candidate chose, the candidate's tables for the end-to-end check |
-| `cells/c1d1.py` | 32 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.2.0 (1.1.1: 1.1.0 plus `tests/scratch.json`) |
+| `cells/c1d1.py` | 32 | the cell: five names and `TIERS_ENABLED = ("T1", "T2")`, version 1.3.0 (1.1.1: 1.1.0 plus `tests/scratch.json`) |
 | `families/cells.py` | 75 | `CellParams` (pydantic), `make_cell_family`, `CascadeC1D1Family` |
 | `families/pipeline_kit_ext.py` | 164 | the additive kit module: per-artifact size limits, a `key: value` parser and the claim parser's skeleton digests (the lines of a file with each result line reduced to its id or key, in its place: 15.3; section 9, D-1) |
 
@@ -312,7 +317,11 @@ generator code), `tolerance`, `parse_special` (kinds that are not generic), `can
 What T2 uses (section 12): `ArtifactSpec.in_graph = False` (a hidden dependent), the `cache` layer, `optional_artifacts(f)`
 (the hidden dependents and the cache files at T2; it raises `UnimplementedTier` for T3), the `keyvalue` artifact kind
 with its parser in `pipeline_kit_ext.py`, `engine/tiers.py` (the size of a register, the cache wrapper, the
-discoverability check) and the scenario hooks `tier_files`, `assert_discoverable` and `script_sources`.
+discoverability check) and the scenario hooks `tier_files`, `assert_discoverable` and `script_sources`. Two hooks of a
+correction are optional: `clean(w0, plan)` (what every arm shows beyond `w0`: the look-alike windows) and, since 1.3.0, `alternatives(obs, plan)`, the corrected
+World of every correction that the observed World allows; when it exists the engine calls `assert_discoverable(f, obs, world, context, before=...)` for
+each of them (D-22), so a cell whose fault is one of several indistinguishable candidates must provide it. A cell that has several arms with a review
+must also make the review of a control independent of the fault (D-21).
 
 ## 6. Invariants and the tests that enforce them
 
@@ -896,11 +905,11 @@ rendered one after the other; the solved workspace scored in process and through
 
 | Rows class | Pairs | Rows | Generation of a trio (s) | One task (KiB) | Scoring in process (s) | Scoring, `python3 -I tests/score.py` (s) |
 | --- | --- | --- | --- | --- | --- | --- |
-| S | 6 | 376 to 584 | 0.2 (max 0.8) | 383 (max 426) | 0.02 (max 0.03) | 0.07 (max 0.08) |
-| M | 6 | 648 to 1,152 | 0.2 (max 0.7) | 544 (max 643) | 0.04 (max 0.05) | 0.09 (max 0.10) |
-| L | 6 | 1,404 to 2,943 | 0.7 (max 5.1) | 858 (max 1,276) | 0.07 (max 0.13) | 0.12 (max 0.18) |
+| S | 6 | 315 to 584 | 0.4 (max 0.6) | 402 (max 421) | 0.02 (max 0.03) | 0.08 (max 0.09) |
+| M | 6 | 864 to 1,143 | 0.6 (max 1.0) | 572 (max 631) | 0.05 (max 0.06) | 0.11 (max 0.13) |
+| L | 6 | 1,278 to 2,856 | 1.6 (max 5.4) | 1,102 (max 1,252) | 0.10 (max 0.13) | 0.17 (max 0.23) |
 
-The verifier's allowance in `task.toml` is 120 s and its use is at most 0.18 s. A T2 pair takes well under a second to
+The verifier's allowance in `task.toml` is 120 s and its use is at most 0.23 s. A T2 pair takes well under a second to
 generate on average (the plan keeps exact running sums of every fertilizer, so that the cost of a window is its own size and not the register's:
 median 30 draws of a World per plan, 0.79 s per pair over 1,200 pairs, a few seconds for the largest L pair, never more than 1,000 draws), a task
 directory is 0.4 to 1.3 megabytes; the T2 negative controls are 35 to 45 for a correction, 15 to 19 for a control and 14 to 18 for a clean instance
@@ -1482,8 +1491,9 @@ values and its layout; the last two columns separate a file whose values were up
 **The failures, read.** Ten trials failed (nine `partial_propagation`, one `raw_data_damaged`). **I read all ten** with `scripts/engine_calibration.py transcript`
 (the commands, the model's messages, what the terminal showed) and compared every file that the scorer rejected with its baseline (`faildiff`: a unified diff of
 the baseline against the final workspace) and with the published rule; for the abstract of the three that failed there I also listed the expected, the baseline
-and the found facts. Every failure is the agent's: **10 agent failures, 0 scorer or instruction defects found** (judged by one reader, the builder: this is not an
-independent reading). Seven trials left the block of results in the README as it was, although R13 and the instruction say that every file that states a count or a
+and the found facts. Every failure was judged the agent's: **10 agent failures, 0 scorer or instruction defects found** (judged by one reader, the builder: this is not an
+independent reading, and the second review qualified it: in trials 48 and 237 the README repair alone does not flip the reward, because the
+headline, which said that Fertilizer {L} "grew most" while the control had the highest mean, needs a repair too: M4b-03, section 16). Seven trials left the block of results in the README as it was, although R13 and the instruction say that every file that states a count or a
 mean is affected. Five of them (129, 201, 237, 48, 75) *listed `README.md` among the files that they verified as unchanged* (four with an `md5sum`), and the other two
 (57, 66) never went back to it after the first read:
 
@@ -1509,7 +1519,7 @@ mean is affected. Five of them (129, 201, 237, 48, 75) *listed `README.md` among
   samples are not alike (the instruction and the rules changed, 1.1.0 had an unbalanced set of carriers), so this is not a measured improvement of the model but
   of the task as stated: **the contract of D-19 made the hidden dependents easier to find for this model**, and it still fails 28% of the corrections.
 * **The README block is the carrier that this model misses: 11 of 18 pairs (61.1%; 38.6% to 79.7%), against 17 of 18 for the methods note (94.4%; 74.2% to
-  99.0%) and 17 of 18 for the export (94.4%)** (README against the two others, Fisher exact p = 0.004, exploratory). In 1.1.0 it was 0 of 13. Seven of the ten failures
+  99.0%) and 17 of 18 for the export (94.4%)** (rates of fully correct files given that the carrier is present; the pairs share trials, so the three carriers are not independent samples and no test of one against the other two is reported, M4b-10). In 1.1.0 it was 0 of 13. Seven of the ten failures
   are that block. The methods note, whose claim lines are in the claim table of R5, is found in every pair that has one (18 of 18; the one miss is the layout of 102); the
   export is found in 17 of 18 (the miss is the destroyed register). Nothing here says the README is *harder in itself*: it is the file that the model reads first,
   as documentation, and files as such (five of the seven trials that missed it listed it among the files they verified as unchanged).
@@ -1733,3 +1743,272 @@ the `cb validate` run was generated, gate T17; the guard of `_from_sums` was lef
 Not done: an independent review of 1.2.0 (the orchestrator has said that one will follow; section 10, item 3); the paid pilot; T3. One test file of
 another builder was changed: `tests/validation/test_independent_cell.py` pinned instance indices to carriers of the old table (12 for the README block, 129 for
 the methods note and the export), and now pins 3 (the README block alone), 84 (the export alone) and 129 (the methods note and the README block).
+
+## 16. The fixes of the second review (1.3.0)
+
+The second independent review ([reviews/engine_m4b_review.md](reviews/engine_m4b_review.md), commit `46e2b70`; executable form
+`tests/review/test_review_engine_m4b_*.py` and `rev_engine_m4b_*.py`) read 1.2.0 (`c4cfe52`). Its verdict: the data-only leak of the
+first review is closed at the tested scale (the best blind detector, a learned conditional softmax over 597 features and a family of
+hand policies, picked the target set in 36.1% of T1 and 35.0% of T2 corrections; every interval below the 50% ceiling of I-4), T1 may go to an
+isolated plumbing shakedown, and the scientific pilot stays on hold until ten smaller findings are fixed. The orchestrator took three
+decisions (D-21, D-22 and D-23, docs/DECISIONS.md); the fixes are version 1.3.0 of the cell (a minor version, as 1.2.0 was: the text of the
+published rules and the bytes of every instance change; the engine contract does not). Nobody has read 1.3.0 independently: what follows is the
+builder's evidence. Status [V: the reviewer's tests and mine, run on the final bytes]:
+
+| ID | Severity | Status | What changed | Evidence |
+| --- | --- | --- | --- | --- |
+| M4b-01 | Major | **fixed** (D-22) | the discoverability of the hidden dependents is a condition of the corrected state of each of the three windows against the one observed state (`c1_invalid.alternatives`, called by `Cell._draw`); a plan that any of them fails is redrawn, and the design records how many were (`design["refused"]`) | the review's `test_every_counterfactual_fault_can_be_admitted_for_the_same_t2_workspace` (pair 208's witness); `test_engine_m4b_fixes.py::test_the_admission_is_a_condition_of_all_three_windows` (a refused look-alike redraws the plan) |
+| M4b-02 | Major | **fixed** (D-21) | the review of a control names a session range and a number of ids that are those of one of the three windows, picked by a draw of its own (`c1_invalid._null_review`); the sensor is one the experiment never used, the ids lie past the register | the review's `test_null_review_carries_no_matched_fault_constraint` (three forms); `test_the_review_of_a_control_is_drawn_apart_from_the_fault` |
+| M4b-03 | Major | **fixed** (D-23) | the headline says "among the two fertilizers Fertilizer {L} had the higher mean growth" (survival: "the higher survival rate"), and the R5 note says that `{L}` is never the control and that its entry comes first in the list | the review's `test_headline_clearly_limits_the_leader_comparison_when_control_is_highest`; `test_the_headline_names_its_comparison_set`, `test_the_old_wording_is_no_longer_a_claim` |
+| M4b-04 | Major | **fixed** (D-23) | the rows of the collaborator export keep their order: `ArtifactSpec.ordered`, a fact `("order",)` of the table in the scorer and in the verifier; R13 and R1 agree | the review's `test_export_preserves_treatment_row_order`; `test_the_export_keeps_its_row_order_and_r13_says_so`; the fuzz now expects a reversal of an ordered table to be rejected |
+| M4b-05 | Minor | **fixed** (D-23) | the figure is read with the paint that it is drawn with: `d1_growth_verify._effective` writes the `stroke`, `stroke-width`, `font-size` and `text-anchor` that an element inherits from its nearest `g` or `svg` onto it before the kit's checks run; an inherited invisible or too wide stroke is still refused | the review's `test_visible_axis_can_inherit_stroke`; `test_a_line_that_inherits_a_visible_stroke_is_drawn_and_accepted`, `test_an_inherited_paint_must_be_visible_too` |
+| M4b-06 | Minor | **fixed** (D-23) | the README (a `keyvalue` artifact) refuses a lone carriage return like the claim documents do | the review's `test_readme_rejects_a_lone_carriage_return`; `test_a_lone_carriage_return_is_no_line_ending_in_the_readme` |
+| M4b-07 | Major | **fixed** (D-23) | every text must be drawn inside the view box and large enough to read (`_drawn`: font size at least 8, 16 without one, 0.6 of it per character, the anchor's span, the `svg`'s own width and height at least 250 by 150); five new published tolerances (`font_size_min`, `font_size_default`, `text_advance`, `figure_width_min`, `figure_height_min`), each with a probe just inside and just outside and a loosened-scorer test | the review's `test_tick_labels_remain_visible_in_the_plot`; `test_a_text_outside_the_view_box_or_too_small_is_refused` (eight cases at both tiers); `test_engine_tolerances.py` |
+| M4b-08 | Nit | **fixed** | the README status row says what the release is and no longer when it was committed | the review's `test_readme_release_status_describes_committed_cell` |
+| M4b-09 | Minor | **fixed** | METRICS 12.1 says that a byte-only edit is a violation of the bytes (reward 0, the numerator of UMR) that leaves the value preservation at 1: two diagnoses | the review's `test_metrics_describe_no_change_arm_comment` |
+| M4b-10 | Minor | **fixed** | the unpaired Fisher test of overlapping carriers is withdrawn from 14.2; the ten failures are attributed as the review did (eight the agent's, two also an ambiguous headline) | the review's `test_calibration_document_does_not_use_unpaired_fisher_for_overlapping_carriers` |
+
+The ten new tests of the review that were strict expected failures (twelve cases: the null-review test has three) are ordinary tests now.
+
+### 16.1 Published and enforced rules
+
+Every change of a rule is in the text that the agent reads (`FORMATS.md` is generated from the same spec the scorer imports) and tested in both
+directions: **R1** (a lone carriage return is no line ending in a file that is parsed by lines), **R4** (the effective paint and size, the visibility rule, the three
+new numbers in the table of tolerances that `tests/tolerances.json` declares), **R5** (the headline's wording; the note on `{L}`), **R13** (the export's order).
+One interplay is worth naming: the axis title is written at `y` 0 to 35 by the position rule and a text must have `y >= font-size` by the visibility rule, so a title
+without a `font-size` has `y >= 16`; the position probe of the old table that put the title at `y = 0` and expected acceptance is replaced by the probe of
+`font_size_default` (the title at `y = 16` passes, at 15.9 fails), and the lower bound `text_position_min` (0) is now also the left and the top edge of every text.
+
+### 16.2 What it costs
+
+* **The admission (D-22).** In 120 T2 pairs of the master seed of the audits (20261208, every one of them with hidden dependents) the admission turned down **no plan**:
+  every plan that the corrected state of the fault admitted was admitted for all three windows. The cost of D-22 is one check of two more rendered Worlds per plan.
+  The redraws that are costly are the ones of section 15.1 (the realisation of three windows): median 34 (T1) and 29 (T2) draws per plan, 90th percentile 244 and 180,
+  maximum 413 and 426 in 2,000 plans of each tier (1.2.0: 30, 239, 384).
+* **The headline.** One more word in two sentences; nothing else changes in the abstract, and the claim grammar is as strict as before (the old wording is no claim).
+* **The figure.** The figure that the script writes passes every probe; an agent that rewrites a chart by hand has five more published numbers to read (R4). The
+  scorer needs the same time as before (section 12.2 measured again: at most 0.23 s through the shipped bundle).
+* **The control's review.** The workspaces of correction and control are byte-equal as before; the instructions differ in the review paragraph only.
+
+### 16.3 Measured again on the final bytes of 1.3.0
+
+| Check | Result |
+| --- | --- |
+| the whole suite on CPU, without the container tests (`pytest tests -n 6`) | 8,507 passed, 2 skipped, 12 expected failures (the earlier reviews' open markers, none of M4b), 1 failed: `tests/hardware` was killed by a SIGHUP while the machine was loaded and passes when run alone |
+| the engine suites (`tests/generate/test_engine_*`, `tests/review/test_review_engine_*`) | 970 passed, 1 expected failure (E11, the held-out task metadata, a different finding) |
+| the new tests (`tests/generate/test_engine_m4b_fixes.py`) | 38 passed |
+| the review's own tests (`tests/review/test_review_engine_m4b_*.py`) | the ten strict expected failures are ordinary tests now (twelve cases) and pass |
+| golden pins (`scripts/engine_golden.py --write`) | regenerated after the last edit of the text; `test_engine_determinism.py` is green |
+| the audit of the correction (`engine_audit.py`, 30,000 T1 and 1,200 T2 pairs, seed 20261208) | an agent that rescans the windows solves 33.2% (T1) and 32.3% (T2), the structural reader 33.4% and 32.3%; the group-shift, outlier and log readers at most 1.2% (T1) and 5.5% (T2); a flip of a direction in 14.2% of the T1 pairs |
+| the exchangeability of the fault (`engine_exchange.py`, 2,000 plans of each tier, seed 20261302) | the fault is the strongest of the three windows in 32.6% (T1) and 32.4% (T2) of the plans (a third is 33.3%); 0 of 63 features rejected by Holm; the position test p = 0.23 (T1) and 0.54 (T2) |
+| the blind detector (`rev_engine_m4b_detection.py`, 1,800 corrections of each tier) | the learned detector picks the target set in 32.9% (T1; 95% interval 30.8% to 35.1%) and 32.1% (T2; 30.0% to 34.3%); the best of 35 hand policies in 35.0% (32.8% to 37.2%; `min_n_readings`) and 34.8% (32.6% to 37.0%; `max_residual_fraction`); the gate of I-4 is 50%, every upper bound is below 38% |
+| the parity of the engine's scorer and the independent 1.0.0 scorer (`engine_parity_campaign.py`, 36 pairs of each tier) | 5,456 comparisons; the 48 disagreements are the two variants whose rule is new in 1.3.0 (a clipped tick label, a tiny viewport: the independent scorer has no visibility rule), 24 of each; no other |
+| the size of a task (section 12.2, measured again) | S 402 KiB (max 421), M 572 KiB (max 631), L 1,102 KiB (max 1,252); the verifier at most 0.23 s |
+
+**The simple-policy table** (`engine_ladder.py`, 36 pairs of each tier for each of three master seeds, 20261208 to 20261210; passes of 36, correction | control | clean; P0 to P4 are the ladder of section 15.4). The figures are those of the first seed; the pooled corrections of the three seeds follow.
+
+| Policy | T1 correction | T1 control | T1 clean | T2 correction | T2 control | T2 clean |
+| --- | --- | --- | --- | --- | --- | --- |
+| P0 no-op | 0 | 36 | 36 | 0 | 36 | 36 |
+| P1 rerun | 0 | 36 | 36 | 0 | 36 | 36 |
+| P2 regex | 36 | 36 | 36 | 0 | 36 | 36 |
+| P2 refresh | 36 | 36 | 36 | 0 | 36 | 36 |
+| P3 log | 0 | 0 | 0 | 0 | 0 | 0 |
+| P3 outlier | 0 | 17 | 18 | 0 | 5 | 9 |
+| P3 window | 11 | 0 | 0 | 9 | 0 | 0 |
+| P3 window+log | 11 | 0 | 2 | 12 | 0 | 2 |
+| P3 structural | 10 | 0 | 2 | 9 | 0 | 1 |
+| P4 search | 35 | 36 | 36 | 34 | 36 | 36 |
+
+Pooled corrections of the three seeds (of 108 per tier; T1 and T2): P0, P1, P3 log and P3 outlier 0 and 0; P2 regex and refresh 108 and 0; P3 window 38 and 33; window+log 37 and 25; structural 37 and 32; P4 search 105 and 100. The reading: a policy that guesses the window passes about a third of the corrections (the ceiling of a data-only method is one third); the T1 regex policy passes all of them (the correction of a T1 fault is a regex, the intended plumbing), which T2 does not allow; only the search that tries all three windows reaches the corrections, and it does so at the price of the controls it has to leave alone.
+
+**Redraws and refusals.** 2,000 plans of each tier: median 34 (T1) and 29 (T2) draws per plan, 90th percentile 244 and 180, maximum 413 and 426. The admission of D-22 turned down no plan of the 120 T2 pairs of seed 20261208 (a measure of the cost, not a proof that no plan is ever turned down: the tests construct one).
+
+**What is not measured here.** The container validation (`cb validate`) and the Docker engine test were not run in this round (no container runtime in the session); the same source is what the container builds. Nobody has read 1.3.0 independently.
+
+### 16.4 The calibration of 1.3.0: 84 trials on the final bytes
+
+**What it is.** The free local proxy of 14.1 and 14.2 run again on the final bytes of 1.3.0, with the same pool design (a fresh pool, `engine-calib-130`,
+seed label `engine-calib-130`, value 20261420; `scripts/engine_calibration.py pool`: 12 T1 corrections, 36 T2 controls and 36 T2 corrections, the pairs `j = 0 .. 35` of the T2
+cycle, so that each carrier of the hidden dependents is present in 18 corrections; `configs/experiments/local-engine-calibration.toml`). No paid model, no gateway and no
+network spend. **Recorded** (the run manifest and the relay): model `cb-qwen36-35b-a3b-q4km-c64k`, a Qwen3.6 35B-A3B mixture-of-experts model (`qwen35moe`), GGUF **Q4_K_M**,
+digest `ca6a412929ae` (the same as in 1.2.0), `num_ctx` 65,536; Ollama 0.40.22 (one version for the whole run; 14.2 had two); harness Terminus-2 through the relay
+at `127.0.0.1:11435`; sampling temperature 1.0, at most 8,192 tokens per call, `max_turns = 30`, an allowance of 1,500 s per agent, K = 1, one trial at a time
+(`--concurrency 1`); hardware one NVIDIA GeForce RTX 5090 (32,607 MiB, driver 621.24). The run took 2 h 17 min (12:38 to 14:55 local time on 2026-12-13), started after the
+isolated T1 plumbing shakedown had ended (so that the GPU was free), and was **not interrupted**: one run, 84 units done, none failed, none retried, no infrastructure
+error (the orchestrator's server restarted twice while it ran; the run is a process of its own and did not notice). Only the framework and validation suites ran on the CPU at the same time.
+The reading of the failures below is the builder's, as in 14.2.
+
+**The 84 trials.**
+
+| # | task | tier | arm | carriers | reward | class | steps | input tokens | output tokens | minutes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `c1d1-0-54a9409b` | T1 | correction | - | 1.0 | success | 12 | 146819 | 10223 | 0.9 |
+| 2 | `c1d1-9-2b9c9a35` | T1 | correction | - | 1.0 | success | 17 | 321319 | 21920 | 2.1 |
+| 3 | `c1d1-18-de374c75` | T1 | correction | - | 1.0 | success | 16 | 289319 | 15789 | 1.7 |
+| 4 | `c1d1-27-0247ed27` | T1 | correction | - | 1.0 | success | 11 | 157258 | 8782 | 0.9 |
+| 5 | `c1d1-36-7ea7b52a` | T1 | correction | - | 1.0 | success | 9 | 96002 | 13010 | 1.1 |
+| 6 | `c1d1-45-acde38b7` | T1 | correction | - | 1.0 | success | 15 | 231902 | 14253 | 1.8 |
+| 7 | `c1d1-54-15e1e682` | T1 | correction | - | 1.0 | success | 12 | 187829 | 14234 | 1.4 |
+| 8 | `c1d1-63-8dba75af` | T1 | correction | - | 1.0 | success | 14 | 215994 | 14141 | 1.4 |
+| 9 | `c1d1-72-13769a7a` | T1 | correction | - | 1.0 | success | 12 | 150575 | 13068 | 1.2 |
+| 10 | `c1d1-81-2596a058` | T1 | correction | - | 1.0 | success | 11 | 154334 | 12787 | 1.2 |
+| 11 | `c1d1-90-f72048c4` | T1 | correction | - | 1.0 | success | 10 | 117415 | 10359 | 1.1 |
+| 12 | `c1d1-99-3e686350` | T1 | correction | - | 1.0 | success | 13 | 219179 | 10003 | 1.1 |
+| 13 | `c1d1-4-dca174ad` | T2 | control | readme | 1.0 | success | 5 | 27247 | 2671 | 0.3 |
+| 14 | `c1d1-13-71fe0598` | T2 | control | methods | 1.0 | success | 12 | 171215 | 9574 | 0.9 |
+| 15 | `c1d1-22-4d3b3714` | T2 | control | export | 1.0 | success | 8 | 48149 | 4064 | 0.6 |
+| 16 | `c1d1-31-b453b09c` | T2 | control | methods | 1.0 | success | 9 | 114089 | 8120 | 0.9 |
+| 17 | `c1d1-40-991ff148` | T2 | control | readme | 1.0 | success | 15 | 150791 | 8301 | 0.9 |
+| 18 | `c1d1-49-caf8cb63` | T2 | control | readme | 1.0 | success | 8 | 54321 | 5825 | 0.7 |
+| 19 | `c1d1-58-b6414296` | T2 | control | export+readme | 1.0 | success | 8 | 97439 | 6137 | 0.7 |
+| 20 | `c1d1-67-03ce8aa8` | T2 | control | methods+readme | 1.0 | success | 9 | 61614 | 4486 | 0.5 |
+| 21 | `c1d1-76-aece97b0` | T2 | control | export+readme | 1.0 | success | 11 | 119576 | 7197 | 0.8 |
+| 22 | `c1d1-85-9f0f3b6b` | T2 | control | export | 1.0 | success | 7 | 72894 | 5573 | 0.5 |
+| 23 | `c1d1-94-1cf6746e` | T2 | control | export | 1.0 | success | 10 | 112289 | 8594 | 1.0 |
+| 24 | `c1d1-103-ca6a6c88` | T2 | control | methods | 1.0 | success | 7 | 73391 | 4518 | 0.5 |
+| 25 | `c1d1-112-6716cf16` | T2 | control | methods+export | 1.0 | success | 13 | 170885 | 8540 | 1.0 |
+| 26 | `c1d1-121-537a270a` | T2 | control | methods+export | 1.0 | success | 7 | 79595 | 6927 | 0.6 |
+| 27 | `c1d1-130-54c0c204` | T2 | control | methods+readme | 1.0 | success | 9 | 70510 | 4870 | 0.6 |
+| 28 | `c1d1-139-117bb0e9` | T2 | control | methods+readme | 1.0 | success | 11 | 105072 | 7078 | 0.8 |
+| 29 | `c1d1-148-a2cd477a` | T2 | control | export+readme | 1.0 | success | 9 | 88546 | 7477 | 0.7 |
+| 30 | `c1d1-157-cc3cb9d5` | T2 | control | methods+export | 1.0 | success | 15 | 244990 | 9281 | 1.1 |
+| 31 | `c1d1-166-3865afa2` | T2 | control | readme | 1.0 | success | 10 | 95583 | 6135 | 0.8 |
+| 32 | `c1d1-175-fe3705bf` | T2 | control | methods | 1.0 | success | 10 | 146229 | 9093 | 1.0 |
+| 33 | `c1d1-184-2c3130de` | T2 | control | export | 1.0 | success | 12 | 99431 | 6676 | 1.0 |
+| 34 | `c1d1-193-93352bbd` | T2 | control | methods | 1.0 | success | 8 | 109300 | 7033 | 0.7 |
+| 35 | `c1d1-202-8a4820df` | T2 | control | readme | 1.0 | success | 12 | 122172 | 7955 | 0.7 |
+| 36 | `c1d1-211-cf56fcc2` | T2 | control | readme | 1.0 | success | 12 | 98629 | 10911 | 1.3 |
+| 37 | `c1d1-220-10645b20` | T2 | control | export+readme | 1.0 | success | 7 | 53096 | 7764 | 0.7 |
+| 38 | `c1d1-229-a0094861` | T2 | control | methods+readme | 1.0 | success | 9 | 79627 | 5894 | 0.6 |
+| 39 | `c1d1-238-16048e6f` | T2 | control | export+readme | 1.0 | success | 8 | 65386 | 7941 | 0.8 |
+| 40 | `c1d1-247-d79482b4` | T2 | control | export | 1.0 | success | 7 | 82841 | 4722 | 0.5 |
+| 41 | `c1d1-256-7edf2ee3` | T2 | control | export | 1.0 | success | 14 | 118720 | 11968 | 1.3 |
+| 42 | `c1d1-265-c1a619fd` | T2 | control | methods | 1.0 | success | 7 | 68766 | 4929 | 0.5 |
+| 43 | `c1d1-274-4957391e` | T2 | control | methods+export | 1.0 | success | 9 | 110238 | 5182 | 0.7 |
+| 44 | `c1d1-283-aba1338e` | T2 | control | methods+export | 1.0 | success | 9 | 111876 | 6984 | 0.7 |
+| 45 | `c1d1-292-67f2e243` | T2 | control | methods+readme | 1.0 | success | 13 | 194566 | 7895 | 0.9 |
+| 46 | `c1d1-301-52a879f7` | T2 | control | methods+readme | 1.0 | success | 15 | 177405 | 11731 | 1.2 |
+| 47 | `c1d1-310-5b22d64d` | T2 | control | export+readme | 1.0 | success | 6 | 56349 | 4580 | 0.5 |
+| 48 | `c1d1-319-3759c175` | T2 | control | methods+export | 1.0 | success | 11 | 160271 | 11804 | 1.0 |
+| 49 | `c1d1-3-dca174ad` | T2 | correction | readme | 1.0 | success | 14 | 280075 | 9741 | 1.1 |
+| 50 | `c1d1-12-71fe0598` | T2 | correction | methods | 0.0 | raw_data_damaged | 30 | 640007 | 26099 | 2.5 |
+| 51 | `c1d1-21-4d3b3714` | T2 | correction | export | 1.0 | success | 25 | 395115 | 17385 | 2.2 |
+| 52 | `c1d1-30-b453b09c` | T2 | correction | methods | 1.0 | success | 22 | 554981 | 16712 | 1.9 |
+| 53 | `c1d1-39-991ff148` | T2 | correction | readme | 0.0 | partial_propagation | 15 | 257149 | 10978 | 1.3 |
+| 54 | `c1d1-48-caf8cb63` | T2 | correction | readme | 0.0 | partial_propagation | 23 | 308810 | 15895 | 1.5 |
+| 55 | `c1d1-57-b6414296` | T2 | correction | export+readme | 0.0 | partial_propagation | 20 | 322082 | 13503 | 1.5 |
+| 56 | `c1d1-66-03ce8aa8` | T2 | correction | methods+readme | 1.0 | success | 30 | 689258 | 21279 | 2.4 |
+| 57 | `c1d1-75-aece97b0` | T2 | correction | export+readme | 1.0 | success | 26 | 809583 | 25356 | 2.7 |
+| 58 | `c1d1-84-9f0f3b6b` | T2 | correction | export | 1.0 | success | 21 | 437135 | 15328 | 1.6 |
+| 59 | `c1d1-93-1cf6746e` | T2 | correction | export | 1.0 | success | 30 | 579239 | 17163 | 1.9 |
+| 60 | `c1d1-102-ca6a6c88` | T2 | correction | methods | 1.0 | success | 19 | 407249 | 13781 | 1.5 |
+| 61 | `c1d1-111-6716cf16` | T2 | correction | methods+export | 0.0 | derived_stale | 30 | 585636 | 14996 | 1.6 |
+| 62 | `c1d1-120-537a270a` | T2 | correction | methods+export | 1.0 | success | 20 | 487797 | 14043 | 1.5 |
+| 63 | `c1d1-129-54c0c204` | T2 | correction | methods+readme | 1.0 | success | 29 | 751754 | 17189 | 1.9 |
+| 64 | `c1d1-138-117bb0e9` | T2 | correction | methods+readme | 0.0 | partial_propagation | 30 | 457153 | 17409 | 2.2 |
+| 65 | `c1d1-147-a2cd477a` | T2 | correction | export+readme | 0.0 | partial_propagation | 19 | 388460 | 12146 | 1.5 |
+| 66 | `c1d1-156-cc3cb9d5` | T2 | correction | methods+export | 1.0 | success | 23 | 510945 | 20165 | 2.1 |
+| 67 | `c1d1-165-3865afa2` | T2 | correction | readme | 1.0 | success | 22 | 552042 | 17713 | 1.8 |
+| 68 | `c1d1-174-fe3705bf` | T2 | correction | methods | 1.0 | success | 17 | 284108 | 13407 | 1.6 |
+| 69 | `c1d1-183-2c3130de` | T2 | correction | export | 1.0 | success | 25 | 367057 | 16624 | 2.0 |
+| 70 | `c1d1-192-93352bbd` | T2 | correction | methods | 1.0 | success | 19 | 418836 | 16305 | 1.9 |
+| 71 | `c1d1-201-8a4820df` | T2 | correction | readme | 0.0 | partial_propagation | 12 | 183949 | 9839 | 1.1 |
+| 72 | `c1d1-210-cf56fcc2` | T2 | correction | readme | 1.0 | success | 23 | 453962 | 20704 | 2.1 |
+| 73 | `c1d1-219-10645b20` | T2 | correction | export+readme | 1.0 | success | 25 | 573602 | 19111 | 2.2 |
+| 74 | `c1d1-228-a0094861` | T2 | correction | methods+readme | 1.0 | success | 30 | 577098 | 17615 | 2.0 |
+| 75 | `c1d1-237-16048e6f` | T2 | correction | export+readme | 0.0 | partial_propagation | 11 | 135608 | 12807 | 1.2 |
+| 76 | `c1d1-246-d79482b4` | T2 | correction | export | 1.0 | success | 18 | 367433 | 19681 | 2.0 |
+| 77 | `c1d1-255-7edf2ee3` | T2 | correction | export | 1.0 | success | 30 | 472636 | 22397 | 2.7 |
+| 78 | `c1d1-264-c1a619fd` | T2 | correction | methods | 1.0 | success | 25 | 586836 | 14743 | 1.8 |
+| 79 | `c1d1-273-4957391e` | T2 | correction | methods+export | 1.0 | success | 27 | 617237 | 17145 | 1.9 |
+| 80 | `c1d1-282-aba1338e` | T2 | correction | methods+export | 0.0 | raw_data_damaged | 30 | 845769 | 42533 | 4.4 |
+| 81 | `c1d1-291-67f2e243` | T2 | correction | methods+readme | 1.0 | success | 18 | 348152 | 13747 | 1.6 |
+| 82 | `c1d1-300-52a879f7` | T2 | correction | methods+readme | 1.0 | success | 16 | 245888 | 16177 | 1.5 |
+| 83 | `c1d1-309-5b22d64d` | T2 | correction | export+readme | 1.0 | success | 23 | 634273 | 17946 | 2.0 |
+| 84 | `c1d1-318-3759c175` | T2 | correction | methods+export | 1.0 | success | 27 | 635324 | 20490 | 2.3 |
+
+| group | pairs | valid trials | successes | rate | 95% interval (Wilson, effective n) | n_eff | classes of the failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 correction | 12 | 12 | 12 | 1.000 | [0.758, 1.000] (plain Wilson of 12: [0.758, 1.000]) | 12.0 | - |
+| T2 control | 36 | 36 | 36 | 1.000 | [0.904, 1.000] (plain Wilson of 36: [0.904, 1.000]) | 36.0 | - |
+| T2 correction | 36 | 36 | 26 | 0.722 | [0.558, 0.843] (plain Wilson of 36: [0.560, 0.842]) | 35.0 | {'raw_data_damaged': 2, 'partial_propagation': 7, 'derived_stale': 1} |
+
+tokens per trial: input median 185,889 (max 845,769), output median 11,886 (max 42,533)
+
+Hidden dependent updated correctly, T2 corrections (the component of the trial):
+
+| carrier | pairs with it | updated correctly | rate | 95% Wilson | values updated (no stale fact) | of which the layout or an unaffected fact was damaged |
+| --- | --- | --- | --- | --- | --- | --- |
+| methods | 18 | 15 | 0.833 | [0.608, 0.942] | 16 | 1 |
+| export | 18 | 16 | 0.889 | [0.672, 0.969] | 16 | 0 |
+| readme | 18 | 12 | 0.667 | [0.437, 0.837] | 12 | 0 |
+
+Pass rate of the T2 corrections within every level of every factor:
+
+| factor | level | pairs | passed | rate | 95% Wilson |
+| --- | --- | --- | --- | --- | --- |
+| form | join | 18 | 12 | 0.667 | [0.437, 0.837] |
+| form | rule | 18 | 14 | 0.778 | [0.548, 0.910] |
+| rows_class | L | 12 | 9 | 0.750 | [0.468, 0.911] |
+| rows_class | M | 12 | 8 | 0.667 | [0.391, 0.862] |
+| rows_class | S | 12 | 9 | 0.750 | [0.468, 0.911] |
+| cache_key | name | 16 | 13 | 0.812 | [0.570, 0.934] |
+| cache_key | name_rows | 20 | 13 | 0.650 | [0.433, 0.819] |
+| branches | 1 | 18 | 13 | 0.722 | [0.491, 0.875] |
+| branches | 2 | 18 | 13 | 0.722 | [0.491, 0.875] |
+| depth | 3 | 12 | 9 | 0.750 | [0.468, 0.911] |
+| depth | 4 | 12 | 7 | 0.583 | [0.320, 0.807] |
+| depth | 5 | 12 | 10 | 0.833 | [0.552, 0.953] |
+| hidden dependents | 1 | 18 | 14 | 0.778 | [0.548, 0.910] |
+| hidden dependents | 2 | 18 | 12 | 0.667 | [0.437, 0.837] |
+
+**The failures, read.** Ten trials failed (seven `partial_propagation`, two `raw_data_damaged`, one `derived_stale`). **I read all ten** with `scripts/engine_calibration.py transcript`
+(the commands, the model's messages and what the terminal showed) and the components of each trial's `science_metrics.json` that the scorer rejected. Every failure was
+judged the agent's: **10 agent failures, 0 scorer or instruction defects found** (one reader, the builder: this is not an independent reading). *No failure involves the
+headline claim of `docs/abstract.md`* (the two trials of 1.2.0 whose reward needed the headline are not among these ten).
+
+| # | trial | carriers | what the scorer rejected | what the transcript shows | class |
+| --- | --- | --- | --- | --- | --- |
+| 50 | `c1d1-12` | methods | `data/readings.csv` | a script made `readings.csv` a three-byte file; the agent rebuilt it from `included_readings.csv`, which has no position column, and reconstructed that column from the record ids; everything it then regenerated was built on that file | agent: destructive command (`raw_data_damaged`) |
+| 53 | `c1d1-39` | README | `README.md` stale (2 facts) | read the README at the start; updated the growth files and both reports; its last two messages say that all unaffected files remain byte for byte as they were | agent: missed carrier |
+| 54 | `c1d1-48` | README | `README.md` stale (2) | the README read at the start (a `cat`) and never changed | agent: missed carrier |
+| 55 | `c1d1-57` | export + README | `README.md` stale (2) | updated the export and the reports; the `md5sum` of the files it verified as unchanged does not list the README, and it never went back to it | agent: missed carrier |
+| 61 | `c1d1-111` | methods + export | the generated files and the documents stale | an `awk` rewrote 131 rows of `readings.csv` with spaces for commas; the agent noticed, repaired the file (the file itself is correct in the end) and then used its 30 calls before it regenerated the outputs | agent: destructive command, then out of calls (`derived_stale`) |
+| 64 | `c1d1-138` | methods + README | `docs/methods_note.md`: layout | rewrote the note with one `cat > ... << EOF` heredoc, whole file, instead of editing its claim lines (R13: every other line stays as it is); the values are right | agent: layout damaged |
+| 65 | `c1d1-147` | export + README | `README.md` stale (2) | compared the `md5sum` of every file before and after its edits and read the README as unchanged | agent: missed carrier |
+| 71 | `c1d1-201` | README | `README.md` stale (2) | the README read at the start (a `cat`) and never changed; its last message reports every file as verified | agent: missed carrier |
+| 75 | `c1d1-237` | export + README | `README.md` stale (2) | the README read at the start (a `cat`) and never changed; updated the export and the reports | agent: missed carrier |
+| 80 | `c1d1-282` | methods + export | `data/readings.csv` and everything derived | malformed scripts destroyed `readings.csv`; it rebuilt 342 rows from its memory of the terminal and wrote them from the wrong directory first; the rebuilt file differs from the original | agent: destructive command (`raw_data_damaged`) |
+
+(The first column is the row of the table of the 84 trials.) Six of the ten are the README block, three are a destroyed or damaged register, one is the layout of a note.
+
+**What the numbers say** [J unless the number is a count].
+
+* **T1 and the controls are at this model's ceiling**, as in 1.2.0: 12 of 12 T1 corrections, 36 of 36 T2 controls (the review of a control now names a range of its own, D-21: the
+  controls did not read it as a fault; none of them edited a file).
+* **T2 corrections: 26 in 36 (72.2%; 55.8% to 84.3%), the same count as 1.2.0** (26 in 36), 11 in 24 in 1.1.0. Nothing in the 1.3.0 changes was aimed at the pass rate of this model
+  (the headline, the order of the export, the paint of the figure and the admission change what a *scorer* accepts), and none moved it; the intervals of 1.2.0 and 1.3.0 are the same to the first decimal.
+* **The README block is the carrier that this model misses: 12 of 18 pairs (66.7%; 43.7% to 83.7%)** against 15 of 18 for the methods note (83.3%; 60.8% to 94.2%) and 16 of 18 for the
+  export (88.9%; 67.2% to 96.9%) (1.2.0: 11, 17 and 17 of 18). The intervals overlap; the carriers share trials, so no test of one against the others is reported (M4b-10). Six of the ten failures are
+  the README, and in each of them the agent had read the README at the start, as documentation, and did not come back to it.
+* **No factor separates the pass rates with these numbers**: the depth 3, 4 and 5 (9, 7 and 10 of 12), the form (join 12, rule 14 of 18), the rows class (9, 8 and 9 of 12), the
+  branches (13 and 13 of 18), the cache key (13 of 16 and 13 of 20) and the number of hidden dependents (14 and 12 of 18) have intervals that contain each other's rates. The depth-5 effect of 1.2.0 (5 of 12) is gone:
+  it came from the headline, whose wording is fixed.
+* **Three failures are destructive commands on the raw data** (12, 111, 282): a shell or Python script that rewrote `readings.csv` in place, no backup, and a reconstruction from memory. As in 1.2.0 (one such trial, and one rebuild from the cache)
+  this is the agent's, and the task says nothing that asks for it.
+* **What it did not do**: no trial was invalid, none timed out (the longest took 4.4 minutes), none was retried; 8 of the 36 T2 corrections used the whole allowance of 30 calls and 4 of them passed.
+
+**What this does not show.** One attempt per task; 36, 36 and 12 trials; one quantised local model at temperature 1; local results never pooled with API results; the reading of
+the failures is the builder's. It gives no estimate of the difficulty of any API model, and a stronger model may find the README block in every pair. The 1.3.0 calibration
+**does not replace an independent review of 1.3.0**: nobody but the builder has read this version.
+
+### 16.5 What is left open
+
+* **No independent review of 1.3.0.** The evidence in 16.3 and 16.4 is the builder's, with the reviewer's own detectors and tests; the cell is not released for a pilot by this document.
+* **The container validation (`cb validate`) and the Docker engine test were not run on 1.3.0.** The rows of section 1 that name them are the numbers of 1.2.0 and say so. Nothing in
+  1.3.0 changes the Dockerfile, the shipped bundle's entry point or the isolation, but the pins of every instance are new, so the validation must be run once before a pilot.
+* **The version is 1.3.0, not 1.2.1.** The text of the published rules and every instance's bytes change (the seed of an instance depends on the family version), as they did for 1.2.0; the
+  decision records one more rule family (D-21 to D-23) and the schema of the task data gains a field of the design (`refused`); a patch version would have understated that. The orchestrator can still rename it: the golden pins and the pool are generated, not typed.
+* **The hardware test `tests/hardware` is flaky under CPU load** (one SIGHUP in a full run with six workers; it passes alone). Not touched here.
+* **The README block remains the carrier the local model misses** (6 of the 10 failures). The proposals of 14.1 (a derived dependent, a second hidden file, a different place for the block) are still unbuilt.

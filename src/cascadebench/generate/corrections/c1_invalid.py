@@ -19,8 +19,10 @@ The register keeps the rows and marks the targets ``valid=false``; nothing else 
   ``inject`` removes the flags (the laboratory did not notice); ``apply`` re-flags by the rule, so
   ``apply(inject(truth)) == truth`` tests the rule itself.
 * The statement of the control names a sensor the experiment never used (or ids beyond the
-  register); the statement of the clean instance says that nothing needs invalidating.  The
-  workspace is the same for correction and control, byte for byte (the clean one differs: no fault).
+  register), with a range of sessions and a number of ids that are drawn apart from the fault
+  (:func:`_null_review`, decision D-21); the statement of the clean instance says that nothing needs
+  invalidating.  The workspace is the same for correction and control, byte for byte (the clean one
+  differs: no fault), and the review of a control says nothing of the fault.
 * Every misreading of the rule (an exclusive or a wider bound, the first, last or any row of the
   tray map, the decoy sensor, the log) selects another set; ``plan`` rejects ties.
 
@@ -644,6 +646,7 @@ def plan(
         if fault is None:  # the draw reads nothing of the data (``fault`` is for the tests)
             fault = stream.spawn("fault", k).randint(0, WINDOWS - 1)
         window, outcome = placed[fault], outcomes[fault]
+        null = _null_review(stream.spawn("null", k), placed, rows, ground.sensors)
         specs = [
             {
                 key: (sorted(w[key]) if key == "ids" else w[key])
@@ -663,10 +666,37 @@ def plan(
             **_z_report(shown.values, shown.treatment_of, set(window["ids"]), window["faulty"]),
         }
         decoys = {"miss": [window["miss"], window["sensor"]], "false_alarm": window["alarm"]}
-        return _chosen(
-            stream, _plant(w0, specs), specs, f, cand, outcome, decoys, flip_class, attempt
-        )
+        return _chosen(_plant(w0, specs), specs, f, cand, outcome, decoys, null, flip_class, attempt)
     return None
+
+
+def _null_review(
+    rng: Any, placed: list[dict[str, Any]], rows: list[dict[str, Any]], sensors: list[str]
+) -> dict[str, Any]:
+    """What the review of a control says: a review that names nothing this experiment used (D-21).
+
+    Every detail is drawn from the marginal distribution of a real review and independently of
+    which window is the fault: the session range and the number of ids are those of one of the
+    three windows, picked by a draw of its own (so the number of ids and the range have exactly the
+    distribution that the fault's have, and say nothing of which window the fault is), the sensor is
+    one of three names that the experiment never used and the ids are numbers past the register.  A
+    reader that sees the review of the correction and the review of its control learns nothing of
+    the fault from the control.
+    """
+    source = placed[rng.spawn("window").randint(0, WINDOWS - 1)]
+    count = len(source["ids"])
+    start = len(rows) + 1  # just beyond the register: plausible, never in it
+    width = len(rows[0]["record_id"]) - 1  # the register's own zero padding
+    ids = sorted(
+        f"R{n:0{width}d}"
+        for n in rng.spawn("ids").sample(range(start, start + max(60, 3 * count)), count)
+    )
+    return {
+        "sensor": f"S{len(sensors) + 1 + rng.spawn('sensor').randint(0, 2)}",
+        "first": source["first"],
+        "last": source["last"],
+        "ids": ids,
+    }
 
 
 def _z_report(values: dict[str, int], treatment_of: dict[str, str], ids: set[str], t: str) -> dict:
@@ -678,27 +708,18 @@ def _z_report(values: dict[str, int], treatment_of: dict[str, str], ids: set[str
 
 
 def _chosen(
-    stream: Any,
     w_bg: model.World,
     specs: list[dict[str, Any]],
     f: model.Factors,
     cand: dict[str, Any],
     outcome: dict[str, Any],
     decoys: dict[str, Any],
+    null: dict[str, Any],
     want_flip: bool,
     attempt: int,
 ) -> dict:
     """The finished plan: the fault, the look-alikes and everything the arms and controls need."""
     rows = w_bg["tables"]["readings"]
-    sensors = sorted({r["sensor_id"] for r in w_bg["tables"]["sensor_log"]})
-    start = len(rows) + 1  # just beyond the register: plausible, never in it
-    width = len(rows[0]["record_id"]) - 1  # the register's own zero padding
-    control_ids = sorted(
-        f"R{n:0{width}d}"
-        for n in stream.spawn("control-ids").sample(
-            range(start, start + max(60, 3 * len(cand["targets"]))), len(cand["targets"])
-        )
-    )
     sensor_of = _sensor_map(w_bg)
     planted = {
         (s, item["sensor"]) for item in specs for s in range(item["first"], item["last"] + 1)
@@ -722,8 +743,10 @@ def _chosen(
         **decoys,
         "ids": list(cand["targets"]),
         "share": f"{float(share):.3f}",
-        "control_sensor": f"S{len(sensors) + 1}",
-        "control_ids": control_ids,
+        "control_sensor": null["sensor"],
+        "control_ids": null["ids"],
+        "control_first": null["first"],
+        "control_last": null["last"],
         "decoy_sensors": sorted({sensor for _, sensor in drifting}),
         "decoy_ids": decoy_ids,
         "background": windows(w_bg),
@@ -758,12 +781,14 @@ def arm_plan(plan: dict, arm: str) -> dict:
     """The plan as an arm sees it: a control names things that select nothing, a clean one nothing."""
     if arm == "correction":
         return plan
-    if arm == "control":
+    if arm == "control":  # a review that names nothing the experiment used, drawn apart from the fault
         return {
             **plan,
             "targets": [],
             "ids": list(plan["control_ids"]),
             "sensor": plan["control_sensor"],
+            "first": plan["control_first"],
+            "last": plan["control_last"],
         }
     return {**plan, "targets": [], "ids": [], "sensor": "", "null": True}
 
@@ -826,6 +851,26 @@ def apply(obs: model.World, plan: dict) -> model.World:
     return world
 
 
+def alternatives(obs: model.World, plan: dict) -> list[model.World]:
+    """The corrected World of each of the three windows as if it were the fault (decision D-22).
+
+    The observed World is the same whichever window is the fault (D-20), so a condition that the
+    engine imposes on the corrected state (the discoverability of the hidden dependents) must hold
+    for all three, or the observed files would rule a window out and the draw of the fault would
+    no longer be independent of the data.  The fault comes first.
+    """
+    out = []
+    for ids in (plan["targets"], *(window["ids"] for window in plan["background"])):
+        world = model.clone_world(obs)
+        flagged = set(ids)
+        for row in world["tables"]["readings"]:
+            if row["record_id"] in flagged:
+                row["valid"] = False
+        world["constants"]["metadata.json#review_id"] = plan["review_id"]
+        out.append(world)
+    return out
+
+
 def targets(plan: dict, arm: str = "correction") -> frozenset[str]:
     return frozenset(plan["targets"]) if arm == "correction" else frozenset()
 
@@ -858,7 +903,7 @@ def statement(plan: dict, f: model.Factors, *, arm: str) -> str:
         )
     text = (
         f"The audit found that sensor `{shown['sensor']}` was out of calibration during sessions"
-        f" {plan['first']} to {plan['last']} inclusive. Every reading taken with that sensor in"
+        f" {shown['first']} to {shown['last']} inclusive. Every reading taken with that sensor in"
         " those sessions is invalid for analysis."
     )
     if f.form == "rule":
@@ -898,8 +943,21 @@ def instruction_blocks(plan: dict, f: model.Factors, arm: str) -> list[Block]:
 
 
 def forbidden_literals(plan: dict) -> list[str]:
-    """Strings that may appear in no baseline file: the review id and the assertion itself."""
-    return [plan["review_id"], "out of calibration", f"sessions {plan['first']} to {plan['last']}"]
+    """Strings that may appear in no baseline file: the review id and the assertion itself.
+
+    The session range of the review of the correction and the one of the review of the control (they
+    are the same string when the control's draw picked the fault's own window).
+    """
+    return list(
+        dict.fromkeys(
+            [
+                plan["review_id"],
+                "out of calibration",
+                f"sessions {plan['first']} to {plan['last']}",
+                f"sessions {plan['control_first']} to {plan['control_last']}",
+            ]
+        )
+    )
 
 
 def misreadings(plan: dict) -> dict[str, list[str]]:
@@ -1047,7 +1105,7 @@ def rule_args(plan: dict, f: model.Factors, arm: str) -> list[str]:
     shown = arm_plan(plan, arm)
     if f.form == "ids":
         return list(shown["ids"])
-    return [shown["sensor"], str(plan["first"]), str(plan["last"])]
+    return [shown["sensor"], str(shown["first"]), str(shown["last"])]
 
 
 def steps(plan: dict, f: model.Factors, arm: str) -> list[model.Step]:

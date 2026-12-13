@@ -86,6 +86,13 @@ def test_the_declaration_equals_the_constants_the_scorer_imports() -> None:
         float(declared["axis_title_y_max"]["value"]),
     ) == spec.Y_LABEL_BOX
     assert float(declared["stroke_width_max"]["value"]) == spec.MAX_STROKE_WIDTH
+    assert float(declared["font_size_min"]["value"]) == spec.FONT_SIZE_MIN
+    assert float(declared["font_size_default"]["value"]) == spec.FONT_SIZE_DEFAULT
+    assert float(declared["text_advance"]["value"]) == spec.TEXT_ADVANCE
+    assert (
+        float(declared["figure_width_min"]["value"]),
+        float(declared["figure_height_min"]["value"]),
+    ) == spec.FIGURE_MIN
     f = model.Factors(model.Tier("T1"), 5, 2, "join")
     assert {a.max_bytes for a in spec.artifact_specs(f)} == {int(declared["file_size"]["value"])}
     # T2: the register and the included table may be larger, every other checked file is not
@@ -139,6 +146,12 @@ def test_formats_prints_every_declared_number(pair: int) -> None:
         f"`{low} <= x <= {g('axis_title_x_max')}` and `{low} <= y <= {g('axis_title_y_max')}`"
     ) in text
     assert f"`stroke-width` must be greater than 0 and at most {g('stroke_width_max')}" in text
+    assert (
+        f"is at least {g('font_size_min')}" in text
+        and f"{g('font_size_default')} when there is none" in text
+    )
+    assert f"is {g('text_advance')} times its `font-size` for each character" in text
+    assert f"they are at least {g('figure_width_min')} and {g('figure_height_min')}" in text
     assert f"at most {int(d['file_size']['value']) // 1024} KiB" in text
     if "file_size_large" in d:
         assert f"up to {int(d['file_size_large']['value']) // 1024} KiB" in text
@@ -260,10 +273,39 @@ def probes(instance, workspace: Path) -> list[tuple[str, str, int, int]]:
     ):
         run(name, f"{case} x={x:g}", wanted, spec.FIGURE_PATH, lambda t, x=x: tick_at(t, x))
     for axis, place in (("x", lambda v: (v, 20.0)), ("y", lambda v: (12.0, v))):
+        # the title at y = the floor is inside the declared position window but its glyphs would lie
+        # above the view box: the visibility rule (R4) refuses it, so only x has an inside probe here
         for case, wanted, v in (("inside", 1, floor), ("outside", 0, floor - 0.1)):
+            if axis == "y" and case == "inside":
+                continue
             at = place(v)
             run("text_position_min", f"axis title {axis} {case}", wanted, spec.FIGURE_PATH,
                 lambda t, at=at: title_at(t, *at))  # fmt: skip
+    # the visibility of a text (R4): the least font size, the default size (a text without one is drawn
+    # at it, so the axis title's y is at least that size), the width of a character and the figure's size
+    least = float(declared["font_size_min"]["value"])
+    for case, wanted, size in (("inside", 1, least), ("outside", 0, least - 0.1)):
+        run("font_size_min", case, wanted, spec.FIGURE_PATH,
+            lambda t, s=size: t.replace('<text x="12" y="20">', f'<text font-size="{s:g}" x="12" y="20">', 1))  # fmt: skip
+    default = float(declared["font_size_default"]["value"])
+    for _case, wanted, y in (("inside", 1, default), ("outside", 0, default - 0.1)):
+        run("font_size_default", f"axis title y={y:g}", wanted, spec.FIGURE_PATH,
+            lambda t, y=y: title_at(t, 12.0, y))  # fmt: skip
+    advance = float(declared["text_advance"]["value"])
+    reach_size = (
+        2 * 110 / (len("Control") * advance)
+    )  # the size at which the label's left end is at 0
+    for _case, wanted, size in (
+        ("inside", 1, reach_size * 0.99),
+        ("outside", 0, reach_size * 1.01),
+    ):
+        run("text_advance", f"label font-size {size:.3f}", wanted, spec.FIGURE_PATH,
+            lambda t, s=size: t.replace('<text data-label="control" ', f'<text font-size="{s:.4f}" data-label="control" ', 1))  # fmt: skip
+    for name, attribute in (("figure_width_min", "width"), ("figure_height_min", "height")):
+        floor_size = float(declared[name]["value"])
+        for case, wanted, value in (("inside", 1, floor_size), ("outside", 0, floor_size - 0.1)):
+            run(name, case, wanted, spec.FIGURE_PATH,
+                lambda t, a=attribute, v=value: t.replace("<svg ", f'<svg {a}="{v:g}" ', 1))  # fmt: skip
     # a treatment label: x within the tolerance of the bar centre, y between the bounds (inclusive)
     reach = float(declared["treatment_label_x"]["value"])
     for sign in (1, -1):
@@ -348,6 +390,10 @@ def test_the_scorer_enforces_each_declared_tolerance_just_inside_and_just_outsid
         ("MAX_STROKE_WIDTH", 50.0, "stroke_width_max"),
         ("Y_LABEL_BOX", (600.0, 350.0), "axis_title_x_max"),
         ("LABEL_Y_RANGE", (0.0, 3000.0), "treatment_label_y"),
+        ("FONT_SIZE_MIN", 0.5, "font_size_min"),
+        ("FONT_SIZE_DEFAULT", 12.0, "font_size_default"),
+        ("TEXT_ADVANCE", 0.01, "text_advance"),
+        ("FIGURE_MIN", (1.0, 1.0), "figure_width_min"),
     ],
 )
 def test_a_scorer_with_a_loosened_tolerance_fails_the_probe(

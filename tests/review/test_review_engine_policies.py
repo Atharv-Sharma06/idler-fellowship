@@ -181,7 +181,8 @@ def rebuild(workspace, ids, review, *, update_docs=True):
     lead, rest = sorted(contrasts, key=lambda t: groups[t]["mean_mm"], reverse=True)
     letter, other = lead[-1].upper(), rest[-1].upper()
     replacements["headline_growth"] = (
-        f"Based on {count} valid growth observations, Fertilizer {letter} grew most: "
+        f"Based on {count} valid growth observations, among the two fertilizers Fertilizer {letter} "
+        f"had the higher mean growth: "
         f"Fertilizer {letter} {contrasts[lead]['direction']} than control, "
         f"Fertilizer {other} {contrasts[rest]['direction']} than control."
     )

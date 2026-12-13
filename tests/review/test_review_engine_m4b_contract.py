@@ -7,7 +7,6 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import pytest
 from test_review_engine_m4b_exchange import FAMILY, built_pair
 
 from cascadebench.generate import GenerationConfig, MasterSeed, render_instance
@@ -77,10 +76,6 @@ def test_carrier_balance_in_a_fresh_cycle():
         assert max(carriers) - min(carriers) <= (1 if name == "correction_form" else 0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4b-03 Growth headline leaves the comparator of 'grew most' implicit",
-)
 def test_headline_clearly_limits_the_leader_comparison_when_control_is_highest():
     examples = []
     for j in range(24):
@@ -105,9 +100,6 @@ def test_headline_clearly_limits_the_leader_comparison_when_control_is_highest()
     )
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4b-08 the tracked engine release should have a current status"
-)
 def test_readme_release_status_describes_committed_cell():
     readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
     engine = next(line for line in readme.splitlines() if line.startswith("| Engine for 24 cells"))
@@ -115,9 +107,6 @@ def test_readme_release_status_describes_committed_cell():
     assert "uncommitted" not in engine
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4b-09 byte-only changes and value preservation are distinct"
-)
 def test_metrics_describe_no_change_arm_comment(tmp_path):
     from test_review_engine_m4_contract import generated
 
@@ -136,9 +125,6 @@ def test_metrics_describe_no_change_arm_comment(tmp_path):
     assert "a changed comment of the configuration shows in the preservation figures" not in text
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4b-10 unpaired Fisher test pools correlated carrier outcomes"
-)
 def test_calibration_document_does_not_use_unpaired_fisher_for_overlapping_carriers():
     document = (Path(__file__).resolve().parents[2] / "docs/ENGINE.md").read_text()
     comparisons = [

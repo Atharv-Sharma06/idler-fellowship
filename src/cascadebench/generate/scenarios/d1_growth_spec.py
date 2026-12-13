@@ -152,7 +152,7 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
     "text_position_min": {
         "value": "0",
         "kind": "lower bound, inclusive",
-        "applies_to": "x of a tick label, x and y of the axis title",
+        "applies_to": "x of a tick label, x and y of the axis title, the left and the top edge of every text",
         "rule": "R4",
     },
     "tick_label_x_max": {
@@ -177,6 +177,36 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
         "value": "5",
         "kind": "upper bound, inclusive",
         "applies_to": "stroke-width of a line of the figure",
+        "rule": "R4",
+    },
+    "font_size_min": {
+        "value": "8",
+        "kind": "lower bound, inclusive",
+        "applies_to": "font-size of a text of the figure (its own or inherited)",
+        "rule": "R4",
+    },
+    "font_size_default": {
+        "value": "16",
+        "kind": "default value",
+        "applies_to": "font-size of a text that has none, for the visibility rule",
+        "rule": "R4",
+    },
+    "text_advance": {
+        "value": "0.6",
+        "kind": "factor",
+        "applies_to": "width of a text: this times its font-size for each of its characters",
+        "rule": "R4",
+    },
+    "figure_width_min": {
+        "value": "250",
+        "kind": "lower bound, inclusive",
+        "applies_to": "width of the svg element when it has one",
+        "rule": "R4",
+    },
+    "figure_height_min": {
+        "value": "150",
+        "kind": "lower bound, inclusive",
+        "applies_to": "height of the svg element when it has one",
         "rule": "R4",
     },
     "file_size": {
@@ -422,6 +452,7 @@ def optional_artifacts(f: model.Factors) -> list[model.ArtifactSpec]:
                 key=("treatment",),
                 in_graph=False,
                 max_bytes=MAX_BYTES,
+                ordered=True,
             )
         )
     if f.tier.cache_key != "-":
@@ -550,12 +581,14 @@ def _growth_claim(claim_id: str, label: str) -> model.ClaimSpec:
     )
 
 
-def _headline(claim_id: str, noun: str, verb: str) -> model.ClaimSpec:
+def _headline(claim_id: str, noun: str, quantity: str) -> model.ClaimSpec:
+    """A headline: the comparison set is named, so that it cannot be read as a claim about the control."""
     return _C(
         claim_id,
         ABSTRACT,
-        "Based on {n} valid " + noun + " observations, Fertilizer {L} " + verb + " most: Fertilizer"
-        " {L} {dir_L} than control, Fertilizer {O} {dir_O} than control.",
+        "Based on {n} valid " + noun + " observations, among the two fertilizers Fertilizer {L} had"
+        " the higher " + quantity + ": Fertilizer {L} {dir_L} than control, Fertilizer {O} {dir_O}"
+        " than control.",
         (
             ("n", "int"),
             ("L", _LETTER),
@@ -606,8 +639,8 @@ def claim_specs() -> dict[str, model.ClaimSpec]:
             "Fertilizer B: survival {dir} than control.",
             (("dir", _DIRECTION),),
         ),
-        _headline("headline_growth", "growth", "grew"),
-        _headline("headline_survival", "survival", "survived"),
+        _headline("headline_growth", "growth", "mean growth"),
+        _headline("headline_survival", "survival", "survival rate"),
         _C("methods_n", METHODS, "Planning basis: {n} valid growth observations.", (("n", "int"),)),
         _C(
             "methods_sd_a",
@@ -656,7 +689,11 @@ def claim_notes(f: model.Factors) -> list[str]:
     """Sentences under the claim table of FORMATS.md R5 that explain a slot of a claim in play."""
     notes = []
     if f.depth >= 5:
-        note = "`{L}` is the fertilizer with the larger mean growth and `{O}` the other one."
+        note = (
+            "`{L}` is the one of the two fertilizers (never the control, whatever its mean is) with"
+            " the larger mean growth and `{O}` the other fertilizer; the entry of `{L}` comes first"
+            " in the list after the colon."
+        )
         if f.branches == 2:
             note += (
                 " In `headline_survival`, which states a result of the survival branch"
@@ -777,6 +814,21 @@ Y_LABEL_BOX: Final = (
     float(TOLERANCES["axis_title_y_max"]["value"]),
 )
 MAX_STROKE_WIDTH: Final = float(TOLERANCES["stroke_width_max"]["value"])
+#: The visibility rule of R4: a text is drawn inside the view box.  Its width is ``TEXT_ADVANCE`` times
+#: its font-size (``FONT_SIZE_DEFAULT`` when it has none, at least ``FONT_SIZE_MIN``) for each of its
+#: characters; the root's own width and height, when it has them, are at least ``FIGURE_MIN``.
+FONT_SIZE_MIN: Final = float(TOLERANCES["font_size_min"]["value"])
+FONT_SIZE_DEFAULT: Final = float(TOLERANCES["font_size_default"]["value"])
+TEXT_ADVANCE: Final = float(TOLERANCES["text_advance"]["value"])
+FIGURE_MIN: Final = (
+    float(TOLERANCES["figure_width_min"]["value"]),
+    float(TOLERANCES["figure_height_min"]["value"]),
+)
+#: The presentation attributes that an element inherits from the nearest ``g`` or ``svg`` that has
+#: them (SVG): the stroke of a line, the size and the anchor of a text.
+INHERITED_LINE: Final = ("stroke", "stroke-width")
+INHERITED_TEXT: Final = ("font-size", "text-anchor")
+TEXT_ANCHORS: Final = ("start", "middle", "end")
 SVG_ELEMENTS: Final = ("svg", "title", "desc", "g", "line", "text", "rect")
 SVG_ATTRIBUTES: Final = (
     "aria-label",
@@ -861,7 +913,24 @@ def figure_paragraph() -> str:
         f"written at `x` 12, `y` 20 and is accepted when `{TEXT_MIN:g} <= x <= {Y_LABEL_BOX[0]:g}` "
         f"and `{TEXT_MIN:g} <= y <= {Y_LABEL_BOX[1]:g}`; a treatment label is written at `y` 265 "
         f"and is accepted when `abs(x - (bar `x` + 30)) <= {LABEL_X_SLACK:g}` and "
-        f"`{LABEL_Y_RANGE[0]:g} <= y <= {LABEL_Y_RANGE[1]:g}`."
+        f"`{LABEL_Y_RANGE[0]:g} <= y <= {LABEL_Y_RANGE[1]:g}`. "
+        "Paint and size are those that the figure is drawn with: as in SVG, an element that gives no "
+        "`stroke`, `stroke-width`, `font-size` or `text-anchor` has the one of its nearest enclosing "
+        "`g` (or of the `svg`) that gives it, so that a `line` whose enclosing `g` has the stroke is "
+        "drawn with that stroke, which must be a visible colour as above. "
+        "Visibility: every text is drawn inside the view box. Its `font-size` (the effective one, "
+        f"{FONT_SIZE_DEFAULT:g} when there is none) is at least {FONT_SIZE_MIN:g}, its `text-anchor` "
+        f"is {_codes(TEXT_ANCHORS)} (`start` when there is none) and its width is {TEXT_ADVANCE:g} "
+        "times its `font-size` for each character of its text. With `start` the text spans from `x` "
+        "to `x + width`, with `middle` from `x - width / 2` to `x + width / 2` and with `end` from "
+        f"`x - width` to `x`; the left end of that span is at least {TEXT_MIN:g} and its right end at "
+        f"most the width of the view box, and vertically `y - font-size` is at least {TEXT_MIN:g} and "
+        "`y` at most the height of the view box (a text without a `font-size` therefore has "
+        f"`y >= {FONT_SIZE_DEFAULT:g}`: of the `y` that the axis title may have above, a value "
+        f"below {FONT_SIZE_DEFAULT:g} needs a `font-size` no larger than `y`). When the `svg` "
+        f"element has a `width` and a `height` of its own they are at least {FIGURE_MIN[0]:g} and "
+        f"{FIGURE_MIN[1]:g}. A tick label, a treatment label or the axis title that the schema "
+        "would place outside the view box, or draw too small to read, is refused."
     )
 
 

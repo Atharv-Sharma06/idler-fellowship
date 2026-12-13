@@ -36,7 +36,7 @@ SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
 
 
-def _csv_ops(text: str, limit: int) -> list[Mutation]:
+def _csv_ops(text: str, limit: int, ordered: bool = False) -> list[Mutation]:
     rows = list(csv.reader(io.StringIO(text)))
     header, body = rows[0], rows[1:]
 
@@ -56,7 +56,7 @@ def _csv_ops(text: str, limit: int) -> list[Mutation]:
         ("csv.quote-all", dump(rows, quoting=csv.QUOTE_ALL), "accept"),
         ("csv.trailing-blanks", text.replace("\n", " \t\n").encode(), "accept"),
         ("csv.blank-lines", ("\n" + text.replace("\n", "\n\n")).encode(), "accept"),
-        ("csv.rows-reversed", dump([header, *reversed(body)]), "accept"),
+        ("csv.rows-reversed", dump([header, *reversed(body)]), "reject" if ordered else "accept"),
         ("csv.cell-plus-one", with_cell(1, numeric, str(int(body[0][numeric]) + 1)), "reject"),
         ("csv.cell-empty", with_cell(1, 0, ""), "reject"),
         ("csv.cell-unicode-digit", with_cell(1, numeric, chr(0x661)), "reject"),
@@ -440,7 +440,7 @@ def _structured(
 ) -> list[Mutation]:
     text = data.decode()
     if art.kind in ("register", "csv"):
-        return _csv_ops(text, art.max_bytes)
+        return _csv_ops(text, art.max_bytes, art.ordered)
     if art.kind == "json":
         return _json_ops(text)
     if art.kind == "toml":

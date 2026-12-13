@@ -96,6 +96,8 @@ def parse_table(text: str, art: model.ArtifactSpec) -> Parsed:
             raise InvalidArtifact("duplicate key in a table")
         data[index] = {k: v for k, v in row.items() if k not in art.key}
         facts.update({(*key, column): value for column, value in data[index].items()})
+    if art.ordered:  # the rows keep their order: a fact of the artifact (FORMATS.md R13)
+        facts[("order",)] = ",".join(str(index) for index in data)
     return Parsed(facts, data)
 
 
@@ -112,9 +114,11 @@ def _generic_parse(
     if art.kind == "toml":
         value = kit_parse.toml_load(text)
         return Parsed(kit_parse.flatten_facts(value), value)
+    if art.kind in ("claims", "keyvalue") and re.search("\r(?!\n)", text):
+        # R1: a line ends with LF or CRLF; a lone carriage return, at the end of the file too, is no
+        # line ending (M4b-06: the README block is parsed by lines like the claim documents)
+        raise InvalidArtifact("a carriage return must be followed by a line feed")
     if art.kind == "claims":
-        if re.search("\r(?!\n)", text):
-            raise InvalidArtifact("a carriage return must be followed by a line feed")
         if re.search(r"^- \[claim:[a-z0-9_]+\](?! [^ \t])", text, re.M):
             raise InvalidArtifact("exactly one space follows the claim id")
         facts = kit_parse.parse_claim_lines(text, path, grammar, zone)

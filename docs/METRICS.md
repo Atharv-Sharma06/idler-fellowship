@@ -1533,7 +1533,7 @@ preregistration: configs/prereg/pilot-v1.toml sha256 9a48e1602c8136aad7530282fdc
 
 (Lines omitted from the excerpt are not different in kind.)
 
-## 12. Engine cells (`cascade-c1d1` 1.2.0)
+## 12. Engine cells (`cascade-c1d1` 1.3.0)
 
 The cells of the generation engine (`docs/ENGINE.md`) score with one generic scorer, `tests/score.py`, copied into
 every task. The seven scorer metrics, the diagnostics and the strict success rule are those of section 10 (the
@@ -1551,8 +1551,10 @@ comparison. The rule is one sentence, printed word for word in the instruction a
 
 In those arms a file that is **added** is ignored and so is everything below `cache/`; every file that exists is
 compared by its SHA-256, and `correct` and `unnecessary` follow from it. The value facts are still computed and appear
-as diagnostics (a changed comment of the configuration shows in the preservation figures, so the two diagnoses
-agree). In the correction arm a file that the correction affects is compared by value (numbers within 0.0005, figure
+as diagnostics, and they are a different thing from the bytes: a harmless comment added to the configuration is a
+violation of the bytes (the reward is 0 and the file counts in the numerator of UMR) that leaves both preservation
+fractions of the unaffected facts at 1, because no value changed; report the byte violations and the preservation of
+unaffected facts as two diagnoses (M4b-09). In the correction arm a file that the correction affects is compared by value (numbers within 0.0005, figure
 geometry within 0.05, claim lines by grammar, the configuration by value) and every other file is byte-identical.
 A harmless rerun of the cell's scripts leaves a no-change workspace as it was, so a rerun is never penalised
 (`tests/generate/test_engine_nochange.py`).
@@ -1588,7 +1590,7 @@ the clean arm are never paired (11.1).
 
 ### 12.4 What a score of an engine cell does not say
 
-A local-model calibration at K = 1 (`docs/ENGINE.md` section 14.2: 84 trials of `cascade-c1d1` 1.2.0 with the carriers balanced) is
+A local-model calibration at K = 1 (`docs/ENGINE.md` sections 14.2 and 16.4: trials of `cascade-c1d1` with the carriers balanced) is
 a plumbing and difficulty check of one free model, not a result: it says nothing about any API model. The T2 correction pass
 rate it shows (26 of 36) is mostly one hidden carrier, the results block of the README (updated correctly in 11 of the 18
 pairs where it is a carrier, against 17 of 18 for each of the two others; the calibration of 1.1.0, with unbalanced carriers,

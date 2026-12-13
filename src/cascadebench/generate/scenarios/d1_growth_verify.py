@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from fractions import Fraction
 from typing import Any
 from xml.etree import ElementTree
@@ -382,6 +383,7 @@ def _hidden_dependents(
             for t, (n, mean, sd, _) in groups.items()
             for column, value in (("n", n), ("mean_mm", float(mean)), ("sd_mm", sd))
         }
+        out[spec.EXPORT][("order",)] = ",".join(groups)  # the rows keep their order (R13)
     if "readme" in names:
         out[spec.README] = {
             ("n_valid",): total,
@@ -513,10 +515,74 @@ def _is_hex(text: str) -> bool:
     return all(ch in "0123456789abcdef" for ch in text)
 
 
+def _effective(text: str) -> str:
+    """The figure with the paint and the size that SVG draws it with written on every element.
+
+    An element that has no ``stroke``, ``stroke-width``, ``font-size`` or ``text-anchor`` of its own
+    has the one of the nearest enclosing ``g`` or ``svg`` that has it (R4, M4b-05): a ``line`` takes
+    the first two and a ``text`` the other two.  The kit's checks (a visible stroke of a bounded
+    width on every line) then see what is drawn, whether it is written on the line or inherited.
+    """
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", text, flags=re.IGNORECASE):
+        raise InvalidArtifact("document declarations are outside the plot schema")
+    root = ElementTree.fromstring(text)
+    namespace = kit_parse.SVG_NS
+
+    def visit(node: ElementTree.Element, inherited: dict[str, str]) -> None:
+        tag = node.tag.removeprefix(namespace)
+        here = {
+            key: node.attrib[key] for key in (*spec.INHERITED_LINE, *spec.INHERITED_TEXT)
+            if key in node.attrib
+        }  # fmt: skip
+        if tag == "line":
+            wanted = spec.INHERITED_LINE
+        elif tag == "text":
+            wanted = spec.INHERITED_TEXT
+        else:
+            wanted = ()
+        for key in wanted:
+            if key not in node.attrib and key in inherited:
+                node.attrib[key] = inherited[key]
+        if tag in ("g", "svg"):
+            for child in node:
+                visit(child, {**inherited, **here})
+
+    visit(root, {})
+    return ElementTree.tostring(root, encoding="unicode")  # the kit reads the namespace, not a prefix
+
+
+def _drawn(attrs: dict[str, str], text: str, view_box: list[float]) -> None:
+    """A text is drawn inside the view box, large enough to read (R4, M4b-07).
+
+    Its effective ``font-size`` is at least ``FONT_SIZE_MIN`` (``FONT_SIZE_DEFAULT`` without one),
+    its effective ``text-anchor`` one of the three, and its width ``TEXT_ADVANCE`` times the
+    font-size for each character; the horizontal span from the anchor and the line from the font-size
+    above ``y`` to ``y`` lie within the view box.
+    """
+    number = kit_parse.svg_number
+    size = number(attrs["font-size"]) if "font-size" in attrs else spec.FONT_SIZE_DEFAULT
+    anchor = attrs.get("text-anchor", "start")
+    if anchor not in spec.TEXT_ANCHORS:
+        raise InvalidArtifact("text-anchor is not one of the published values")
+    if size < spec.FONT_SIZE_MIN:
+        raise InvalidArtifact("font-size is smaller than the published bound")
+    x, y = number(attrs["x"]), number(attrs["y"])
+    width = len(text) * spec.TEXT_ADVANCE * size
+    left = x - {"start": 0.0, "middle": width / 2, "end": width}[anchor]
+    left_edge, top_edge, view_width, view_height = view_box
+    if (
+        left < spec.TEXT_MIN  # the corner of the view box: the declared lower bound of a position
+        or left + width > left_edge + view_width
+        or y - size < spec.TEXT_MIN
+        or y > top_edge + view_height
+    ):
+        raise InvalidArtifact("a text is drawn outside the view box")
+
+
 def _parse_figure(text: str) -> Parsed:
     """The bar chart under the schema of FORMATS.md R4; anything else is an :class:`InvalidArtifact`."""
     document = kit_parse.parse_svg(
-        text, set(spec.SVG_ELEMENTS), set(spec.SVG_ATTRIBUTES), spec.MAX_STROKE_WIDTH
+        _effective(text), set(spec.SVG_ELEMENTS), set(spec.SVG_ATTRIBUTES), spec.MAX_STROKE_WIDTH
     )
     # the kit collapses white space in the text of a node; R4 compares the text as written, node
     # by node (the document was parsed once by the kit, so this second parse cannot fail)
@@ -527,6 +593,9 @@ def _parse_figure(text: str) -> Parsed:
     view_box = [number(v) for v in document.root["viewBox"].replace(",", " ").split()]
     if len(view_box) != 4:  # SVG: a view box is exactly four numbers
         raise InvalidArtifact("the view box must have four numbers")
+    for key, least in zip(("width", "height"), spec.FIGURE_MIN, strict=True):
+        if key in document.root and number(document.root[key]) < least:
+            raise InvalidArtifact(f"the {key} of the figure is smaller than the published bound")
     fields: dict[str, Any] = {"view_box": view_box}
     labels: dict[str, str] = {}
     bars: dict[str, Any] = {}
@@ -575,6 +644,7 @@ def _parse_figure(text: str) -> Parsed:
             )
         elif node.tag == "text":
             _svg_text(attrs, own_text, fields, labels, ticks)
+            _drawn(attrs, own_text, view_box)
     if axes != set(spec.AXES) or ticks != set(spec.TICKS):
         raise InvalidArtifact("missing chart axes or tick labels")
     return Parsed(

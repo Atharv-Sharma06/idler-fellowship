@@ -54,7 +54,7 @@ def test_no_forbidden_literal_is_in_any_baseline_file(master) -> None:
                 ).plan
             }
             literals = CELL.correction.forbidden_literals(plan)
-            assert len(literals) == 3 and all(literals)
+            assert 3 <= len(literals) <= 4 and all(literals) and len(set(literals)) == len(literals)
             for path, content in support.workspace_bytes(instance).items():
                 text = content.decode()
                 for literal in literals:

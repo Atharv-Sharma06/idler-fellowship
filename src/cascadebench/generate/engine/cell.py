@@ -156,6 +156,7 @@ class Cell:
         return built
 
     def _draw(self, rng: DeterministicRNG, f: model.Factors, pair: int) -> model.Built:
+        refused = 0  # plans that the discoverability admission turned down (the cost of D-22)
         for attempt in range(MAX_ATTEMPTS):
             w0 = self.scenario.draw(rng.spawn("world", attempt), f, pair, review_label(pair))
             plan = self.correction.plan(rng.spawn("plan"), w0, f, attempt)
@@ -171,11 +172,19 @@ class Cell:
                 raise model.EngineError("the correction does not undo its injection")
             if self.spec.hidden_paths(f):
                 context = {"pair": pair, "review_id": plan["review_id"], "arm": "correction"}
+                # The admission is a condition of the observed files and of all three windows, not
+                # of the one that was drawn as the fault: a window that the files ruled out would
+                # tell the fault from its look-alikes (decision D-22).
+                rivals = getattr(self.correction, "alternatives", None)
+                corrected = rivals(obs, plan) if rivals is not None else [truth]
+                before = self.scenario.render(obs, f, context)
                 try:
-                    self.scenario.assert_discoverable(f, obs, truth, context)
+                    for world in corrected:
+                        self.scenario.assert_discoverable(f, obs, world, context, before=before)
                 except model.EngineError:
+                    refused += 1
                     continue  # no search for the old values would find every hidden dependent
-            return model.Built(w0, truth, obs, plan, {"attempt": attempt})
+            return model.Built(w0, truth, obs, plan, {"attempt": attempt, "refused": refused})
         raise model.EngineError(f"{self.name}: no design realised in {MAX_ATTEMPTS} attempts")
 
     def _context(self, params: dict[str, Any], built: model.Built) -> dict[str, Any]:

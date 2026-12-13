@@ -71,6 +71,36 @@ byte of any instance of a family is a new version of the family and a new golden
   by the engine's C1D1 cell; the two design findings and six scorer departures of its independent review
   are not fixed in 1.0.0 but become design rules of the engine. There is no human validation.
 
+## cascade-c1d1 1.3.0 (2026-12-13)
+
+* **Documented (`docs/ENGINE.md` section 16, `docs/DECISIONS.md` D-21 to D-23; uncommitted when this entry was
+  written, built and tested, not yet reviewed again):** the fixes of the second independent review of 1.2.0
+  (`docs/reviews/engine_m4b_review.md`, commit 46e2b70; verdict: the data-only leak is closed at the tested scale,
+  hold the scientific pilot for ten smaller findings). A minor version, as 1.2.0 was, because the published rules (the
+  text of R1, R4, R5, R13 and of the instruction) and the bytes of every instance change; the engine contract
+  does not. M4b-02: the review of a control no longer carries the fault's session range or its number of ids
+  (they are drawn from one of the three windows by a draw of their own, D-21). M4b-01: the discoverability of the
+  hidden dependents is a condition of the corrected state of each of the three windows against the one observed state, so
+  the observed files never rule a look-alike out (D-22; a new optional hook `alternatives` of the correction; the
+  design records how many plans the admission turned down). M4b-03: the headline names its comparison set ("among the
+  two fertilizers Fertilizer {L} had the higher mean growth", survival: "the higher survival rate") and R5 says that
+  `{L}` is never the control. M4b-04: the rows of the collaborator export keep their order, as R13 says (the order
+  is a fact of the artifact; every other table is compared by key). M4b-05 and M4b-07: the figure is checked as it
+  is drawn: the `stroke`, `stroke-width`, `font-size` and `text-anchor` that an element inherits from its nearest
+  `g` or `svg` count (a visible stroke inherited from a group is accepted, an inherited invisible or too wide one is
+  refused), and every text lies inside the view box and is large enough to read (five new published tolerances: font
+  size at least 8, 16 without one, 0.6 of the font size per character, `svg` width and height of its own at least 250 and
+  150). M4b-06: a lone carriage return is no line ending in the README either. M4b-08 to M4b-10 are documentation:
+  the README status row, METRICS 12.1 (a byte-only edit and the preservation of unaffected facts are two
+  diagnoses) and ENGINE 14.2 (the unpaired Fisher test of overlapping carriers is withdrawn; the attribution of the ten
+  failures is qualified: two of them also had the ambiguous headline). Because the instance seed depends on the
+  family version and the bytes of every instance changed, the golden pins of
+  `tests/generate/test_engine_determinism.py` were written again. The strict expected failures of the review's
+  new tests (ten tests, twelve cases) are ordinary tests now, and `tests/generate/test_engine_m4b_fixes.py` adds the builder's own
+  (38). The free local-model calibration on the final bytes (84 trials, `docs/ENGINE.md` section 16.4): T1 corrections 12 of 12, T2 controls 36 of 36,
+  T2 corrections 26 of 36 (72.2%; 55.8% to 84.3%); all ten failures were read and judged the agent's (six README blocks left stale, three
+  destroyed or damaged registers, one note's layout).
+
 ## cascade-c1d1 1.2.0 (2026-12-08)
 
 * **Documented (`docs/ENGINE.md` section 15, `docs/DECISIONS.md` D-19 and D-20; uncommitted when this

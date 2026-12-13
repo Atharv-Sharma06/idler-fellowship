@@ -12,6 +12,11 @@ findings of the independent review of 1.1.0 (docs/reviews/engine_m4_review.md): 
 look-alike windows are drawn by one procedure and the fault is one of three (decision D-20), one
 contract for every manually maintained result and balanced carriers (D-19), exact node-level
 figure text and roles, and the layout of the README block and of the methods note is checked.
+Version 1.3.0 fixes the findings of the second independent review (docs/reviews/engine_m4b_review.md):
+the review of a control says nothing of the fault (D-21), the discoverability of the hidden dependents
+is a condition of all three windows (D-22), and the contract and the scorer are mended (D-23: the
+headline names its comparison set, the export keeps its row order, the paint of a figure is the
+effective paint and its labels must be visible, a lone carriage return is no line ending).
 See docs/ENGINE.md.
 """
 
@@ -26,7 +31,7 @@ CELL = Cell(
     scenario_verify=d1_growth_verify,
     correction=c1_invalid,
     correction_verify=c1_invalid_verify,
-    version="1.2.0",
+    version="1.3.0",
     tiers=TIERS_ENABLED,
 )
 sample_params, render, negative_controls = CELL.sample_params, CELL.render, CELL.negative_controls

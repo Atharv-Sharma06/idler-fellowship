@@ -225,6 +225,8 @@ class ArtifactSpec:
     line in its own place among them (its sentence is the claim; its position is part of the
     layout), so that an edit of a sentence or a claim line moved out of its section is a change
     that the check sees (FORMATS.md R13).  The layout is no claim and no claim metric counts it.
+    ordered (tables only): the rows keep their order, a fact of the artifact like its values
+    (FORMATS.md R13: the collaborator export); every other table is compared by key (R1).
     """
 
     path: str
@@ -237,6 +239,7 @@ class ArtifactSpec:
     columns: tuple[tuple[str, str], ...] = ()
     key: tuple[str, ...] = ()
     exact_prose: bool = False
+    ordered: bool = False
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS or self.layer not in LAYERS:
@@ -424,6 +427,13 @@ class Correction(Protocol):
     baseline are ``w0``.  ``truth`` is a hook beyond docs/ENGINE_DESIGN.md A.3: for category 1 the
     physical fault (offsets, a sensor log) is part of the world the laboratory recorded, and only
     the *flags* are the correction's business, so the fault cannot live in ``draw``.
+
+    Two hooks are optional.  ``clean(w0, plan)`` plants what every arm shows beyond ``w0`` (the
+    look-alike windows).  ``alternatives(obs, plan)`` lists the corrected World of every correction
+    that the observed World allows (for category 1 the three windows, each as if it were the fault):
+    a condition that the engine imposes on the corrected state after the draw (the discoverability of
+    the hidden dependents) must then hold for all of them, so that the observed files never rule the
+    fault's look-alikes out (decision D-22).
     """
 
     slug: str

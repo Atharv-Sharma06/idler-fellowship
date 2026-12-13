@@ -1,14 +1,14 @@
-"""Calibration of ``cascade-c1d1`` 1.2.0 with the free local model: build the pool, report the run.
+"""Calibration of ``cascade-c1d1`` 1.3.0 with the free local model: build the pool, report the run.
 
-    python scripts/engine_calibration.py pool [--out .scratch/engine-calib-120]
-    python scripts/engine_calibration.py report RUN_DIR [--plan .scratch/engine-calib-120/calibration-plan.json]
+    python scripts/engine_calibration.py pool [--out .scratch/engine-calib-130]
+    python scripts/engine_calibration.py report RUN_DIR [--plan .scratch/engine-calib-130/calibration-plan.json]
     python scripts/engine_calibration.py transcript RUN_DIR TASK_NAME
 
 ``pool`` generates the 84 tasks of ``configs/experiments/local-engine-calibration.toml``: the 36 T2
 corrections of pairs ``j = 0 .. 35`` of the T2 cycle (two full cycles: each carrier of a hidden
 dependent in exactly half of them and balanced within every level of the other factors, decision
 D-19), their 36 matched controls and the 12 T1 corrections of pairs ``j = 0 .. 11`` (master seed
-``engine-calib-120`` 20261420, public); it writes their directories into the ``tasks`` list of the
+``engine-calib-130`` 20261420, public); it writes their directories into the ``tasks`` list of the
 configuration.  ``report`` reads ``results.jsonl`` of the run directory and prints, for each trial,
 the reward, the failure class (docs/METRICS.md 11.4), the number of steps (model calls), the input
 and output tokens and the minutes; then the success rate per group with the Wilson interval on the
@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "src"))
 CONFIG = ROOT / "configs" / "experiments" / "local-engine-calibration.toml"
 T2_PAIRS = [3 * j + 1 for j in range(36)]
 T1_PAIRS = [3 * j for j in range(12)]
-SEED = ("engine-calib-120", 20261420)
+SEED = ("engine-calib-130", 20261420)
 CARRIER_FILES = {
     "methods": "docs/methods_note.md",
     "export": "exports/collaborator_growth.csv",
@@ -265,11 +265,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("pool")
-    one.add_argument("--out", default=str(ROOT / ".scratch" / "engine-calib-120"))
+    one.add_argument("--out", default=str(ROOT / ".scratch" / "engine-calib-130"))
     two = sub.add_parser("report")
     two.add_argument("run_dir")
     two.add_argument(
-        "--plan", default=str(ROOT / ".scratch" / "engine-calib-120" / "calibration-plan.json")
+        "--plan", default=str(ROOT / ".scratch" / "engine-calib-130" / "calibration-plan.json")
     )
     three = sub.add_parser("transcript")
     three.add_argument("run_dir")

@@ -9,7 +9,6 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import pytest
 import rev_engine_m4b_scorer as independent
 from rev_engine_scorer import FIGURE
 from test_review_engine_m4_contract import generated, solve
@@ -171,7 +170,6 @@ def run_one(args):
     return index, sum(counts.values()), differences, list(previous_differences.items())
 
 
-@pytest.mark.xfail(strict=True, reason="REVIEW M4b-04 R13 keeps the export rows in their places")
 def test_export_preserves_treatment_row_order(tmp_path):
     candidate, reference = generated(21, tmp_path)
     solve(tmp_path, candidate)
@@ -181,9 +179,6 @@ def test_export_preserves_treatment_row_order(tmp_path):
     assert score_instance(candidate, reference)["reward"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True, reason="REVIEW M4b-05 R4 permits visible SVG stroke inherited from a group"
-)
 def test_visible_axis_can_inherit_stroke(tmp_path):
     candidate, reference = generated(3, tmp_path)
     solve(tmp_path, candidate)
@@ -193,10 +188,6 @@ def test_visible_axis_can_inherit_stroke(tmp_path):
     assert score_instance(candidate, reference)["reward"] == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4b-06 R1 allows LF and CRLF, while R13 preserves the README skeleton",
-)
 def test_readme_rejects_a_lone_carriage_return(tmp_path):
     candidate, reference = generated(3, tmp_path)
     solve(tmp_path, candidate)
@@ -207,10 +198,6 @@ def test_readme_rejects_a_lone_carriage_return(tmp_path):
     assert score_instance(candidate, reference)["reward"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="REVIEW M4b-07 a chart with its tick labels outside the viewport is incomplete",
-)
 def test_tick_labels_remain_visible_in_the_plot(tmp_path):
     candidate, reference = generated(3, tmp_path)
     solve(tmp_path, candidate)

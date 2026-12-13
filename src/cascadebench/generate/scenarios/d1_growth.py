@@ -596,17 +596,24 @@ def tier_files(
 
 
 def assert_discoverable(
-    f: model.Factors, obs: model.World, truth: model.World, context: dict[str, Any]
+    f: model.Factors,
+    obs: model.World,
+    truth: model.World,
+    context: dict[str, Any],
+    before: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """Every hidden dependent holds at least two literals that the correction changes.
 
     A search of the workspace for the values of an affected artifact (``results/``, the figure,
-    the documents) finds each hidden dependent (docs/ENGINE_DESIGN.md C.1).
+    the documents) finds each hidden dependent (docs/ENGINE_DESIGN.md C.1).  ``before`` is the
+    rendering of ``obs`` when the caller has it already (the engine tests three corrected Worlds
+    against one observed one).
 
     Raises:
         EngineError: a hidden dependent cannot be found by its values (the engine redraws).
     """
-    before, after = render(obs, f, context), render(truth, f, context)
+    before = render(obs, f, context) if before is None else before
+    after = render(truth, f, context)
     affected = [
         p
         for p in (spec.INCLUDED, spec.TABLE, spec.STATS, spec.METADATA, *spec.DOCUMENTS)
@@ -768,8 +775,8 @@ claims = {
     "summary_growth_a": f"Fertilizer A: growth {a_word} than control.",
     "summary_growth_b": f"Fertilizer B: growth {b_word} than control.",
     "headline_growth": (
-        f"Based on {total} valid growth observations, Fertilizer {lead} grew most: "
-        f"Fertilizer {lead} {lead_word} than control, "
+        f"Based on {total} valid growth observations, among the two fertilizers Fertilizer {lead} "
+        f"had the higher mean growth: Fertilizer {lead} {lead_word} than control, "
         f"Fertilizer {rest} {rest_word} than control."
     ),
 }
