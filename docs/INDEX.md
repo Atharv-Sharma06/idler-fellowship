@@ -16,7 +16,7 @@ extending the code); **reviewers**; **readers** (outsiders who want the method a
 | --- | --- | --- | --- | --- |
 | [RESEARCH_SPECIFICATION.md](RESEARCH_SPECIFICATION.md) | the owner's master specification and execution authorisation: mission, 24 environments, eleven metrics, gates, budget | everyone | **binding**; nothing overrules it | U |
 | [DECISIONS.md](DECISIONS.md) | decision log: constraints, engine decisions D-01 to D-20, owner-only O-1 to O-7, open gaps R-1 to R-3 | owner, builders | living; started 2026-12-08 | U |
-| [HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md) | what the owner must look at and decide before expansion or a paid run (about 100 minutes) | owner | unanswered; no sign-off file exists | U |
+| [HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md) | what the owner must look at and decide before expansion or a paid run (about 105 minutes; rewritten 2026-12-13 for the pilot cell `cascade-c1d1`, with commands that were run) | owner | unanswered; no sign-off file exists | U |
 | [OWNER_SETUP.md](OWNER_SETUP.md) | the owner's page for the paid pilot: Console, key, ledger commands | owner | not carried out; no key exists | U |
 
 ## Design
