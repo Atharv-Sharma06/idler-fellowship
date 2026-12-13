@@ -24,6 +24,10 @@ byte of any instance of a family is a new version of the family and a new golden
   (`docs/DECISIONS.md` D-10 is open).
 * **Judgement:** the number 0.1.0 and the rule that changes it (the card's `bump_benchmark`) are a proposal
   of the builder of this file; the owner has not confirmed them. No release has been made.
+* **Committed (2026-12-13), text only, no version change:** the card's description of what is measured
+  now reads "correction propagation with preservation". This follows the owner's checklist answer E, a
+  delegated acceptance of the assistant's recommendation (`docs/HUMAN_REVIEW_SIGNOFF.md`). The pilot's
+  part of D-10 is answered by J: public seeds only. The composition and every instance are unchanged.
 
 ## framework 1.1.0 (2026-12-08)
 

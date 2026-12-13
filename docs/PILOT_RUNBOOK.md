@@ -71,6 +71,8 @@ Calendar: the Console limit resets on the 1st. With one day of waiting after the
 | the assistant's scratch (git-ignored) | `.scratch/pilot/` (helper programs of Appendix A, logs, watch state) |
 | the gateway's loopback port | `18435` (`[routes] gateway_port` of the spec; the canary gateway uses a free port) |
 | numbers | ceiling 17 USD; canary ceiling 2 USD; reconciliation tolerance 0.02 USD; canary Console wait 4 to 24 hours |
+| spending plan | the OWNER's checklist answer I (2026-12-13, a delegated acceptance of the assistant's recommendation, `docs/HUMAN_REVIEW_SIGNOFF.md`): first the free local run (0.6); then the cheap model on the whole design (`cascade-c1d1`, T1 and T2, all three arms, K = 3); the dearer model only on a small subset sized from the canary's measured cost (3.11); a reserve for retries |
+| tasks | public seeds only (checklist answer J, the same day and in the same way): no held-out seed, and no run folder that holds a held-out answer file, is published before the held-out set is revealed (7.2) |
 
 **What the preflight script does.** `scripts/pilot_preflight.sh` runs every mechanical check of phase 0 and prints one
 line per check: `PASS`, `FAIL` (it exits 1 if there is any), or `MANUAL` (a person must look). It needs no key and no
@@ -135,14 +137,16 @@ request), `max_uncertain_spend_usd = "2.00"`, `models = [...]` exactly the pilot
 `port = 18435`, `max_output_tokens` at least the conditions' `max_tokens`, `max_concurrent` = the launch concurrency,
 `halt_on_anomaly` and `halt_on_account_error` true, `allow_stale_prices = false`, the other options at their defaults.
 The spec `configs/experiments/pilot-1.toml` is a filled `configs/experiments/gateway-pilot-template.toml` whose `[routes]` name
-that configuration and `configs/gateway/pilot-1-plan.toml`. The canary files are described in 3.1.
+that configuration and `configs/gateway/pilot-1-plan.toml`. The canary files are described in 3.1. Every task of the spec
+is a public-seed instance of `cascade-c1d1`, generated with `--public` (checklist answer J; `docs/PREREGISTRATION.md` 9).
 **Keep `temperature = "provider-default"` under each paid condition's `[conditions.sampling]`** (the template has it): no temperature is
 sent. The Claude 5.5 models reject a non-default value (Opus 5.5 any value, `top_p` and `top_k` included) with HTTP 400, so a number
 there would fail every trial at no cost and no result; the route rule refuses a number for a model that does not take one
 (`PAID_SAMPLING`, `docs/RUNNER.md` 7.5). The word is in the spec hash, and the preregistration must state it, together with the other
 settings the provider chooses when the spec does not (3.6, "First contact"; `docs/GATEWAY.md` 7.1).
 Expect: `cb run configs/experiments/pilot-1.toml --dry-run` (0.8) runs without `invalid experiment spec`.
-STOP if: any `<<FILL` is left, or a setting deviates from the above (only the OWNER may decide otherwise, GATEWAY.md 13.12).
+STOP if: any `<<FILL` is left, a setting deviates from the above (only the OWNER may decide otherwise, GATEWAY.md 13.12), or a
+task comes from a held-out split or a secret master seed.
 
 **0.6 The local dress rehearsal is complete, and its token profile is the plan's.** ASSISTANT
 Do: a zero-cost run of the **same tasks, K, `max_turns`, sampling and agent timeout** on the local route
@@ -618,6 +622,11 @@ Expect: `canary.record` is `PASS` in the launch-stage preflight only if the date
 4 to 24 hours` otherwise), the delta at most 0.02 USD, and `models_checked` covers every model of the pilot's gateway configuration.
 Then replace the plan's assumptions with the measured ones: `cb gateway estimate --plan configs/gateway/pilot-1-plan.toml --ledger ledger/ledger.jsonl --gateway-log ledger/gateway/pilot-1-canary/requests.jsonl`
 (the largest reservation seen is read from the log; the plan changes need the OWNER's approval if the preregistration is frozen: a change is a new freeze, 0.11).
+Then size the dearer model's subset from the canary's measured cost, from cost alone and never from any outcome, keeping the retry reserve (the OWNER's checklist answer I;
+`docs/PREREGISTRATION.md` 2.4), and fix it before any trial of that model is launched. **Open:** the rule that sizes it, and how a subset fixed after the canary fits the
+freeze of 0.11 (a spec runs every condition on every task, so the dearer model's subset needs either a change to the runner or a spec of its own; a spec of its own has its own
+spec hash, a second design fingerprint, and the OWNER's authorisation covers one experiment, the preregistered design whose fingerprint is shown (`docs/OWNER_SETUP.md`),
+so that route needs the OWNER's decision), are not decided; decide them before the freeze.
 STOP if: any item of 3.6 or 3.10 failed. After the cause is fixed, repeat from 3.1 (the 2 USD ceiling is cumulative).
 
 ## Phase 4. Launch (the first paid trials of the pilot)
@@ -918,7 +927,7 @@ oracle                2         4  1.000   [0.342, 1.000] (wilson-effective)    
 [11] claim checks   ...   (e) a difference between models: NOT CLAIMABLE - not claimable at pilot size (P11 e) ...
 [13] what is not claimed   ...
 ```
-The output also carries the diagnostics (CPC, DAC, SAR, UMR, PUI, SCC, E2E), **API cost per task** (the gateway's booking for each trial's session key), the execution times and the infrastructure-failure table with its sensitivity analysis (`docs/CLI.md` 4, `docs/ERROR_POLICY.md` 5). Exit 1 with `an invalid-trial policy is required` means some units are unusable and no policy was given (`--invalid-policy exclude`, the primary one of the file).
+The output also carries the diagnostics (CPC, DAC, SAR, UMR, both PUI forms, SCC, E2E; `PUI_art` is the headline preservation figure, shown in the pair-level report beside the arm's strict success, "k of n" artifacts disturbed and the raw-data flag, checklist answer F), **API cost per task** (the gateway's booking for each trial's session key), the execution times and the infrastructure-failure table with its sensitivity analysis (`docs/CLI.md` 4, `docs/ERROR_POLICY.md` 5). Exit 1 with `an invalid-trial policy is required` means some units are unusable and no policy was given (`--invalid-policy exclude`, the primary one of the file).
 STOP if: the run is incomplete and the frozen design does not allow it; the printed hash is not the frozen one; any figure that is not in the preregistration is reported without the word "exploratory".
 
 **7.2 What may be published, and what must never be committed.**
@@ -929,7 +938,7 @@ STOP if: the run is incomplete and the frozen design does not allow it; the prin
 | `ledger/gateway/**`: `token`, `gateway.json`, `requests.jsonl`, `halted.json`, `sessions.json`, `*.serve.log` (git-ignored) | a live bearer token; per-request usage and trial ids |
 | `.scratch/pilot/**`, `~/pilot-ledger-backup/**`, Console CSV exports | working files; identifiers of the account |
 | `jobs/pilot-1/jobs/**` (raw trial directories: transcripts, logs, `agent/` outputs) | full model transcripts; publish only after 7.3 and with the OWNER's approval |
-| any held-out seed or a run folder that holds a held-out answer file (`tests/reference.json` inside task snapshots) | the pilot uses public seeds only; a held-out run folder holds the answers (P19) |
+| any held-out seed or a run folder that holds a held-out answer file (`tests/reference.json` inside task snapshots) | the pilot uses public seeds only; a held-out run folder holds the answers; neither is published before the held-out set is revealed (P19; checklist answer J, 2026-12-13, delegated) |
 | `.env*`, `generated/` | secrets, bulk |
 
 May be published after 7.3: `results.jsonl` and `plan.json` (checked: no local path), the preregistration, the freeze tag and message, the sign-off, the two records, the preflight tables, the report, and `analysis.json`, `spec.json`

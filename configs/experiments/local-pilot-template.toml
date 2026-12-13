@@ -5,6 +5,9 @@
 # A template for the real pilot with the LOCAL model: Terminus-2 against the Qwen3.6-35B-A3B alias
 # on this workstation's GPU (route "local"), next to the free oracle and nop baselines. Nothing here
 # can spend money, but it can take hours of GPU time, so the task set and K are decisions to make.
+# Under the owner's checklist answer I (2026-12-13, a delegated acceptance of the assistant's
+# recommendation) this free run comes before any paid trial, on the same public-seed tasks and K as
+# the paid pilot (docs/PILOT_RUNBOOK.md 0.6; public seeds only, checklist answer J).
 # `cb run` refuses the file while any <<FILL: ...>> placeholder is left (exit 3).
 #
 # To use it:

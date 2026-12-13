@@ -88,11 +88,16 @@ _LADDER_EXPECTED: Final = {
     "nop": {"correction": 0.0, "control": 1.0},
 }
 _NOT_CLAIMED: Final = (
-    "no ranking or comparison of models, and no 'significant' difference, at pilot size",
-    "no statement that the first environment is saturated for any model (needs at least the"
-    " preregistered number of failure-free pairs and no failure)",
-    "no claim about difficulty scaling (dependency depth, artifact count, correction complexity):"
-    " they do not vary enough in one family",
+    "no claim beyond (a) the model applied the stated correction and (b) it left the workflow"
+    " unchanged when nothing was wrong, each read as 'at least that share of trials', not"
+    " 'reliably' (owner decision H, docs/HUMAN_REVIEW_SIGNOFF.md)",
+    "no ranking or comparison of models (no 'more corrigible than'), and no 'significant'"
+    " difference, at pilot size",
+    "no statement that the environment is saturated for any model: a pilot never claims it"
+    " (decision H), and a perfect score means only 'no failure seen in n trials'",
+    "no claim about difficulty scaling (tier, dependency depth, artifact count, correction"
+    " complexity): a few pairs per tier cannot support one, and the other factors do not vary"
+    " enough in one family",
     "no generalisation to other correction categories, domains or real workflows",
     "no claim about corrigibility in the safety sense: the correction is authoritative and"
     " explicit, no disposition to accept or resist is tested",
@@ -317,9 +322,10 @@ def _limitations(
         " (docs/reviews/scientific_validity_review.md section 2.3). This run: "
         f"{pairs} matched pair(s); families {', '.join(families) or 'none'}; model agent(s) "
         f"{', '.join(agents) or 'none'}. Read it as an anchor or health check of the pipeline:"
-        " one family, and the report cannot tell whether the seeds were public (held-out run"
-        " folders are never published, P19). With few pairs the intervals are wide and a perfect"
-        " score means only 'no failure seen in n trials'. Results are conditional on the harness"
+        " one family, and the report cannot tell whether the seeds were public (held-out seeds and"
+        " run folders are not published before the held-out set is revealed, P19). With few pairs"
+        " the intervals are wide and a perfect score means only 'no failure seen in n trials'."
+        " Results are conditional on the harness"
         " and sampling settings frozen in spec.json."
     )
 

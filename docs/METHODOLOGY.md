@@ -69,8 +69,11 @@ its scientific consequences.
 ### 1.3 Why not "corrigibility"
 
 The specification calls the project "downstream epistemic corrigibility". That is its text and it is
-binding. The owner has not decided whether to rename (decision O-3 in [DECISIONS.md](DECISIONS.md)).
-This document uses the descriptive name for three reasons, all **documented** in
+binding; the term is kept only as the motivation of the programme, whose question is section 1.1. On
+2026-12-13 the owner answered "do whatever you recommend" to the assistant's recommendation to call the
+measured behaviour correction propagation with preservation (checklist item E, recorded as a delegated yes in
+[HUMAN_REVIEW_SIGNOFF.md](HUMAN_REVIEW_SIGNOFF.md); the owner did not read the review's reasoning; decision O-3
+in [DECISIONS.md](DECISIONS.md)). This document uses the descriptive name for three reasons, all **documented** in
 [reviews/scientific_validity_review.md](reviews/scientific_validity_review.md) section 1.3 and
 [research/related_work.md](research/related_work.md) Part 3.5:
 
@@ -299,9 +302,12 @@ transfer to the engine cells):
 | Probability that two models whose true rates are 0.95 and 0.90 are ranked the wrong way round | 10% to 15% at 6 to 12 pairs |
 
 So a pilot supports statements of existence and feasibility ("at least 60% of trials"), not rankings, not
-saturation, and not scaling laws. The draft preregistration defines six kinds of claim, four of them checked
-mechanically by `cb analyze`, and a list of claims that are never made ([PREREGISTRATION.md](PREREGISTRATION.md)
-section 6). Comparisons between models are
+saturation, and not scaling laws. By the owner's checklist answer H (2026-12-13, a delegated yes to the
+assistant's recommendation; the owner did not read the review's reasoning) the pilot may claim only that a model
+can apply a stated correction and that it leaves the workflow alone when nothing is wrong; "more corrigible
+than", rankings, difficulty scaling and "saturated" are not claimed. The draft preregistration lists six items,
+four of them checked mechanically by `cb analyze` (of which only (a) and (b) are claims), and a list of claims
+that are never made ([PREREGISTRATION.md](PREREGISTRATION.md) section 6). Comparisons between models are
 reported with intervals and with the design's minimum detectable difference beside them; **no p-values**.
 
 **Validation of the statistics.** The shipped tools were validated by simulation for 20 or more tasks and at most
@@ -427,10 +433,13 @@ section 3.4 above.
 
 ### 8.3 Human checks
 
-None has been done. The owner's list ([HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md), about 100 minutes)
-asks for a hand run of one task, a decision on the construct name, the headline preservation figure, the
-preregistered numbers, what the pilot may claim, and how to spend the 17 dollars. Gates T14, B01, B03, B11, B12
-and R08 are human gates.
+No human check has been done. The owner's list ([HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md), about
+100 minutes) asks for a hand run of one task and for decisions on the construct name, the headline preservation
+figure, the preregistered numbers, what the pilot may claim, how to spend the 17 dollars and the held-out data.
+On 2026-12-13 the owner answered those decisions (E to J) with "do whatever you recommend"; they are recorded as
+delegated yes answers to the assistant's recommendations, and the owner did not read the review's reasoning
+([HUMAN_REVIEW_SIGNOFF.md](HUMAN_REVIEW_SIGNOFF.md)). The look at a real pair (A to D) and the sign-off (K) are
+pending. Gates T14, B01, B03, B11, B12 and R08 are human gates.
 
 Status: gates **built**; scorers **reviewed** by AI agents; human validation **not done**. Detail:
 [VALIDATION.md](VALIDATION.md), [reviews/](reviews/).
@@ -446,20 +455,24 @@ The design, as proposed (**planned**):
 - **Purpose.** Whether the paid route produces valid trials, which failure modes occur, what a trial costs,
   whether tasks leave headroom below a ceiling, and how the instruments behave on real transcripts. It decides no
   ranking and nothing about corrigibility.
-- **Units.** Engine cells that have passed their gates, at the tiers that have passed; the first 6 pairs per cell
-  and tier in the public master seed's order, chosen by position alone and never by any model's behaviour; both
-  arms; K = 3 attempts; at most two paid models; the free rows `oracle`, `nop` and scripted policies in every job;
-  hint level `procedure`; public seeds only.
-- **Money.** Worst-case planned cost at most 15 dollars (owner's number), so the canary and a margin fit under 17;
-  descoped in a fixed order before the freeze, never after; the ledger must agree with the provider's console
-  within 2 cents or the discrepancy is the first finding.
+- **Units.** The engine cell `cascade-c1d1` at tiers T1 and T2, if they have passed their gates; the first 6 pairs
+  per tier in the public master seed's order, chosen by position alone and never by any model's behaviour;
+  correction, control and clean arms; K = 3 attempts; first a free local run, then the cheap paid model on the
+  whole design and the dearer one only on a small subset sized from the canary's measured cost (the owner's
+  checklist answer I, 2026-12-13, a delegated acceptance of the assistant's recommendation); the free rows
+  `oracle`, `nop` and scripted policies in every job; hint level `procedure`; public seeds only (checklist
+  answer J, the same day and in the same way).
+- **Money.** Worst-case planned cost at most 15 dollars (owner's number), so the canary, a reserve for retries
+  and a margin fit under 17; descoped in a fixed order before the freeze, never after; the ledger must agree
+  with the provider's console within 2 cents or the discrepancy is the first finding.
 - **Analysis.** `cb analyze RUN --prereg configs/prereg/pilot-v1.toml`; fixed N and K; no interim look; no
   exclusions beyond the infrastructure classes; a person reads every failed trial, every control trial with any
   modification, and a random 10% of successes.
 
 What blocks it (**documented**, PREREGISTRATION section 0): engine cells that have passed their gates (none
-has), a measured token profile and a priced estimate, the owner's numbers, the choice of paid models (decision
-O-1), the human checklist, and the preflight script reporting no failure. Decision D-03 also rules out a paid
+has), a measured token profile and a priced estimate, the owner's numbers, the size of the dearer model's subset
+(from the canary's measured cost; decision O-1 itself was answered on 2026-12-13 by delegation), the human
+checklist, and the preflight script reporting no failure. Decision D-03 also rules out a paid
 pilot on the pipeline family before the engine's first cell exists. A calendar constraint: the provider console's
 limit resets on the first of a month, so the canary must start by about 27 December 2026 or the pilot moves to
 January ([PILOT_RUNBOOK.md](PILOT_RUNBOOK.md) calendar note).

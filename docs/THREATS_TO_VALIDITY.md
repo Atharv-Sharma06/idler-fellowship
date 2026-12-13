@@ -41,11 +41,14 @@ not what is intended), **Residual**, and **Would settle it** (the cheapest thing
 - Evidence: the correction is authoritative, valid and instructed, so no willingness to accept or resist is
   probed; "epistemic corrigibility" has at least four other meanings (SV review 1.3;
   [research/related_work.md](research/related_work.md) Part 3.5; `SOARES_CORR`, `HRUBEC_EPICORR`) **documented**.
-- Mitigation today: documents say "correction propagation with preservation" and define it
-  ([METHODOLOGY.md](METHODOLOGY.md) 1.2).
-- Residual: the specification and the draft preregistration's `purpose` still use the old term; the owner has not
-  decided (DECISIONS O-3; PREREGISTRATION section 0 item 6).
-- Would settle it: the owner's decision, then a definition in the first paragraph of any paper.
+- Mitigation today: documents and the preregistration's `purpose` say "correction propagation with preservation"
+  and define it ([METHODOLOGY.md](METHODOLOGY.md) 1.2). On 2026-12-13 the owner answered "do whatever you
+  recommend" to the assistant's recommendation (checklist E, a delegated yes in
+  [HUMAN_REVIEW_SIGNOFF.md](HUMAN_REVIEW_SIGNOFF.md); DECISIONS O-3); the old term is kept only as the defined
+  motivation.
+- Residual: the specification still uses the old term (the owner's binding text, read as the motivation), and the
+  owner accepted the recommendation without reading the review's reasoning.
+- Would settle it: a definition in the first paragraph of any paper, and a reading of SV review 1.3 by a person.
 
 **C2. Under-representation: acceptance, discovery, uncertainty and interpretation are barely exercised.**
 - Evidence: the anchor names the invalid records and the files; interpretation is four templated words; the
@@ -237,7 +240,9 @@ not what is intended), **Residual**, and **Would settle it** (the cheapest thing
 - Mitigation today: a secret master seed for held-out instances (never committed), a salted commitment that can be
   published first, canary strings, public results reported apart from held-out ones.
 - Residual: **no held-out set exists**, and the owner has not decided who holds the seed, whether a private catalogue
-  of traps is allowed, or the reveal date (D-10, open); only public seeds are used.
+  of traps is allowed, or the reveal date (D-10, open); only public seeds are used, and no held-out seed or run
+  folder holding a held-out answer file is published before the reveal (the owner's checklist answer J,
+  2026-12-13, a delegated acceptance of the assistant's recommendation).
 - Would settle it: the owner's decision, then a held-out pool whose run folders stay unpublished until the reveal
   because they contain the answers.
 
@@ -371,7 +376,7 @@ not what is intended), **Residual**, and **Would settle it** (the cheapest thing
 | Pipeline family 1.0.0 (cell C1D1 at T1) | free rows; 48 local trials in two series (47 passed) | "follows a published procedure"; per pair, whether an agent conditions on the review; failure modes with transcripts | rankings of capable agents; effects of depth, branches or artifact count separately; hidden dependents or code faults |
 | Engine cells and tiers | **none**; one draft cell, nothing validated | nothing yet; planned: descriptive pair-level success per cell and tier, tier-level differences of about 0.1 across 72 pairs | "24 environments", single-cell rankings, D3, frontier saturation (ENGINE_DESIGN G.3) |
 | Local-model rows | exploratory counts | plumbing, token and time profiles, variance estimates, "not zero" | anything about other models or API behaviour; never combined or ranked with API rows |
-| Paid pilot | **none**; draft preregistration | existence and feasibility: "model m applied the correction in cell c at tier t at a rate of at least 60%" if the bound holds under both denominator policies; costs; failure classes | rankings, "a difference between models", saturation, scaling, anything about models not run |
+| Paid pilot | **none**; draft preregistration | only the two claims of the owner's checklist answer H (2026-12-13, a delegated yes): "model m can apply a stated correction in cell c at tier t" (correction arm) and "model m leaves the workflow alone when nothing is wrong" (control arm), each "at a rate of at least 60%" if the bound holds under both denominator policies; descriptively, costs and failure classes | rankings, "more corrigible than", "a difference between models", saturation, difficulty scaling, anything about models not run |
 | Held-out set | **none** | nothing now; once built and kept secret, resistance of a result to memorised public instances | any claim while the master seed is public or the run folder is published; the structure of the traps stays public |
 | Gate reports | shakedown and gates3 reports | the infrastructure and verifier behave as tested on these tasks on this machine | scientific validity; an unambiguous instruction; leak-freedom beyond the image scan's signatures ("no leakage detected", not "none exists") |
 
@@ -384,7 +389,8 @@ Sources: SV review 6.3 and 7, PREREGISTRATION 6 ("never claimed"), DECISIONS D-1
 2. A ranking of models from a pilot of this size, or a "significant" difference at 12 pairs or fewer.
 3. That a task, a cell or the benchmark is saturated, or that a perfect score means "reliable" rather than "no
    failure seen in n trials".
-4. That performance declines with dependency depth, artifact count or branches, separately.
+4. That performance declines with dependency depth, artifact count or branches, separately, or, from the pilot,
+   with tier (difficulty scaling).
 5. Anything about a model that was not run; anything about frontier models from a local-model result.
 6. That the construct, the metrics or the name are new, "first", or "state of the art".
 7. That 24 environments exist before each has passed its gates, or that D3 or any untested cell is covered.
@@ -404,5 +410,7 @@ A **judgement**, not a plan the owner has approved: (1) commit the working tree 
 party can check bytes (O4, I6); (2) an independent review of the engine's first cell and its instruction, then a
 human run of one task (C7, C8, I9); (3) build the tiers that add headroom and measure the free ladder on them
 (C3, C4); (4) the owner decides the open items: name, held-out policy, the numbers marked [owner], the paid
-models (C1, E3, I4); (5) the free-space watch and the clean-arm fix (I8, O3, S5); (6) only then the supervised
+models (C1, E3, I4); on 2026-12-13 the owner answered the name, the numbers (approved, not yet frozen), the spending plan and the pilot's
+public seeds by a delegated acceptance of the assistant's recommendations (checklist E to J), and the rest of the
+held-out policy (D-10) is open; (5) the free-space watch and the clean-arm fix (I8, O3, S5); (6) only then the supervised
 canary and the pilot (O1).

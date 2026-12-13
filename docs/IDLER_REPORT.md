@@ -31,9 +31,12 @@ The specification also says what not to do: no fabricated results, citations, no
 (section 11), and no treating passing infrastructure tests as proof that the science is valid (section 12).
 
 The project's documents call the measured behaviour "correction propagation with preservation". The specification
-calls it "downstream epistemic corrigibility". Which name to use is the owner's open decision O-3
-(`docs/DECISIONS.md` section 3). The benchmark does not test corrigibility in the safety sense: the correction is
-given and is always valid, so no willingness to accept or resist it is measured (`docs/THREATS_TO_VALIDITY.md` C1).
+calls the project "downstream epistemic corrigibility"; that term is kept only as the defined motivation of the
+programme. The owner settled this on 2026-12-13 by answering "do whatever you recommend" to the assistant's
+recommendation (checklist item E, recorded as a delegated yes in `docs/HUMAN_REVIEW_SIGNOFF.md`; the owner did not
+read the review's reasoning; decision O-3). The benchmark does not test corrigibility in the safety sense: the
+correction is given and is always valid, so no willingness to accept or resist it is measured
+(`docs/THREATS_TO_VALIDITY.md` C1).
 
 ## 2. What was built
 
@@ -138,8 +141,15 @@ How the 17 dollars is bounded (`docs/GATEWAY.md` sections 1 and 12; `docs/PREREG
 2. A per-trial cap and the runner's budget gate add further limits.
 3. The provider account is to have a dedicated workspace with a spend limit of 17 dollars and auto-reload off. This is
    the backstop that does not depend on the project's own code.
-4. The plan's worst-case cost must be at most 15 dollars, so that a small supervised test run (the canary) and a margin
-   fit under 17. If the estimate is too high the plan is cut in a fixed order before the freeze, never after.
+4. The plan's worst-case cost must be at most 15 dollars, so that a small supervised test run (the canary), a reserve
+   for retries and a margin fit under 17. If the estimate is too high the plan is cut in a fixed order before the
+   freeze, never after.
+
+How the 17 dollars is to be spent was decided on 2026-12-13 by the owner's checklist answer I, a delegated acceptance of
+the assistant's recommendation (the owner answered "do whatever you recommend" and did not read the review's reasoning;
+`docs/HUMAN_REVIEW_SIGNOFF.md`). First a free local run; then the cheap model on the whole design (cell `cascade-c1d1`,
+tiers T1 and T2, all three arms, 3 attempts); the dearer model only on a small subset sized from the canary's measured
+cost; a reserve for retries. The money is bounded by the gateway and the provider's limit, not by this choice.
 
 All of this has been tested only against a fake provider. How the real provider counts tokens, reports usage and enforces
 its limit is unknown until the canary (`docs/THREATS_TO_VALIDITY.md` O1). The provider's limit resets on the first of the
@@ -167,15 +177,22 @@ Runs with the free local model cost nothing in API fees (`docs/METHODOLOGY.md` s
 ## 6. What is not done
 
 - **The paid pilot.** Not run. The preregistration is a draft and binds nothing until a freeze tag exists; no tag exists
-  (`docs/PREREGISTRATION.md` header; `git tag -l`).
-- **Any human check.** The owner's checklist (about 105 minutes, rewritten on 2026-12-13 for this cell) is unanswered and
-  the six human gates have never run (`docs/HUMAN_REVIEW_CHECKLIST.md`; gate catalogue).
+  (`docs/PREREGISTRATION.md` header; `git tag -l`). When it runs, it may claim only that a model can apply a stated
+  correction and that it leaves the workflow alone when nothing is wrong; no ranking, no "more corrigible than", no
+  difficulty scaling and no "saturated" (checklist answer H, a delegated yes of 2026-12-13 to the assistant's
+  recommendation; `docs/HUMAN_REVIEW_SIGNOFF.md`).
+- **Any human check.** The owner's checklist (about 105 minutes, rewritten on 2026-12-13 for this cell) is only partly
+  answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the assistant's
+  recommendations (the owner did not read the review's reasoning), and the look at a real pair (A to D) and the sign-off
+  (K) are pending (`docs/HUMAN_REVIEW_SIGNOFF.md`). The six human gates have never run (gate catalogue).
 - **An independent review of version 1.2.0.** The engine document says the redesign is exactly the kind of claim a second
   reader should try to break (`docs/ENGINE.md` section 12.7, item 1).
 - **The other 23 cells.** They are design only (`README.md`, status table). The specification's target of 24 environments
   is far off; the decision log's interim target is a 12-cell minimum (`docs/DECISIONS.md` D-01).
 - **Tier T3** (two interacting corrections, a bug in a shipped script, results that need recalculation). Design only.
-- **A held-out task set.** None exists; only public seeds are used (`docs/DECISIONS.md` D-10).
+- **A held-out task set.** None exists; the pilot uses public seeds only, and held-out seeds and any run folder holding a
+  held-out answer file are never published before the held-out set is revealed (checklist answer J, 2026-12-13, a
+  delegated acceptance of the assistant's recommendation; the rest of `docs/DECISIONS.md` D-10 is open).
 - **Seven automatic gates** are not implemented, and the six paid gates have never run (gate catalogue).
 
 ## 7. Risks
@@ -199,23 +216,30 @@ Runs with the free local model cost nothing in API fees (`docs/METHODOLOGY.md` s
 
 ## 8. What the owner decides next
 
-These decisions are open and only the owner can take them (`docs/DECISIONS.md` section 3):
+Only the owner can take these decisions (`docs/DECISIONS.md` section 3). On 2026-12-13 the owner answered checklist items
+E to J, which settle O-1, O-3 and O-4, with "do whatever you recommend": delegated acceptances of the assistant's
+recommendations, recorded in `docs/HUMAN_REVIEW_SIGNOFF.md`; the owner did not read the review's reasoning. O-2 and O-5
+to O-7 are open:
 
-| ID | Decision | Recommendation on record |
+| ID | Decision | Recommendation on record, or answer |
 | --- | --- | --- |
-| O-1 | Which paid models, if any, are in the pilot | at most two; Haiku 5.5 and Sonnet 5.5 as the cheapest contrast |
+| O-1 | Which paid models, if any, are in the pilot | answered 2026-12-13 by delegation (checklist I): a free local run first, the cheap model on the whole design, the dearer model only on a small subset sized from the canary's measured cost, a reserve for retries; the recommendation names Haiku 5.5 and Sonnet 5.5 |
 | O-2 | Licence of the public repository | none made; remove the metadata field or add the matching licence file |
-| O-3 | Construct name | a descriptive name in titles until decided |
-| O-4 | The preregistration numbers marked as the owner's | the defaults in `configs/prereg/pilot-v1.toml` |
+| O-3 | Construct name | answered 2026-12-13 by delegation (checklist E): "correction propagation with preservation"; the specification's term stays as motivation (section 1) |
+| O-4 | The preregistration numbers marked as the owner's | answered 2026-12-13 by delegation (checklist G): the defaults in `configs/prereg/pilot-v1.toml` approved as proposed; they bind only once frozen |
 | O-5 | Credentials and money: a dedicated key and workspace with a 17-dollar limit, and typing the ledger commands | `docs/OWNER_SETUP.md` |
 | O-6 | Human checks: a hand run of one task and the checklist | `docs/HUMAN_REVIEW_CHECKLIST.md` |
 | O-7 | Whether to push after each validated milestone | already authorised for validated work |
 
-Also open and the owner's: the held-out policy (D-10) and the pilot's composition (D-14) (`docs/DECISIONS.md` section 2).
+Also the owner's (`docs/DECISIONS.md` section 2): the pilot's composition (D-14), answered on 2026-12-13 by checklist
+answer I as above; and the held-out policy (D-10), whose part for the pilot (public seeds only; no held-out seed or
+held-out run folder published before the reveal) was answered the same day by checklist answer J, also by delegation.
+The rest of D-10 (who holds a secret master seed, a private catalogue, the reveal date) is open.
 
 A suggested order, taken from `docs/THREATS_TO_VALIDITY.md` section 10 and `docs/ENGINE.md` section 12.7 (a judgement of
 the documents' authors, not a plan the owner has approved): first an independent review of version 1.2.0; then the
-owner's checklist and decisions O-3, O-4 and O-1; then a free local dress rehearsal for the token profile; and only then,
+owner's look at a real pair (checklist A to D; its decisions E to J, which settle O-1, O-3 and O-4, were answered on
+2026-12-13 by delegation); then a free local dress rehearsal for the token profile; and only then,
 if the preflight passes and the calendar allows, the supervised canary and the pilot within 17 dollars.
 
 ## 9. What can be said today

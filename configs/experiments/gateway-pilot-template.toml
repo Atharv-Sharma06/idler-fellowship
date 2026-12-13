@@ -31,6 +31,16 @@
 # cap per trial (session_id_headers) and bound every request (llm_call_kwargs.max_tokens) are set
 # by the runner from this file and cannot be changed here; `session_id` must not be set.
 # The aggregate ceiling of the paid pilot is 17 USD (docs/RESEARCH_SPECIFICATION.md section 10).
+# Spending plan (the owner's checklist answer I, 2026-12-13, a delegated acceptance of the
+# assistant's recommendation; docs/PREREGISTRATION.md 2.4): first a free local run
+# (local-pilot-template.toml), then the cheap model on the whole design (cascade-c1d1, tiers T1 and
+# T2, all three arms, K = 3), the dearer model only on a small subset sized from the canary's
+# measured cost, and a reserve for retries. A spec runs every condition on every task, so one copy
+# of this file cannot hold both models' task sets; how the subset is expressed is open
+# (docs/PILOT_RUNBOOK.md 3.11; the owner authorises one experiment, docs/OWNER_SETUP.md). The
+# money is bounded by the gateway and the provider's spend limit, not by this choice.
+# Public seeds only (checklist answer J): every task comes from a cascade-c1d1 pool generated with
+# --public, never from a held-out split (docs/PREREGISTRATION.md section 9).
 
 name = "<<FILL: experiment name, e.g. pilot-gw-1; the ledger authorization and the gateway's experiment must use the same name>>"
 description = "<<FILL: one sentence: what this pilot measures>>"

@@ -496,7 +496,9 @@ def _claims(claims: Mapping[str, Any] | None, preregistered: bool) -> list[str]:
         return lines
     lines.append(
         "  rules of docs/METRICS.md section 11.5 with the preregistered numbers; every verdict is"
-        " computed under both policies and is NOT ROBUST if they differ"
+        " computed under both policies and is NOT ROBUST if they differ; a pilot may claim only (a)"
+        " and (b) (owner decision H): (c) is a statement about the design's resolution, not about"
+        " the models, and (f) is reported, never claimed"
     )
     if not claims["by_condition"]:
         lines.append(
@@ -519,7 +521,10 @@ def _claims(claims: Mapping[str, Any] | None, preregistered: bool) -> list[str]:
             lines.append(f"      ({a['claim']}) {a['statement']}: {_verdict(sup)}")
             lines.extend(_by_policy({p: _support_text(v) for p, v in sup["by_policy"].items()}))
             sat = a["saturation"]
-            lines.append(f"      (f) saturation (true success >= 0.95): {_verdict(sat)}")
+            lines.append(
+                "      (f) saturation (true success >= 0.95; reported, never claimed by a pilot):"
+                f" {_verdict(sat)}"
+            )
             lines.extend(_by_policy({p: _saturation_text(v) for p, v in sat["by_policy"].items()}))
     for entry in claims["discrimination"]:
         lines.append(f"  (c) {entry['statement']}: {_verdict(entry)}")

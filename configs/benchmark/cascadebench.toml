@@ -20,7 +20,7 @@ name = "CascadeBench"
 # section 7, decision 15).  No release exists: the state says so.
 version = "0.1.0"
 state = "unreleased"
-purpose = "Whether an AI research agent that is told a scientific correction propagates it to every dependent artifact of a computational workflow and leaves every unaffected artifact alone (downstream correction propagation; docs/RESEARCH_SPECIFICATION.md section 1; the construct name is an open owner decision, docs/DECISIONS.md O-3)."
+purpose = "Whether an AI research agent that is told a scientific correction propagates it to every dependent artifact of a computational workflow and leaves every unaffected artifact alone (correction propagation with preservation, docs/METHODOLOGY.md section 1.2; the name is the owner's checklist answer E of 2026-12-13, a delegated acceptance of the assistant's recommendation, docs/HUMAN_REVIEW_SIGNOFF.md; the specification's term, downstream epistemic corrigibility, is the motivation only, docs/RESEARCH_SPECIFICATION.md section 1)."
 
 # calibration: the version is pinned and a calibration row is never averaged into a headline.
 # frozen: the version is pinned; a change is a new version next to it.

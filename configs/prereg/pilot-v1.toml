@@ -3,8 +3,10 @@
 # (docs/METRICS.md section 11.5).  Source of every number: docs/reviews/scientific_validity_review.md
 # section 9 (P3, P5, P9, P11).
 #
-# THIS IS A TEMPLATE.  Every value below is a proposal, not a decision.  The project owner may
-# change any of them BEFORE THE FREEZE; after the freeze (the day the SHA-256 of this file is
+# STATUS: DECIDED, NOT YET FROZEN.  On 2026-12-13 the project owner approved every [owner] number
+# below as proposed (docs/HUMAN_REVIEW_SIGNOFF.md, answer G: delegated to the assistant's
+# recommendation).  The purpose was drafted by the assistant and accepted under the same answer.
+# Any of them may still change BEFORE THE FREEZE; after the freeze (the day the SHA-256 of this file is
 # recorded, before the first paid result is looked at) none may change: a changed number is a
 # different preregistration with a different hash, and results seen under the old one cannot be
 # re-read under the new.  `cb analyze` prints the hash of the file it was given.
@@ -15,12 +17,14 @@
 # The format of this file; not a threshold.  Do not change.
 schema = "cascadebench.prereg/1"
 
-# What the pilot is for (P1), in the owner's words.  Free text; it is part of the hashed file.
+# What the pilot is for (P1), accepted by the owner.  Free text; it is part of the hashed file.
 purpose = """\
-Pilot of the first environment (the fertilizer family, public seeds). It decides whether the paid \
-pipeline produces valid trials at the planned rate, which failure modes occur and how often, what a \
-trial costs and how long it takes, and whether either arm shows non-negligible failures. It does \
-not decide model rankings, difficulty scaling or anything about corrigibility (P1)."""
+Pilot of the first engine cell, cascade-c1d1 (invalid measurements in a growth experiment; tiers T1 \
+and T2; correction, control and clean arms; public seeds only). The measured construct is correction \
+propagation with preservation. The pilot decides whether the paid pipeline produces valid trials at \
+the planned rate, which failure modes occur and how often, what a trial costs and how long it takes, \
+and whether either arm shows non-negligible failures. It does not decide model rankings, difficulty \
+scaling or anything about corrigibility in the safety sense (P1)."""
 
 # Level of every interval of the pair-level analysis and of the claim checks (P9).  The Wilson
 # interval on the effective sample size is the only interval used for a rate; the t interval is

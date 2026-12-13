@@ -285,7 +285,9 @@ the run's spec hash, the SHA-256 of `results.jsonl`, the record count, the RNG a
 * **Scientific diagnostics** (`docs/METRICS.md` section 8): per condition, per role (correction,
   control) and, for correction tasks, per recorded difficulty factor (`dependency_depth`,
   `correction_form`, `branches`, `conclusion_changes`, `invalid_records`): strict success on its own
-  line, then CPC, DAC, SAR, UMR, PUI (both forms), SCC and E2E as task-clustered means with intervals.
+  line, then CPC, DAC, SAR, UMR, PUI (both forms; the artifact-weighted `PUI_art` is the headline
+  preservation figure, the fact-weighted PUI a diagnostic), SCC and E2E as task-clustered means with
+  intervals.
   The denominators are printed (tasks and trials with the metric defined); a metric that is `null` (CPC
   and SAR on a control) is excluded and counted, **never zero-filled**; trials whose
   `science_metrics.json` was missing or unusable are listed and left out. Also **API cost per task**
@@ -307,7 +309,9 @@ the run's spec hash, the SHA-256 of `results.jsonl`, the record count, the RNG a
   per-pair values are equal), the 2 x 2 pair profile (pass means more than half of a pair-arm's
   counted attempts; ties are counted apart), **failure classes** (every failed valid trial gets one
   class by a fixed priority order; trial ids per class for the human reading step; a deterministic
-  tenth of the successes for the integrity read), diagnostics by arm, the trivial-policy ladder
+  tenth of the successes for the integrity read), diagnostics by arm (`PUI_art`, the headline
+  preservation figure, beside the arm's strict success, the artifacts disturbed "k of n" and the
+  counts of the raw-data integrity flag), the trivial-policy ladder
   (`oracle` must score 1 and 1, `nop` 0 and 1), cost and time, **both denominator policies** side by
   side, the claim checks (only with `--prereg`), the limitations and what is not claimed. The
   arms are never pooled or differenced, and local and API conditions are never compared. A pair is the
@@ -332,8 +336,10 @@ the run's spec hash, the SHA-256 of `results.jsonl`, the record count, the RNG a
   unchanged, (c) does not discriminate between two conditions named with `--pair`, (f) saturation,
   each `SUPPORTED`, `NOT SUPPORTED` or `NOT EVALUABLE` under both policies and **`NOT ROBUST`** if
   they differ; (d) a failure mode exists is printed as a human step and (e) a difference between
-  models as not claimable. Without `--prereg` the report says in its header that the analysis is
-  **not preregistered (exploratory)** and prints no claim check.
+  models as not claimable. A pilot may claim only (a) and (b) (owner decision H; the report says
+  so in the claim checks and in what is not claimed): (c) is a statement about the design's
+  resolution and (f) is printed, never claimed. Without `--prereg` the report says in its header
+  that the analysis is **not preregistered (exploratory)** and prints no claim check.
 * **`analysis.json` additions.** `format` stays `cascadebench.cli.analyze/1`: no existing key changed
   or moved. Two keys are added, only for runs with matched pairs or `--prereg`: `preregistration`
   and `pair_report` (its own `format` is `cascadebench.cli.pair-report/1`; keys and sections in

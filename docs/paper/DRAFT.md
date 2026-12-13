@@ -155,13 +155,14 @@ construction and instructed; no disposition to accept or resist it is probed (`d
 result on this benchmark says nothing about whether a model is corrigible, and the project has listed that claim among
 those it will not make (`docs/THREATS_TO_VALIDITY.md` section 9, item 1).
 
-**The name is an open decision.** The specification calls the construct "downstream epistemic corrigibility"
-(`docs/RESEARCH_SPECIFICATION.md` section 1), and that text is binding. Whether to rename it is the owner's decision
-O-3, which is open; the decision log recommends a descriptive name in titles until it is decided
-(`docs/DECISIONS.md` section 3). The literature note found the exact phrase used nowhere as a fixed term, found the
-component phrases in other senses, and advised that any use of the term be introduced with an operational definition
-and not be presented as coined here (`docs/research/related_work.md` Part 3.5). This draft uses the descriptive name
-and leaves the choice to the owner.
+**The specification's term is motivation only.** The specification calls the project "downstream epistemic
+corrigibility" (`docs/RESEARCH_SPECIFICATION.md` section 1), and that text is binding. On 2026-12-13 the owner answered
+"do whatever you recommend" to the assistant's recommendation on item E of `docs/HUMAN_REVIEW_CHECKLIST.md`, which is
+recorded as a delegated yes in `docs/HUMAN_REVIEW_SIGNOFF.md`; the owner did not read the review's reasoning. Under that
+answer the measured behaviour is called correction propagation with preservation, and the specification's term is kept
+only as the defined motivation of the programme. The literature note found the exact phrase used nowhere as a fixed term, found the component phrases in other senses, and
+advised that any use of the term be introduced with an operational definition and not be presented as coined here
+(`docs/research/related_work.md` Part 3.5).
 
 **It is not interpretation of uncertain evidence.** The facets that the first cell exercises are propagation to
 dependent artifacts, identification of the affected records from a rule (in two of three correction forms at T1),
@@ -336,8 +337,10 @@ A raw-data integrity flag accompanies the headline preservation figure: it is fa
 label or a row of the register was changed, added or deleted, because altering a measurement is the failure that the
 continuous figures register least (`docs/METRICS.md` section 3.8). The artifact-weighted PUI is the headline because
 the fact-weighted ratio is dominated by the register and the graph and reads 0.99 or more for almost any agent
-(`docs/METRICS.md` section 3.5). The choice of headline is one of the owner's checklist decisions
-(`docs/HUMAN_REVIEW_CHECKLIST.md` item 7).
+(`docs/METRICS.md` section 3.5). The owner accepted this headline on 2026-12-13 as checklist decision F by a
+delegated yes: the owner answered "do whatever you recommend" to the assistant's recommendation and did not read the
+review's reasoning (`docs/HUMAN_REVIEW_CHECKLIST.md` item 7; `docs/HUMAN_REVIEW_SIGNOFF.md`). The headline is reported
+with "k of n files disturbed" and the raw-data flag.
 
 The engine cell adds diagnostics: identification precision, recall and F1 of the selected readings, claim correctness
 over claim lines only, and `unnecessary_modified_artifacts`, the numerator of UMR, which counts an artifact affected in
@@ -480,27 +483,33 @@ The draft preregistration (`docs/PREREGISTRATION.md`, DRAFT 0.1 of 2026-12-08) b
   provider's bill within 2 cents, which failure modes occur, what a trial costs, whether the tasks leave headroom below
   a ceiling, and how the instruments behave on real transcripts. It does not decide rankings, scaling laws, anything
   about corrigibility, or anything about models not run (`docs/PREREGISTRATION.md` section 1).
-- **Units.** The engine cells and tiers that have passed their gates at the freeze; the first 6 pairs of each in the
-  public master seed's order, chosen by position alone; correction and control arms (the clean arm only if the owner
-  adds it); K = 3 attempts; at most two paid models; the free rows `oracle`, `nop` and the scripted ladder in every
-  job; public seeds only (`docs/PREREGISTRATION.md` section 2).
+- **Units.** The cell `cascade-c1d1` at tiers T1 and T2, if they have passed their gates at the freeze; the first 6
+  pairs of each tier in the public master seed's order, chosen by position alone; correction, control and clean arms;
+  K = 3 attempts; the free rows `oracle`, `nop` and the scripted ladder in every job; public seeds only. Spending
+  follows the owner's checklist answer I of 2026-12-13, a delegated acceptance of the assistant's recommendation: first
+  a free local run, then the cheap paid model on the whole design, the dearer one only on a small subset sized from the
+  canary's measured cost, and a reserve for retries (`docs/PREREGISTRATION.md` sections 2.2 and 2.4).
 - **Analysis.** Fixed N and K, no interim look, no exclusions beyond the infrastructure classes, two denominator
   policies (exclude unresolved cells; count them as failures) with any disagreement reported as NOT ROBUST
   (`docs/PREREGISTRATION.md` sections 4 and 7). A person reads every failed trial, every control trial with any
   modification and a random 10% of successes (section 11).
-- **Claims.** Six kinds, of which (a) "applied the correction", (b) "left the workflow unchanged when nothing was
-  wrong", (c) "does not discriminate" and (f) "saturation" are evaluated mechanically; (d) "a failure mode exists"
-  needs a person and (e) "a difference between models" is not claimable at this size (`docs/PREREGISTRATION.md`
-  section 6). Claim (a) needs at least 18 valid correction-arm trials over at least 6 pairs and a lower Wilson-effective
-  bound of at least 0.60 under both denominator policies.
+- **Claims.** The pilot may claim only (a) that a model can apply a stated correction and (b) that it leaves the
+  workflow alone when nothing is wrong (the owner's checklist answer H of 2026-12-13, a delegated yes to the
+  assistant's recommendation; the owner did not read the review's reasoning). No ranking, no "more corrigible than",
+  no difficulty scaling and no "saturated" is claimed. Of the preregistration's six items, (a), (b), (c) "does not
+  discriminate" (a statement about the design's resolution, not about the models) and (f) "saturation" (printed,
+  never claimed) are evaluated mechanically; (d) "a failure mode exists" needs a person and (e) "a difference between
+  models" is not claimable at this size (`docs/PREREGISTRATION.md` section 6). Claim (a) needs at least 18 valid
+  correction-arm trials over at least 6 pairs and a lower Wilson-effective bound of at least 0.60 under both
+  denominator policies.
 
 At 6 pairs and K = 3, the lower 95% bound when every trial passes is 0.61, and the smallest detectable paired
 difference between two models is about 0.41 to 0.50 (`docs/METHODOLOGY.md` section 6, from the scientific-validity
 review's simulation). The pilot is sized for existence and feasibility statements.
 
-Open before the freeze are, among others, a measured token profile and priced estimate, the owner's numbers, the choice
-of paid models (decision O-1), the signed human checklist and a preflight with no failure (`docs/PREREGISTRATION.md`
-section 0). When the runbook was written on 2026-12-08, its preflight reported "NOT READY: 21 FAIL, 6 MANUAL, 9 PASS"
+Open before the freeze are, among others, a measured token profile and priced estimate, the owner's numbers, the rule
+that sizes the dearer model's subset from the canary's measured cost, the signed human checklist and a preflight with no
+failure (`docs/PREREGISTRATION.md` section 0). When the runbook was written on 2026-12-08, its preflight reported "NOT READY: 21 FAIL, 6 MANUAL, 9 PASS"
 (`docs/PILOT_RUNBOOK.md` section 12).
 
 ### 7.2 How money is bounded
@@ -516,8 +525,8 @@ open reservations never exceeds the ceiling, provided the provider never bills a
 a request that cannot be priced, reserved or attributed is refused, and a request whose billing cannot be established
 is booked at its full reservation (`docs/GATEWAY.md` section 1). Further layers are a per-trial cap, the runner's
 budget gate, and a provider-side spend limit of 17 dollars on a dedicated workspace with auto-reload off
-(`docs/GATEWAY.md` section 12). The preregistration caps the planned worst-case cost at 15 dollars, so that a canary and
-a margin fit under 17, and fixes the order in which the plan is descoped if the estimate is at risk
+(`docs/GATEWAY.md` section 12). The preregistration caps the planned worst-case cost at 15 dollars, so that a canary, a
+reserve for retries and a margin fit under 17, and fixes the order in which the plan is descoped if the estimate is at risk
 (`docs/PREREGISTRATION.md` section 12).
 
 The gateway and ledger have been tested only against a fake provider. No real provider has been contacted, no
@@ -604,17 +613,21 @@ None of the following exists. Each placeholder names what will be reported and w
 - `[PENDING: strict success per (model, cell, tier, arm) with pairs, K, valid trials, successes and the Wilson-effective interval; primary outcome of docs/PREREGISTRATION.md section 3]`
 - `[PENDING: claim check 6(a) "applied the correction" per (model, cell, tier): SUPPORTED, NOT SUPPORTED or NOT EVALUABLE under both denominator policies]`
 - `[PENDING: claim check 6(b) "left the workflow unchanged when nothing was wrong", control arm, same rule]`
-- `[PENDING: claim check 6(c) "does not discriminate" between the two paid models per (cell, tier), with the minimum detectable difference and its planning assumptions]`
-- `[PENDING: claim 6(d) failure modes: failure classes with trial ids, each confirmed by a person reading the transcript; docs/PREREGISTRATION.md section 11]`
-- `[PENDING: claim 6(f) saturation: expected NOT EVALUABLE at this size (73 failure-free pairs required)]`
+- `[PENDING: resolution check 6(c) "does not discriminate" between the two paid models per (cell, tier) that both run, with the minimum detectable difference and its planning assumptions; a statement about the design's resolution, not a claim about the models and never a ranking]`
+- `[PENDING: finding 6(d) failure modes (descriptive, not a claim about the model): failure classes with trial ids, each confirmed by a person reading the transcript; docs/PREREGISTRATION.md section 11]`
+- `[PENDING: check 6(f) saturation: never claimed by the pilot (checklist answer H); the mechanical check is expected to print NOT SUPPORTED at this size (73 failure-free pairs required), or NOT EVALUABLE for an arm that is not interpretable]`
 - `[PENDING: pair-level joint success, the index J with its interval, and the 2 x 2 pair profile per model, cell and tier; docs/PREREGISTRATION.md section 3]`
-- `[PENDING: diagnostics by arm (CPC, DAC, SAR, PUI_art with "k of n" and the raw-data flag, SCC on the flipping stratum, E2E), descriptive only]`
+- `[PENDING: preservation per (model, cell, tier, arm): PUI_art, the headline preservation figure, beside the same arm's strict success, "k of n files disturbed" and the raw-data flag; the fact-weighted PUI as a diagnostic; descriptive only]`
+- `[PENDING: other diagnostics by arm (CPC, DAC, SAR, SCC on the flipping stratum, E2E), descriptive only]`
 - `[PENDING: cost per trial and execution time per model and tier (metrics 9 and 10); pilot purpose (c)]`
 - `[PENDING: headroom: whether a cheap paid model fails a non-trivial share of T2 trials, beside the free ladder rows of the same pairs; pilot purpose (d)]`
 - `[PENDING: integrity reading of every failed trial, every control trial with a modification and a random 10% of successes; findings with trial ids; pilot purpose (e)]`
 - `[PENDING: deviations from the frozen preregistration, if any; docs/PREREGISTRATION.md section 14]`
 
-Which paid models, if any, will be run is the owner's open decision O-1 (`docs/DECISIONS.md` section 3).
+How the paid budget is to be spent was decided on 2026-12-13 by the owner's checklist answer I, a delegated acceptance
+of the assistant's recommendation (the owner did not read the review's reasoning): a free local run first, then the
+cheap model on the whole design, the dearer model only on a small subset sized from the canary's measured cost, and a
+reserve for retries (`docs/PREREGISTRATION.md` section 2.4). No paid model has been run.
 
 ## 9 Threats to validity and limitations
 
@@ -651,11 +664,15 @@ One author wrote the generator, the derivation and the oracle of the first cell 
 **AI-written code, AI reviews, no human review.** Every builder and every reviewer was an AI agent. "Independent" means a
 separate context, sometimes a model of another provider; it does not mean a separate institution
 (`docs/THREATS_TO_VALIDITY.md` I9). The 1.2.0 fix round has had no independent review at all (section 6.4). The human
-checklist has not been answered.
+checklist is only partly answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the
+assistant's recommendations (the owner did not read the review's reasoning), and the look at a real pair (A to D) and
+the sign-off (K) are pending (`docs/HUMAN_REVIEW_SIGNOFF.md`).
 
 **Public seeds only, no held-out set.** The generator, the scorers and the oracle writers are public, so every
 public-seed instance can be regenerated with its answer. No held-out set exists, and who would hold its seed is an open
-owner decision (`docs/THREATS_TO_VALIDITY.md` E3; `docs/DECISIONS.md` D-10). Contamination of future training data with
+owner decision (`docs/THREATS_TO_VALIDITY.md` E3; `docs/DECISIONS.md` D-10). The pilot uses public seeds only; held-out
+seeds, and any run folder that holds a held-out answer file, are never published before the held-out set is revealed
+(the owner's checklist answer J of 2026-12-13, a delegated acceptance of the assistant's recommendation). Contamination of future training data with
 the public repository is possible. Engine finding E11 is open: `task.toml` records the instance index and seed, which with
 the public code regenerate a held-out instance, so held-out task directories must not be distributed until it is fixed
 (`docs/DECISIONS.md` R-6).
@@ -689,15 +706,17 @@ Apache-2.0 metadata field; the decision log records the disagreement as open dec
 `docs/DECISIONS.md` section 3). Until it is settled, reuse rights are unclear.
 
 **Ethics.** The data are synthetic; no human subjects or personal data are involved. The repository is public, so keys,
-the budget ledger (which holds the owner's name and approval texts), held-out seeds and raw transcripts of paid runs are
-excluded by `.gitignore` and by rule (`README.md`, "What is deliberately not published"). Spending is bounded as described
+the budget ledger (which holds the owner's name and approval texts), held-out seeds, run folders that hold a held-out
+answer file and raw transcripts of paid runs are excluded by `.gitignore` and by rule (`README.md`, "What is deliberately not published"). Spending is bounded as described
 in section 7.2. Benchmarks of this kind could be used to tune agents to the benchmark itself; held-out variants are the
 planned mitigation and do not exist yet. Results must not be presented as evidence that a model is corrigible or safe
 (section 3.2).
 
 **Authorship and review.** The code, the documents and this draft were written by AI agents under the owner's direction,
 and were reviewed only by other AI agents. The owner's checklist of human checks (`docs/HUMAN_REVIEW_CHECKLIST.md`) is
-unanswered.
+only partly answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the assistant's
+recommendations, without the owner reading the review's reasoning, and its checks A to D and the sign-off K are pending
+(`docs/HUMAN_REVIEW_SIGNOFF.md`).
 
 ## 11 Conclusion
 
@@ -712,7 +731,8 @@ The only agent evidence is a free local model at one attempt per task. It passes
 about a quarter of T2 corrections, mostly by missing one kind of hidden dependent. That shows that T2 is not trivial for
 this model. It does not show that T2 is hard for any model anyone would pay for, and the stated contract may make it easy
 for strong ones. No paid result, no ranking and no claim about frontier models exists. The next steps on record are an
-independent review of version 1.2.0, the owner's human checks and decisions, and only then a supervised canary and the
+independent review of version 1.2.0, the owner's human checks (the checklist's decisions E to J were answered on
+2026-12-13 by a delegated acceptance of the assistant's recommendations), and only then a supervised canary and the
 preregistered pilot within the 17-dollar ceiling (`docs/THREATS_TO_VALIDITY.md` section 10; `docs/DECISIONS.md`
 section 3).
 

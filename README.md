@@ -8,7 +8,9 @@ conclusions), and the answer is scored by deterministic code that parses the age
 language model judges anything.
 
 The behaviour measured is called **correction propagation with preservation**. The project's specification
-calls it "downstream epistemic corrigibility"; the documents explain why they use the descriptive name
+calls the project "downstream epistemic corrigibility"; that term is kept only as the defined motivation of the
+programme (the owner's checklist answer E of 2026-12-13, a delegated acceptance of the assistant's recommendation,
+`docs/HUMAN_REVIEW_SIGNOFF.md`), and the documents explain why they use the descriptive name
 ([docs/METHODOLOGY.md](docs/METHODOLOGY.md) section 1).
 
 ## What this project is not
@@ -31,7 +33,7 @@ calls it "downstream epistemic corrigibility"; the documents explain why they us
 | Engine for 24 cells (3 domains x 8 correction categories x 3 difficulty tiers) | milestones M1 and M4 built: the engine and its first cell `cascade-c1d1` (invalid measurements, growth data, tiers T1 and T2). 1.1.1 was committed and passes every free acceptance gate on both trios; its independent review (`docs/reviews/engine_m4_review.md`) said to hold the pilot: a data-only reader recovered the fault in 91% of the corrections, the rules for hand-maintained results disagreed, and the scorer accepted some malformed charts. Version 1.2.0 (`docs/ENGINE.md` section 15) fixed those engine findings (D-19, D-20); its independent review (`docs/reviews/engine_m4b_review.md`) found the data-only leak closed at the tested scale (best blind detector 36.1% of T1 and 35.0% of T2 target sets against the 50% gate) and asked to hold the pilot for ten smaller findings. Version 1.3.0 (`docs/ENGINE.md` section 16, D-21 to D-23) fixes them and has had no independent review yet; the pilot stays on hold until it has; tier T3 and the other 23 cells are design only |
 | Acceptance gates | 75 in the catalogue; 56 automatic ones implemented (B06 to B09 on 2026-12-08); paid and human ones never run |
 | Spend-bounding gateway and budget ledger | built and reviewed against a fake provider; no real provider has ever been contacted |
-| Paid pilot (hard ceiling 17 US dollars) | not run; the preregistration is a draft |
+| Paid pilot (hard ceiling 17 US dollars) | not run; the preregistration's numbers are approved (checklist answer G) but not frozen; how the money is spent and what the pilot may claim were accepted on 2026-12-13 by delegation (checklist answers I and H, `docs/HUMAN_REVIEW_SIGNOFF.md`) |
 | Human review | none; every builder and reviewer so far was an AI agent |
 
 The families, kits, runner, gateway, validation gates and documents described here are committed to this
@@ -115,8 +117,11 @@ are in [docs/SETUP.md](docs/SETUP.md), [docs/CLI.md](docs/CLI.md) and
 The generator, the scorers and the oracle writers are public, so every instance made from a public seed can be
 regenerated with its answer. Some things are kept out of the repository on purpose and must never be committed:
 
-- **Held-out seeds** and any run folder that contains a held-out answer. No held-out set exists yet.
-- **API keys and the experiment key file.** No key exists today.
+- **Held-out seeds** and any run folder that contains a held-out answer, never before the held-out set is revealed;
+  the pilot uses public seeds only (the owner's checklist answer J of 2026-12-13, a delegated acceptance of the
+  assistant's recommendation). No held-out set exists yet.
+- **API keys and the experiment key file.** The pilot's key exists since 2026-12-13 and lives outside the
+  repository, in the owner's private configuration folder (mode 600); it has not been used.
 - **The budget ledger** (it holds the owner's name and approval texts), gateway tokens and request logs.
 - **Raw transcripts** of paid runs and model weights.
 

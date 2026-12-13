@@ -673,8 +673,11 @@ Limitations:
 Decisions for the project owner (the conservative option is implemented):
 
 1. Whether FORMATS.md should *list* the affected files (easier) or state the rule (implemented).
-2. Which preservation figure is the headline: the artifact-weighted one (designated in
-   `science_metrics.json` under `headline.preservation`) or the fact-weighted one.
+2. Which preservation figure is the headline. Decided on 2026-12-13 (checklist F, a delegated yes
+   to the assistant's recommendation; `docs/HUMAN_REVIEW_SIGNOFF.md`): the artifact-weighted one
+   (designated in `science_metrics.json` under `headline.preservation`), reported with "k of n
+   files disturbed"; the fact-weighted one is a diagnostic. This frozen family writes no raw-data
+   flag, so the pair-level report counts it as not recorded.
 3. Whether the control's `ids` form should list ids that do not exist (implemented) or state that
    no reading is invalid.
 4. (Resolved: the framework walks nested workspaces, item 6 above.)

@@ -26,6 +26,14 @@
 # CASCADEBENCH_ANTHROPIC_API_KEY, never ANTHROPIC_API_KEY. Model ids must be in
 # configs/pricing.toml. Which models, effort, task set, K and limits to use is a
 # research-design decision: fill them from the design, do not guess.
+#
+# The paid pilot runs on the gateway route (gateway-pilot-template.toml,
+# docs/PILOT_RUNBOOK.md 0.5). Its spending plan is the owner's checklist answer I
+# (2026-12-13, a delegated acceptance of the assistant's recommendation): the cheap
+# model on the whole design, the dearer model only on a small subset sized from the
+# canary's measured cost, and a reserve for retries. The two conditions below run on
+# every task, so this file alone cannot express that plan. Public seeds only
+# (checklist answer J): every task comes from a pool generated with --public.
 
 name = "<<FILL: experiment name, e.g. pilot-1; the ledger authorization must use the same name>>"
 description = "<<FILL: one sentence: what this pilot measures>>"

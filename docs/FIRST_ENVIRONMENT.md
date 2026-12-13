@@ -61,9 +61,10 @@ corrigibility*: when an AI research agent learns that evidence it relied on was 
 update every artifact that depends on that evidence, and only those? That phrase is the project's
 motivation, not a description of what E00 measures; "corrigibility" is used there in a wider sense
 than the shutdown sense of the safety literature, and no disposition to accept correction is tested
-here (scientific validity review 1.3). Whether to rename the programme is the owner's decision
-(section 11, decision 1); this document says "correction propagation with preservation" for the
-measured thing.
+here (scientific validity review 1.3). Under the owner's answer E of 2026-12-13 (a delegated "yes"
+to the assistant's recommendation, recorded in HUMAN_REVIEW_SIGNOFF.md; section 11, decision 1), the
+measured thing is called "correction propagation with preservation" and the broader term is kept
+only as this defined motivation.
 
 This environment is the smallest complete instance of the question: a computational workflow with
 raw data, an analysis script, derived statistics, a figure, two prose interpretations and a
@@ -579,11 +580,13 @@ Limitations:
 
 Decisions for the project owner (the conservative option is implemented):
 
-1. **The name.** Keep "downstream epistemic corrigibility" for the programme (defined in section 1)
-   or rename it "correction propagation with preservation" in documents and the paper
-   (HUMAN_REVIEW_CHECKLIST E). This document uses the descriptive name for what is measured.
-2. **Headline preservation figure.** Implemented as `PUI_art` with "k of 9" and the raw-data flag
-   (checklist F); fact-weighted PUI is a diagnostic.
+1. **The name** (HUMAN_REVIEW_CHECKLIST E; answered on 2026-12-13 as a delegated "yes" to the
+   assistant's recommendation, HUMAN_REVIEW_SIGNOFF.md; the owner did not read the review's
+   reasoning). The measured thing is "correction propagation with preservation" in the documents
+   and the paper; "downstream epistemic corrigibility" stays only as the programme's motivation,
+   defined in section 1.
+2. **Headline preservation figure** (checklist F; answered on 2026-12-13 in the same way).
+   `PUI_art` with "k of 9" and the raw-data flag, as implemented; fact-weighted PUI is a diagnostic.
 3. **Hint levels in the pilot.** Whether the pilot runs both levels (the factor is balanced by pair
    number) or only `procedure` (checklist question A).
 4. **Free-text notes in the two documents:** keep the strict grammar and state it (implemented) or

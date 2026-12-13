@@ -1,0 +1,66 @@
+# Plumbing shakedown of the whole pilot pipeline on tier T1 of `cascade-c1d1` with the LOCAL model
+# (free, a proxy, NOT a result): six T1 pairs, three arms each, K = 3, `preregistered = true` so that
+# the runner marks every instance used before the first batch (docs/RUNNER.md 7.6), analysed with
+# `cb analyze --prereg configs/prereg/pilot-v1.toml`.  Local and API results are never pooled.
+#
+#   scripts/local_llm/relay.sh start        # only if it is not running: the relay is SHARED with other agents
+#   python .scratch/orch/make_shakedown.py  # writes .scratch/shakedown (the pool) and this file
+#   cb run configs/experiments/local-shakedown-t1.toml --concurrency 1
+#   cb analyze jobs/local-shakedown-t1 --prereg configs/prereg/pilot-v1.toml
+#
+# Never stop the relay or unload the model: other sessions use them at the same time.  Paths are
+# relative to this file; the pool is git-ignored (the names change with the version of the family).
+
+name = "local-shakedown-t1"
+description = "Plumbing shakedown: cascade-c1d1 tier T1, six pairs, three arms, local Qwen under Terminus-2, K = 3, preregistered flag on."
+preregistered = true
+tasks = [
+  "../../.scratch/shakedown/tasks/c1d1-0-44ab3592",
+  "../../.scratch/shakedown/tasks/c1d1-1-44ab3592",
+  "../../.scratch/shakedown/tasks/c1d1-10-5f4e5f97",
+  "../../.scratch/shakedown/tasks/c1d1-11-5f4e5f97",
+  "../../.scratch/shakedown/tasks/c1d1-18-52f49148",
+  "../../.scratch/shakedown/tasks/c1d1-19-52f49148",
+  "../../.scratch/shakedown/tasks/c1d1-2-44ab3592",
+  "../../.scratch/shakedown/tasks/c1d1-20-52f49148",
+  "../../.scratch/shakedown/tasks/c1d1-27-3e3dfaea",
+  "../../.scratch/shakedown/tasks/c1d1-28-3e3dfaea",
+  "../../.scratch/shakedown/tasks/c1d1-29-3e3dfaea",
+  "../../.scratch/shakedown/tasks/c1d1-36-defd7e49",
+  "../../.scratch/shakedown/tasks/c1d1-37-defd7e49",
+  "../../.scratch/shakedown/tasks/c1d1-38-defd7e49",
+  "../../.scratch/shakedown/tasks/c1d1-45-41e6188b",
+  "../../.scratch/shakedown/tasks/c1d1-46-41e6188b",
+  "../../.scratch/shakedown/tasks/c1d1-47-41e6188b",
+  "../../.scratch/shakedown/tasks/c1d1-9-5f4e5f97",
+]
+attempts = 3
+batch_size = 1
+
+[retry]
+max_attempts = 3
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+backoff = "exponential"
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_name = "CB_LOCAL_DUMMY"
+api_key_value = "dummy"
+kwargs = { max_turns = "30" }
+
+[conditions.sampling]
+temperature = 1.0
+max_tokens = 8192
+seed = "unseeded"
+
+[conditions.model_info]
+max_input_tokens = 57344
+max_output_tokens = 8192

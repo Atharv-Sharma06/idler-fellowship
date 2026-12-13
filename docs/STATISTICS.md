@@ -144,7 +144,7 @@ functions above and adds no estimator. Which interval is used where:
 | pair-level joint success | none (descriptive) | - |
 | clean arm, per condition: instances, attempts, passes | none (counts only, never compared) | - |
 | Youden-type index J = mean(c) + mean(k) - 1 | t interval on the per-pair values c + k - 1, exact two-sided sign-flip test (Monte Carlo above 40 non-zero values), flagged degenerate when all values are equal | `paired_diff_ci`, `sign_flip_pvalue` |
-| difference between two conditions on their shared pairs (claim c) | t interval of the per-pair differences, flagged degenerate; compared with the minimum detectable difference of the design | `paired_diff_ci`, `se_diff_paired`, `mde_from_se` |
+| difference between two conditions on their shared pairs (check c: the design's resolution, not a claim of the pilot) | t interval of the per-pair differences, flagged degenerate; compared with the minimum detectable difference of the design | `paired_diff_ci`, `se_diff_paired`, `mde_from_se` |
 | any bootstrap | not computed (P9: not below about 20 pairs; none is offered) | - |
 
 Two denominator policies are always computed, **per cell** and with the names of the
