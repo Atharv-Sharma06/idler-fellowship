@@ -6,8 +6,9 @@ section: `docs/reviews/scientific_validity_review.md` ("rev"). The environment i
 `cascade-c1d1` (invalid measurements in a growth experiment; tiers T1 and T2, `docs/ENGINE.md`). A **pair** is a
 correction task, its **control** (same data, a review that names readings this experiment never used, so nothing
 may change) and a **clean** instance (a review that found nothing); each is an **arm**. **Do-nothing** is an agent
-that changes nothing. Nobody has done this check yet; until you do, every statement that the tasks are clear and
-fair is the builders' opinion and was reviewed only by AI agents.
+that changes nothing. On 2026-12-14 the owner did items 1 to 3 by hand and delegated items 4 and
+5 and every verdict to the assistant (`docs/HUMAN_REVIEW_SIGNOFF.md`); until a person does items 4 and 5, the
+statement that the T2 contract and the clean instance are fair is the builders' opinion, reviewed only by AI agents.
 
 ```bash
 cd ~/projects/CascadeBench && source scripts/env.sh                      # in a WSL terminal

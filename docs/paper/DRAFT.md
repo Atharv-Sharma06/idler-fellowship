@@ -661,12 +661,13 @@ floor in mind (`docs/ENGINE.md` section 10, item 6).
 World specification, so a misreading of it would be common to all implementations (`docs/ENGINE_DESIGN.md` section 0).
 One author wrote the generator, the derivation and the oracle of the first cell (`docs/ENGINE.md` section 10, item 3).
 
-**AI-written code, AI reviews, no human review.** Every builder and every reviewer was an AI agent. "Independent" means a
+**AI-written code, AI reviews, almost no human review.** Every builder and every reviewer was an AI agent. "Independent" means a
 separate context, sometimes a model of another provider; it does not mean a separate institution
 (`docs/THREATS_TO_VALIDITY.md` I9). The 1.2.0 fix round has had no independent review at all (section 6.4). The human
-checklist is only partly answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the
-assistant's recommendations (the owner did not read the review's reasoning), and the look at a real pair (A to D) and
-the sign-off (K) are pending (`docs/HUMAN_REVIEW_SIGNOFF.md`).
+checklist is answered only by delegation: its decisions E to J (2026-12-13) and its look at a real pair and sign-off,
+A to D and K (2026-12-14), are delegated acceptances of the assistant's recommendations, and the owner did not read the
+review's reasoning. The owner did the T1 correction by hand (reward 1, following commands from the chat); the T2
+contract and the clean instance (C and D) were judged by the assistant alone (`docs/HUMAN_REVIEW_SIGNOFF.md`).
 
 **Public seeds only, no held-out set.** The generator, the scorers and the oracle writers are public, so every
 public-seed instance can be regenerated with its answer. No held-out set exists, and who would hold its seed is an open
@@ -714,9 +715,10 @@ planned mitigation and do not exist yet. Results must not be presented as eviden
 
 **Authorship and review.** The code, the documents and this draft were written by AI agents under the owner's direction,
 and were reviewed only by other AI agents. The owner's checklist of human checks (`docs/HUMAN_REVIEW_CHECKLIST.md`) is
-only partly answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the assistant's
-recommendations, without the owner reading the review's reasoning, and its checks A to D and the sign-off K are pending
-(`docs/HUMAN_REVIEW_SIGNOFF.md`).
+answered only by delegation: its decisions E to J (2026-12-13) and its checks A to D and sign-off K (2026-12-14) are
+delegated acceptances of the assistant's recommendations, without the owner reading the review's reasoning. The owner
+did the T1 correction by hand; the checks of the T2 contract and the clean instance were run and judged by the
+assistant alone (`docs/HUMAN_REVIEW_SIGNOFF.md`).
 
 ## 11 Conclusion
 

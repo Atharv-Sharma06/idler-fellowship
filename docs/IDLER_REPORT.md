@@ -181,10 +181,12 @@ Runs with the free local model cost nothing in API fees (`docs/METHODOLOGY.md` s
   correction and that it leaves the workflow alone when nothing is wrong; no ranking, no "more corrigible than", no
   difficulty scaling and no "saturated" (checklist answer H, a delegated yes of 2026-12-13 to the assistant's
   recommendation; `docs/HUMAN_REVIEW_SIGNOFF.md`).
-- **Any human check.** The owner's checklist (about 105 minutes, rewritten on 2026-12-13 for this cell) is only partly
-  answered: its decisions E to J were answered on 2026-12-13 by a delegated acceptance of the assistant's
-  recommendations (the owner did not read the review's reasoning), and the look at a real pair (A to D) and the sign-off
-  (K) are pending (`docs/HUMAN_REVIEW_SIGNOFF.md`). The six human gates have never run (gate catalogue).
+- **An unaided human check.** The owner's checklist (about 105 minutes, rewritten on 2026-12-13 for this cell) is
+  answered only by delegation: its decisions E to J (2026-12-13) and the look at a real pair and the sign-off, A to D
+  and K (2026-12-14), are delegated yes answers to the assistant's recommendations, and the owner did not read the
+  review's reasoning. The owner ran items 1 to 3 by hand (the T1 correction to reward 1, following commands from the
+  chat); items 4 and 5, the T2 contract and the clean instance, were run and judged by the assistant alone
+  (`docs/HUMAN_REVIEW_SIGNOFF.md`). The six human gates have never run (gate catalogue).
 - **An independent review of version 1.2.0.** The engine document says the redesign is exactly the kind of claim a second
   reader should try to break (`docs/ENGINE.md` section 12.7, item 1).
 - **The other 23 cells.** They are design only (`README.md`, status table). The specification's target of 24 environments
@@ -238,8 +240,8 @@ The rest of D-10 (who holds a secret master seed, a private catalogue, the revea
 
 A suggested order, taken from `docs/THREATS_TO_VALIDITY.md` section 10 and `docs/ENGINE.md` section 12.7 (a judgement of
 the documents' authors, not a plan the owner has approved): first an independent review of version 1.2.0; then the
-owner's look at a real pair (checklist A to D; its decisions E to J, which settle O-1, O-3 and O-4, were answered on
-2026-12-13 by delegation); then a free local dress rehearsal for the token profile; and only then,
+owner's look at a real pair (checklist A to D, answered on 2026-12-14 by delegation after the owner ran items 1 to 3;
+its decisions E to J, which settle O-1, O-3 and O-4, were answered on 2026-12-13 by delegation); then a free local dress rehearsal for the token profile; and only then,
 if the preflight passes and the calendar allows, the supervised canary and the pilot within 17 dollars.
 
 ## 9. What can be said today

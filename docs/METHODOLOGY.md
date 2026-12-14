@@ -433,13 +433,15 @@ section 3.4 above.
 
 ### 8.3 Human checks
 
-No human check has been done. The owner's list ([HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md), about
+No unaided human check has been done. The owner's list ([HUMAN_REVIEW_CHECKLIST.md](HUMAN_REVIEW_CHECKLIST.md), about
 100 minutes) asks for a hand run of one task and for decisions on the construct name, the headline preservation
 figure, the preregistered numbers, what the pilot may claim, how to spend the 17 dollars and the held-out data.
 On 2026-12-13 the owner answered those decisions (E to J) with "do whatever you recommend"; they are recorded as
 delegated yes answers to the assistant's recommendations, and the owner did not read the review's reasoning
-([HUMAN_REVIEW_SIGNOFF.md](HUMAN_REVIEW_SIGNOFF.md)). The look at a real pair (A to D) and the sign-off (K) are
-pending. Gates T14, B01, B03, B11, B12 and R08 are human gates.
+([HUMAN_REVIEW_SIGNOFF.md](HUMAN_REVIEW_SIGNOFF.md)). On 2026-12-14 the owner ran the do-nothing block and did the
+T1 correction by hand (reward 1, following commands from the chat), then delegated the rest: the look at a real pair
+(A to D) and the sign-off (K) are recorded as delegated yes answers, and C and D (the T2 contract and the clean
+instance) rest on the assistant's reading alone. Gates T14, B01, B03, B11, B12 and R08 are human gates.
 
 Status: gates **built**; scorers **reviewed** by AI agents; human validation **not done**. Detail:
 [VALIDATION.md](VALIDATION.md), [reviews/](reviews/).
