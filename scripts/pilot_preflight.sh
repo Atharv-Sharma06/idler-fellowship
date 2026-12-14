@@ -59,8 +59,8 @@
 #                                  docker-compose.yaml) and whether they are all the same. Exit 1 if not.
 #   --make-freeze-message          a different mode: print the text of the annotated tag that freezes the
 #                                  preregistration (docs/PILOT_RUNBOOK.md 0.11): the hashes of the files,
-#                                  the tasks, the scorers, the family files (--family NAME, default
-#                                  fertilizer) and the spec. Use it with  git tag -a TAG -F FILE.
+#                                  the tasks, the scorers, the family files (--family NAME or slug, default
+#                                  cascade-c1d1, the pilot cell) and the spec. Use it with  git tag -a TAG -F FILE.
 #   -h, --help
 #
 # Exit status: 0 no FAIL; 1 at least one FAIL; 2 a usage error.
@@ -379,7 +379,7 @@ rel() { python -I -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv
 
 # ---------------------------------------------------------------- freeze message mode
 if [ "$MAKE_FREEZE" -eq 1 ]; then
-  [ "${#FAMILIES[@]}" -gt 0 ] || FAMILIES=(fertilizer)
+  [ "${#FAMILIES[@]}" -gt 0 ] || FAMILIES=(cascade-c1d1)
   [ -f "$SPEC" ] || { echo "freeze: no spec $SPEC (--spec)" >&2; exit 2; }
   have_py || { echo "freeze: cascadebench is not importable (source scripts/env.sh)" >&2; exit 2; }
   finfo="$(py_info spec "$SPEC")"
@@ -408,13 +408,21 @@ if [ "$MAKE_FREEZE" -eq 1 ]; then
       esac
     done
     for fam in "${FAMILIES[@]}"; do
-      found=0
-      for f in "src/cascadebench/generate/families/$fam.py" "src/cascadebench/generate/families/${fam}_core.py"; do
-        [ -f "$f" ] && { fileline family "$f"; found=1; }
-      done
-      [ "$found" -eq 1 ] || { echo "freeze: no family module for '$fam'" >&2; bad=1; }
-      ver="$(cb generate families 2>/dev/null | awk -v n="$fam" '$1 == n {print $2}')"
-      [ -n "$ver" ] && echo "value family $fam $ver" || { echo "freeze: cb generate families does not list '$fam'" >&2; bad=1; }
+      # the family's own list of source files (the one its manifest hashes): for an engine cell such
+      # as cascade-c1d1 that is the cell, the engine, the scenario and the correction modules
+      famfiles="$(python -I -c 'import sys
+from cascadebench.generate.family import get_family
+family = get_family(sys.argv[1])
+print("version", family.name, family.version)
+for path in family.source_files():
+    print("file", path)' "$fam" 2>/dev/null)"
+      if [ -z "$famfiles" ]; then echo "freeze: no family '$fam' (cb generate families lists them)" >&2; bad=1; continue; fi
+      while read -r kind a b; do
+        case "$kind" in
+          file) fileline family "$a" ;;
+          version) echo "value family $a $b" ;;
+        esac
+      done <<<"$famfiles"
     done
     for t in $ftasks; do
       [ -d "$t" ] || { echo "freeze: task directory $t does not exist" >&2; bad=1; continue; }

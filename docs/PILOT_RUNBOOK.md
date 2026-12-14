@@ -246,7 +246,7 @@ an **annotated git tag**, made after a commit that contains them. Do:
 ```bash
 git add configs/prereg/pilot-v1.toml docs/PREREGISTRATION.md docs/HUMAN_REVIEW_SIGNOFF.md configs/experiments/pilot-1.toml configs/gateway/pilot-1*.toml configs/pricing.toml
 git commit -m "Freeze the pilot-1 design"          # (plus any family files that changed)
-scripts/pilot_preflight.sh --make-freeze-message --experiment pilot-1 --family fertilizer --extra design=docs/PREREGISTRATION.md > .scratch/pilot/freeze-message.txt
+scripts/pilot_preflight.sh --make-freeze-message --experiment pilot-1 --family cascade-c1d1 --extra design=docs/PREREGISTRATION.md > .scratch/pilot/freeze-message.txt
 git tag -a prereg-pilot-1 -F .scratch/pilot/freeze-message.txt
 git show prereg-pilot-1 --stat | head -30
 python -I -c 'from cascadebench.cli.prereg import load_prereg; print(load_prereg("configs/prereg/pilot-v1.toml").sha256)'     # the hash cb analyze will print
@@ -268,6 +268,9 @@ tree task .scratch/fertilizer-dev/tasks/fertilizer-0-d66a8cec digest:54ac8e88848
 value spec_hash 75b1b057b3234e4508bf79808d97d61a672c2e37ef3265c4ba6ba37aa878e5ad
 value commit 2b5d6315983ca35e40c539ced24135ed570f55ff
 ```
+That rehearsal used the anchor family. Since the pilot cell became `cascade-c1d1`, the freeze takes the family's own list of source files
+(the list its manifest hashes): `--family cascade-c1d1`, the default, gives `value family cascade-c1d1 1.4.0` and one `file family` line for each of
+its 23 modules (the cell, the engine, the scenario, the correction and the shared kit); a name or slug that no family has is an error.
 The command exits non-zero (and says which file) if anything is missing. The **verification command** is the preflight itself:
 `scripts/pilot_preflight.sh --stage design ...` must show `prereg.schema` (the strict schema loads; its hash, K and thresholds are printed),
 `prereg.file`, `prereg.freeze` and `prereg.hashes` as `PASS` (`14 recorded hash(es) match the working tree and the spec hash`; a malformed
