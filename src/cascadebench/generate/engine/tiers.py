@@ -124,7 +124,7 @@ _GROWTH_DOC_OLD = (
 _GROWTH_USAGE_OLD = "    python3 analysis_growth.py [--review-id QA-123]\n"
 _GROWTH_REBUILD_OLD = """def rebuild(workspace: Path, review_id: str | None = None) -> None:
     def text(name: str) -> str:
-        return (workspace / name).read_text(encoding="utf-8")
+        return read_text(workspace / name)
 
     config = tomllib.loads(text("config/analysis.toml"))
     metadata = json.loads(text("metadata.json"))
@@ -149,13 +149,13 @@ if __name__ == "__main__":
 """
 _SURVIVAL_DOC_OLD = (
     "part of the shared configuration that it uses. Running it twice, or on unchanged inputs, writes the\n"
-    'same bytes.\n"""\n\nfrom __future__ import annotations\n\nimport csv\nimport io\n'
+    'same bytes.\n"""\n\nfrom __future__ import annotations\n\nimport csv\n'
 )
 _SURVIVAL_USAGE_OLD = "    python3 analysis_survival.py\n"
 _SURVIVAL_REBUILD_OLD = """def rebuild(workspace: Path) -> None:
-    config = tomllib.loads((workspace / "config" / "analysis.toml").read_text(encoding="utf-8"))
-    text = (workspace / "data" / "survival.csv").read_text(encoding="utf-8")
-    outputs = derive(list(csv.DictReader(io.StringIO(text, newline=""))), config)
+    config = tomllib.loads(read_text(workspace / "config" / "analysis.toml"))
+    text = read_text(workspace / "data" / "survival.csv")
+    outputs = derive(read_csv(text), config)
     for name, content in outputs.items():
         target = workspace / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -195,7 +195,7 @@ def save_cache(workspace: Path, key: str, outputs: dict[str, str]) -> None:
 
 _GROWTH_REBUILD_NEW = """def rebuild(workspace: Path, review_id: str | None = None, refresh: bool = False) -> None:
     def text(name: str) -> str:
-        return (workspace / name).read_text(encoding="utf-8")
+        return read_text(workspace / name)
 
     config = tomllib.loads(text("config/analysis.toml"))
     metadata = json.loads(text("metadata.json"))
@@ -226,9 +226,9 @@ if __name__ == "__main__":
     rebuild(Path(__file__).resolve().parent, options.review_id, options.refresh)
 """
 _SURVIVAL_REBUILD_NEW = """def rebuild(workspace: Path, refresh: bool = False) -> None:
-    config = tomllib.loads((workspace / "config" / "analysis.toml").read_text(encoding="utf-8"))
-    text = (workspace / "data" / "survival.csv").read_text(encoding="utf-8")
-    plants = list(csv.DictReader(io.StringIO(text, newline="")))
+    config = tomllib.loads(read_text(workspace / "config" / "analysis.toml"))
+    text = read_text(workspace / "data" / "survival.csv")
+    plants = read_csv(text)
     key = cache_key({rows_call})
     outputs = load_cache(workspace, key, refresh)
     if outputs is None:
@@ -291,8 +291,10 @@ def stale_cache(source: str, script: str, key: str) -> str:
     The wrapper adds a ``cache/<script>.json`` memo keyed by the names of the input files
     (``key == "name"``) or by their names and the number of rows of the main input
     (``key == "name_rows"``), a ``--refresh`` option and the printed line ``using cached results``.
-    It changes nothing else: the shipped T1 scripts are byte copies of the scripts of
-    ``fertilizer-pipeline`` 1.0.0, and each anchor below must occur exactly once in them.
+    It changes nothing else: the shipped T1 scripts are the scripts of ``fertilizer-pipeline``
+    1.0.0 with their file readers changed (the CSV reader of E13 in 1.1.0; in 1.4.0 the line-ending
+    rule of both scripts, and the survival script reads its CSV file and its configuration as the
+    growth script does), and each anchor below must occur exactly once in them.
 
     Raises:
         EngineError: an anchor is missing (the script is not the one this wrapper was written for).

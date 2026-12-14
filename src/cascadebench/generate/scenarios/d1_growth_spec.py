@@ -179,6 +179,20 @@ TOLERANCES: Final[dict[str, dict[str, str]]] = {
         "applies_to": "stroke-width of a line of the figure",
         "rule": "R4",
     },
+    "stroke_width_min": {
+        "value": "1",
+        "kind": "lower bound, inclusive",
+        "applies_to": "effective stroke-width of a line of the figure (its own, an inherited one, or "
+        "1 when there is none): at the smallest viewport scale it is drawn half a pixel wide",
+        "rule": "R4",
+    },
+    "group_depth_max": {
+        "value": "32",
+        "kind": "upper bound, inclusive",
+        "applies_to": "number of g elements that enclose one element of the figure (the nesting of "
+        "groups); renderers stop drawing a figure nested much deeper",
+        "rule": "R4",
+    },
     "font_size_min": {
         "value": "8",
         "kind": "lower bound, inclusive",
@@ -814,6 +828,9 @@ Y_LABEL_BOX: Final = (
     float(TOLERANCES["axis_title_y_max"]["value"]),
 )
 MAX_STROKE_WIDTH: Final = float(TOLERANCES["stroke_width_max"]["value"])
+#: The effective ``stroke-width`` of a line (its own, an inherited one, 1 when there is none) is at
+#: least this (M4c-01): at the smallest viewport scale it is still half a pixel wide.
+STROKE_WIDTH_MIN: Final = float(TOLERANCES["stroke_width_min"]["value"])
 #: The visibility rule of R4: a text is drawn inside the view box.  Its width is ``TEXT_ADVANCE`` times
 #: its font-size (``FONT_SIZE_DEFAULT`` when it has none, at least ``FONT_SIZE_MIN``) for each of its
 #: characters; the root's own width and height, when it has them, are at least ``FIGURE_MIN``.
@@ -824,11 +841,23 @@ FIGURE_MIN: Final = (
     float(TOLERANCES["figure_width_min"]["value"]),
     float(TOLERANCES["figure_height_min"]["value"]),
 )
+#: The smallest scale at which a figure is drawn: the least width and height of the ``svg`` element
+#: over those of its view box (a figure with no width and height of its own is drawn at scale 1).
+VIEWPORT_SCALE_MIN: Final = min(FIGURE_MIN[0] / VIEW_BOX[2], FIGURE_MIN[1] / VIEW_BOX[3])
 #: The presentation attributes that an element inherits from the nearest ``g`` or ``svg`` that has
 #: them (SVG): the stroke of a line, the size and the anchor of a text.
 INHERITED_LINE: Final = ("stroke", "stroke-width")
 INHERITED_TEXT: Final = ("font-size", "text-anchor")
 TEXT_ANCHORS: Final = ("start", "middle", "end")
+#: The values of ``dominant-baseline`` that keep a text on its ``y``, as the rectangle of R4 assumes
+#: (the glyphs above ``y``); ``hanging`` and the like draw them below it (the check of 1.4.0, FIG-3).
+DOMINANT_BASELINES: Final = ("auto", "alphabetic")
+#: At most this many ``g`` elements enclose one element of the figure (R4): librsvg stops drawing at
+#: 49 nested groups and cannot load 256, so a figure that is scored is one that is drawn (FIG-4).
+MAX_GROUP_DEPTH: Final = int(TOLERANCES["group_depth_max"]["value"])
+#: XML's white space, the only characters that may surround a number, a colour or a keyword of the
+#: figure (R3, R4): a non-breaking space or any other character makes it no number and no colour.
+XML_SPACE: Final = " \t\r\n"
 SVG_ELEMENTS: Final = ("svg", "title", "desc", "g", "line", "text", "rect")
 SVG_ATTRIBUTES: Final = (
     "aria-label",
@@ -882,7 +911,11 @@ def header_text(columns: tuple[tuple[str, str], ...]) -> str:
 def figure_paragraph() -> str:
     """The bullet of FORMATS.md R4 that describes ``figures/growth.svg``, from the schema constants."""
     return (
-        f"* `{FIGURE_PATH}`: an SVG document with the view box `0 0 500 300`. Allowed elements: "
+        f"* `{FIGURE_PATH}`: an SVG document with the view box `0 0 500 300` (the `viewBox` "
+        "attribute is a list of four numbers of R3, separated by white space or by one comma that "
+        "white space may surround; a repeated, a leading or a trailing comma makes it no list; its "
+        "numbers are compared as numbers, so `0,0,500,300` is this view box and `0,,0,,500,,300` "
+        "is not). Allowed elements: "
         f"{_codes(SVG_ELEMENTS)}. Allowed attributes: {_codes(SVG_ATTRIBUTES)}. The root carries "
         'the SVG namespace (`xmlns="http://www.w3.org/2000/svg"`). No DOCTYPE or entity '
         f"declaration. The figure holds: the title `{TITLE}`, the axis title `{Y_LABEL}`, the two "
@@ -901,11 +934,22 @@ def figure_paragraph() -> str:
         "three bars, three error bars and three treatment labels (a `desc`, a `g` and any "
         "attribute of the list above are free; `data-role` is `errorbar` on an error bar, may be `axis` "
         "on an axis and appears nowhere else). A visible colour is `#rgb`, `#rrggbb` or one of "
-        f"{_codes(COLOUR_NAMES)}; {_codes(INVISIBLE_PAINTS)}, `rgb(...)`, eight-digit hex and every "
-        "other name are refused. On every element where they appear, `fill` and `stroke` must be "
-        "visible colours, `width`, `height` and `font-size` must be greater than 0, and "
-        f"`stroke-width` must be greater than 0 and at most {MAX_STROKE_WIDTH:g}; nothing is "
-        "nested except in `svg` and `g`. The axis endpoints are accepted within the geometry "
+        f"{_codes(COLOUR_NAMES)}, in upper or lower case, with nothing around it but spaces, tabs "
+        f"and line breaks; {_codes(INVISIBLE_PAINTS)}, `rgb(...)`, eight-digit hex, every other "
+        "name and every value with any other character (a non-breaking space, a letter outside "
+        "ASCII) are refused. Every number of an attribute of the figure (`x`, `y`, `x1`, `y1`, "
+        "`x2`, `y2`, `width`, `height`, `font-size`, `stroke-width`, `data-mean-mm`, `data-lower`, "
+        "`data-upper` and the four of the `viewBox`) is a plain number of R3, without a unit: "
+        "`16px` is no number, and neither is `500.` or a number with a non-breaking space around "
+        "it. On every element where they appear, `fill` and `stroke` must be visible colours, "
+        "`width`, `height` and `font-size` must be greater than 0, `stroke-width` must be greater "
+        f"than 0 and at most {MAX_STROKE_WIDTH:g}, and `dominant-baseline` must be "
+        f"{' or '.join(f'`{b}`' for b in DOMINANT_BASELINES)}, which keep a text on its `y` as "
+        "the rectangle of the visibility rule below assumes (`hanging` and every other value are "
+        "refused); nothing is nested except in `svg` and `g`, and groups nest at most "
+        f"{MAX_GROUP_DEPTH} deep: no element is inside more than {MAX_GROUP_DEPTH} `g` elements "
+        "(a renderer stops drawing a figure nested much deeper). The axis endpoints are accepted "
+        "within the geometry "
         "tolerance of R3. Placement of text, as written and as accepted: a tick label is written "
         "at `y = 244 - 2 * value` and is accepted when "
         f"`{TEXT_MIN:g} <= x <= {TICK_X_MAX:g}` and `abs(y - (240 - 2 * value)) <= "
@@ -918,6 +962,15 @@ def figure_paragraph() -> str:
         "`stroke`, `stroke-width`, `font-size` or `text-anchor` has the one of its nearest enclosing "
         "`g` (or of the `svg`) that gives it, so that a `line` whose enclosing `g` has the stroke is "
         "drawn with that stroke, which must be a visible colour as above. "
+        "A line must be drawn: the effective `stroke-width` of every `line` (its own, else that of "
+        "its nearest enclosing `g` or of the `svg`, else 1) is at least "
+        f"{STROKE_WIDTH_MIN:g} and at most {MAX_STROKE_WIDTH:g}. The figure is drawn at the "
+        "scale of the `svg` element's `width` and `height` over the view box, at least "
+        f"{VIEWPORT_SCALE_MIN:g} (1 when it has none); at the smallest viewport scale "
+        f"{VIEWPORT_SCALE_MIN:g} a line of `stroke-width` {STROKE_WIDTH_MIN:g} is "
+        f"{STROKE_WIDTH_MIN * VIEWPORT_SCALE_MIN:g} pixels wide and a text of `font-size` "
+        f"{FONT_SIZE_MIN:g} {FONT_SIZE_MIN * VIEWPORT_SCALE_MIN:g} pixels high, and every distance "
+        "of the rules below keeps its ratio at every scale. "
         "Visibility: every text is drawn inside the view box. Its `font-size` (the effective one, "
         f"{FONT_SIZE_DEFAULT:g} when there is none) is at least {FONT_SIZE_MIN:g}, its `text-anchor` "
         f"is {_codes(TEXT_ANCHORS)} (`start` when there is none) and its width is {TEXT_ADVANCE:g} "
@@ -930,7 +983,13 @@ def figure_paragraph() -> str:
         f"below {FONT_SIZE_DEFAULT:g} needs a `font-size` no larger than `y`). When the `svg` "
         f"element has a `width` and a `height` of its own they are at least {FIGURE_MIN[0]:g} and "
         f"{FIGURE_MIN[1]:g}. A tick label, a treatment label or the axis title that the schema "
-        "would place outside the view box, or draw too small to read, is refused."
+        "would place outside the view box, or draw too small to read, is refused. "
+        "No two texts overlap: a text occupies the rectangle that spans horizontally from the left "
+        "to the right end given above and vertically from `y - font-size` to `y`, and two "
+        "rectangles that share an area fail the figure, for every pair of texts (the axis title, "
+        "the tick labels and the treatment labels alike). A shared edge is no overlap, and "
+        f"neither is an overlap smaller than {TOLERANCE_SLACK:g}, the margin of R3 for binary "
+        "floating-point rounding."
     )
 
 
@@ -948,8 +1007,10 @@ def format_sections(f: model.Factors) -> dict[str, model.Section]:
         "Numbers in tables and claim lines are ASCII: an optional sign, digits and at most one "
         "decimal point that has digits after it (`.5` and `30.5` are numbers, `30.` is not), "
         "without exponent, separator or underscore; the integers of a claim line have no sign. "
-        "Numbers in JSON follow the JSON grammar (an exponent is allowed); SVG attributes may "
-        "also use an exponent."
+        "Numbers in JSON follow the JSON grammar (an exponent is allowed). A number in an "
+        "attribute of the figure (R4) is written as in tables and may also have an exponent "
+        "(`5e2`, `1E-3`); it has no unit, and only spaces, tabs and line breaks may surround it "
+        "(`500.`, `16px` and a number with a non-breaking space around it are no numbers)."
     )
     generated = "\n".join(
         [
@@ -992,7 +1053,9 @@ def format_sections(f: model.Factors) -> dict[str, model.Section]:
     if f.tier.cache_key != "-":
         sections["R12"] = model.Section("R12", "Scratch files: `cache/`", CACHE_RULE)
     if f.tier.name != "T1":
-        sections["R13"] = model.Section("R13", "The dependency graph is not complete", GRAPH_RULE)
+        sections["R13"] = model.Section(
+            "R13", "The dependency graph is not complete", graph_rule(f)
+        )
     return sections
 
 
@@ -1017,3 +1080,27 @@ GRAPH_RULE: Final = (
     "keys, each claim line and each `key: value` line where it was among the other lines. Every "
     "other line of such a file stays as it is."
 )
+#: R13 names the one table whose row order is part of its content (M4c-05), when the export is there.
+EXPORT_ORDER_RULE: Final = (
+    f"`{EXPORT}` is the one table whose order is part of its content: its rows keep their order: "
+    "`control`, `fertilizer_a`, `fertilizer_b`, as they are in the file that you received; "
+    "reordering them fails the file even when every value is right."
+)
+#: ... and says in every task of the tier that no other table has a row order to keep (the check of
+#: 1.4.0, TF-03: without the export, "the same lines in the same order" read alone could be taken to
+#: cover the generated tables).  ``{other}`` is "other" when the export is there.
+ROW_ORDER_RULE: Final = (
+    "No {other}file has an order of rows to keep: where a file is compared by its values (R1), "
+    "the rows of the register and of every generated table (R4), "
+    f"`{TABLE}` included, are compared by their keys, in any order."
+)
+
+
+def graph_rule(f: model.Factors) -> str:
+    """The text of R13 for these factors: the rule, the ordered export when it is present, and the
+    sentence that no other table keeps an order of rows."""
+    if EXPORT in hidden_paths(f):
+        order = f"{EXPORT_ORDER_RULE} {ROW_ORDER_RULE.format(other='other ')}"
+    else:
+        order = ROW_ORDER_RULE.format(other="")
+    return f"{GRAPH_RULE}\n\n{order}"

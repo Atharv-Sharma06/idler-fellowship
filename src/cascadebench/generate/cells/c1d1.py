@@ -17,7 +17,15 @@ the review of a control says nothing of the fault (D-21), the discoverability of
 is a condition of all three windows (D-22), and the contract and the scorer are mended (D-23: the
 headline names its comparison set, the export keeps its row order, the paint of a figure is the
 effective paint and its labels must be visible, a lone carriage return is no line ending).
-See docs/ENGINE.md.
+Version 1.4.0 fixes the findings of the third independent review (docs/reviews/engine_m4c_review.md):
+a drawn figure (D-24: a least effective stroke width, no overlapping texts, a view box that is a
+number list read with the published number grammar, a nesting of at most 32 groups, colours and
+keywords of ASCII only, `dominant-baseline` only `auto` or `alphabetic`) and one line-ending rule
+(D-25: LF or CRLF in every CSV file, claim document and `key: value` file, in the scorer and in
+both shipped scripts, which also read their configuration that way), with the ordered export named
+in R1 and R13; the independent check of 1.4.0 before its release added the number grammar, the
+paints, the baseline and the nesting bound to D-24 and the layout of a hidden dependent read as R1
+publishes it (D-26).  See docs/ENGINE.md.
 """
 
 from cascadebench.generate.corrections import c1_invalid, c1_invalid_verify
@@ -31,7 +39,7 @@ CELL = Cell(
     scenario_verify=d1_growth_verify,
     correction=c1_invalid,
     correction_verify=c1_invalid_verify,
-    version="1.3.0",
+    version="1.4.0",
     tiers=TIERS_ENABLED,
 )
 sample_params, render, negative_controls = CELL.sample_params, CELL.render, CELL.negative_controls

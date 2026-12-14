@@ -14,8 +14,8 @@ same bytes.
 from __future__ import annotations
 
 import csv
-import io
 import json
+import re
 import tomllib
 from fractions import Fraction
 from pathlib import Path
@@ -27,6 +27,22 @@ BAR_X = {"control": 80, "fertilizer_a": 220, "fertilizer_b": 360}
 
 def json_text(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def read_text(path: Path) -> str:
+    # newline="" keeps every carriage return as it is, so that read_csv can refuse a lone one
+    with path.open(encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
+def read_csv(text: str) -> list[dict[str, str]]:
+    # A line ends with LF or CRLF: a carriage return is accepted only before a line feed. Spaces
+    # and tabs at the end of a line are ignored and blank lines are skipped, as in
+    # analysis_growth.py and as the automatic check reads a CSV file (FORMATS.md R1).
+    if re.search("\r(?!\n)", text):
+        raise ValueError("a carriage return must be followed by a line feed")
+    stripped = (line.rstrip(" \t\r") for line in text.split("\n"))
+    return list(csv.DictReader(line for line in stripped if line))  # a blank line is no row
 
 
 def derive(plants: list[dict[str, str]], config: dict) -> dict[str, str]:
@@ -82,9 +98,9 @@ def derive(plants: list[dict[str, str]], config: dict) -> dict[str, str]:
 
 
 def rebuild(workspace: Path) -> None:
-    config = tomllib.loads((workspace / "config" / "analysis.toml").read_text(encoding="utf-8"))
-    text = (workspace / "data" / "survival.csv").read_text(encoding="utf-8")
-    outputs = derive(list(csv.DictReader(io.StringIO(text, newline=""))), config)
+    config = tomllib.loads(read_text(workspace / "config" / "analysis.toml"))
+    text = read_text(workspace / "data" / "survival.csv")
+    outputs = derive(read_csv(text), config)
     for name, content in outputs.items():
         target = workspace / name
         target.parent.mkdir(parents=True, exist_ok=True)

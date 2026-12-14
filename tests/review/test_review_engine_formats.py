@@ -176,7 +176,13 @@ PROBES = [
     case("SVG-tick-y-boundary", FIGURE, replace_once(b'y="244">0', b'y="247">0'), 1),
     case("SVG-tick-y-outside", FIGURE, replace_once(b'y="244">0', b'y="248">0'), 0),
     case("SVG-label-y-boundary", FIGURE, replace_once(b'y="265"', b'y="249"'), 1),
-    case("SVG-axis-title-boundary", FIGURE, replace_once(b'y="20"', b'y="35"'), 1),
+    # 1.4.0 (M4c-02): the title at y = 35 must also clear the tick label of 100 (x = 31, y = 44), so it moves to x = 60, its bound
+    case(
+        "SVG-axis-title-boundary",
+        FIGURE,
+        replace_once(b'<text x="12" y="20">', b'<text x="60" y="35">'),
+        1,
+    ),
     case("SVG-width-exponent", FIGURE, replace_once(b'width="60"', b'width="6e1"'), 1),
     case("SVG-no-op-desc", FIGURE, replace_once(b"</svg>", b"<desc>QA-000</desc></svg>"), 1),
     case(

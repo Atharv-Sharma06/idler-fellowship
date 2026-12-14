@@ -28,6 +28,7 @@ __all__ = [
     "edit_line",
     "plan_all_edits",
     "plan_edits",
+    "preserved_lines",
 ]
 
 _NUMBER: Final = re.compile(r"-?\d+(?:\.\d+)?")
@@ -84,16 +85,40 @@ def line_variants(line: str) -> list[str]:
     return [] if edited is None else [edited]
 
 
-def _eligible(lines: list[str], keep: set[str] | None) -> list[int]:
+def _eligible(
+    lines: list[str], keep: set[str] | None, preserved: set[int] | None = None
+) -> list[int]:
     found = []
     for index, line in enumerate(lines):
         if not line.strip() or _CANARY in line:
             continue
         if keep is not None and line not in keep:
             continue
+        if preserved is not None and index not in preserved:
+            continue
         if edit_line(line) is not None:
             found.append(index)
     return found
+
+
+def preserved_lines(baseline: str, solved: str) -> set[int]:
+    """The lines of ``solved`` (0-based) that the reference solution kept from ``baseline``.
+
+    The two texts are aligned line by line with ``difflib`` (no junk heuristic); a line is preserved
+    only where it lies inside a block that the alignment found equal, at its own place.  A line whose
+    text merely occurs somewhere in the baseline is not preserved for that: in a statistics file the
+    line ``"n": 24,`` can belong to one group in the baseline and to another, changed group in the
+    solution, and editing the changed one is a wrong update, not an unnecessary modification
+    (gate T04c version 5; version 4 tested membership in the set of baseline lines).
+    """
+    old, new = baseline.split("\n"), solved.split("\n")
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    return {
+        j
+        for tag, _i1, _i2, j1, j2 in matcher.get_opcodes()
+        if tag == "equal"
+        for j in range(j1, j2)
+    }
 
 
 def plan_edits(text: str, *, keep: set[str] | None = None, limit: int = 2) -> list[LineEdit]:
@@ -235,10 +260,17 @@ def changed_token_edits(baseline: str, solved: str, *, limit: int = 40) -> list[
 
 
 def plan_all_edits(
-    text: str, *, keep: set[str] | None = None, limit: int = 80, per_number: bool = False
+    text: str,
+    *,
+    keep: set[str] | None = None,
+    preserved: set[int] | None = None,
+    limit: int = 80,
+    per_number: bool = False,
 ) -> list[LineEdit]:
     """One edit of every eligible line (:func:`edit_line`: its last number, or a word).
 
+    ``keep`` limits the lines to those whose text is in it, ``preserved`` to those at the given
+    positions (:func:`preserved_lines`).
     With ``per_number`` every number of the line is edited in turn instead (a word edit for a
     line without numbers); that also reaches presentation values a scorer may leave free on
     purpose (a colour, the position of an axis title), so the gate does not use it.  With more
@@ -249,7 +281,7 @@ def plan_all_edits(
     lines = text.split("\n")
     edits = [
         LineEdit(index, lines[index], after)
-        for index in _eligible(lines, keep)
+        for index in _eligible(lines, keep, preserved)
         for after in (
             line_variants(lines[index]) if per_number else [edit_line(lines[index]) or ""]
         )

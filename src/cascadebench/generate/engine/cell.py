@@ -237,6 +237,7 @@ class Cell:
             intro=self.spec.FORMATS_INTRO,
             complete_graph=not self.spec.hidden_paths(f),
             no_change=getattr(self.spec, "NO_CHANGE", None),
+            ordered=tuple(s.path for s in specs if s.ordered),
         )
 
     def blocks(

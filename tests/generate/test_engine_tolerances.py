@@ -86,6 +86,8 @@ def test_the_declaration_equals_the_constants_the_scorer_imports() -> None:
         float(declared["axis_title_y_max"]["value"]),
     ) == spec.Y_LABEL_BOX
     assert float(declared["stroke_width_max"]["value"]) == spec.MAX_STROKE_WIDTH
+    assert float(declared["stroke_width_min"]["value"]) == spec.STROKE_WIDTH_MIN
+    assert int(declared["group_depth_max"]["value"]) == spec.MAX_GROUP_DEPTH == 32
     assert float(declared["font_size_min"]["value"]) == spec.FONT_SIZE_MIN
     assert float(declared["font_size_default"]["value"]) == spec.FONT_SIZE_DEFAULT
     assert float(declared["text_advance"]["value"]) == spec.TEXT_ADVANCE
@@ -146,6 +148,10 @@ def test_formats_prints_every_declared_number(pair: int) -> None:
         f"`{low} <= x <= {g('axis_title_x_max')}` and `{low} <= y <= {g('axis_title_y_max')}`"
     ) in text
     assert f"`stroke-width` must be greater than 0 and at most {g('stroke_width_max')}" in text
+    assert (
+        f"is at least {g('stroke_width_min')} and at most {g('stroke_width_max')}" in text
+    )  # M4c-01: the published minimum of the effective width
+    assert f"groups nest at most {g('group_depth_max')} deep" in text  # FIG-4 of the check of 1.4.0
     assert (
         f"is at least {g('font_size_min')}" in text
         and f"{g('font_size_default')} when there is none" in text
@@ -292,15 +298,15 @@ def probes(instance, workspace: Path) -> list[tuple[str, str, int, int]]:
         run("font_size_default", f"axis title y={y:g}", wanted, spec.FIGURE_PATH,
             lambda t, y=y: title_at(t, 12.0, y))  # fmt: skip
     advance = float(declared["text_advance"]["value"])
-    reach_size = (
-        2 * 110 / (len("Control") * advance)
-    )  # the size at which the label's left end is at 0
+    # the last label grows until its right end reaches the width of the view box (500); the label
+    # before it is set to the least size so that the two never overlap (the no-overlap rule, M4c-02)
+    reach_size = 2 * 110 / (len("Fertilizer B") * advance)
     for _case, wanted, size in (
         ("inside", 1, reach_size * 0.99),
         ("outside", 0, reach_size * 1.01),
     ):
         run("text_advance", f"label font-size {size:.3f}", wanted, spec.FIGURE_PATH,
-            lambda t, s=size: t.replace('<text data-label="control" ', f'<text font-size="{s:.4f}" data-label="control" ', 1))  # fmt: skip
+            lambda t, s=size: t.replace('<text data-label="fertilizer_b" ', f'<text font-size="{s:.4f}" data-label="fertilizer_b" ', 1).replace('<text data-label="fertilizer_a" ', '<text font-size="8" data-label="fertilizer_a" ', 1))  # fmt: skip
     for name, attribute in (("figure_width_min", "width"), ("figure_height_min", "height")):
         floor_size = float(declared[name]["value"])
         for case, wanted, value in (("inside", 1, floor_size), ("outside", 0, floor_size - 0.1)):
@@ -325,7 +331,10 @@ def probes(instance, workspace: Path) -> list[tuple[str, str, int, int]]:
     # the axis title: x and y at most their upper bounds (inclusive)
     for name, place in (
         ("axis_title_x_max", lambda v: (v, 20.0)),
-        ("axis_title_y_max", lambda v: (12.0, v)),
+        (
+            "axis_title_y_max",
+            lambda v: (60.0, v),
+        ),  # x at its bound: clear of the tick labels (M4c-02)
     ):
         bound = float(declared[name]["value"])
         for case, wanted, v in (("inside", 1, bound), ("outside", 0, bound + 0.1)):
@@ -336,6 +345,21 @@ def probes(instance, workspace: Path) -> list[tuple[str, str, int, int]]:
     for case, wanted, value in (("inside", 1, width), ("outside", 0, width + 0.1), ("zero", 0, 0)):
         run("stroke_width_max", case, wanted, spec.FIGURE_PATH,
             lambda t, v=value: t.replace('y2="240" stroke="black"/>', f'y2="240" stroke="black" stroke-width="{v:g}"/>', 1))  # fmt: skip
+    # the effective stroke width has a minimum too (M4c-01): its own, and the one a group hands down
+    least = float(declared["stroke_width_min"]["value"])
+    axis = 'y2="240" stroke="black"/>'
+    for case, wanted, value in (("inside", 1, least), ("outside", 0, least - 0.001)):
+        run("stroke_width_min", case, wanted, spec.FIGURE_PATH,
+            lambda t, v=value: t.replace(axis, f'y2="240" stroke="black" stroke-width="{v:g}"/>', 1))  # fmt: skip
+        run("stroke_width_min", case + "-inherited", wanted, spec.FIGURE_PATH,
+            lambda t, v=value: t.replace("<svg ", f'<svg stroke-width="{v:g}" ', 1))  # fmt: skip
+    # the nesting of groups (the check of 1.4.0, FIG-4): the axis inside exactly the declared number
+    # of g elements is drawn and passes, one group more is refused
+    deepest = int(declared["group_depth_max"]["value"])
+    bare = '<line x1="60" y1="35" x2="60" y2="240" stroke="black"/>'
+    for case, wanted, depth in (("inside", 1, deepest), ("outside", 0, deepest + 1)):
+        run("group_depth_max", f"{case} {depth} groups", wanted, spec.FIGURE_PATH,
+            lambda t, n=depth: t.replace(bare, "<g>" * n + bare + "</g>" * n, 1))  # fmt: skip
     # the size of a file: exactly the limit passes, one byte more does not (blank trailing lines are free)
     limit = int(declared["file_size"]["value"])
     for case, wanted, size in (("inside", 1, limit), ("outside", 0, limit + 1)):
@@ -388,6 +412,8 @@ def test_the_scorer_enforces_each_declared_tolerance_just_inside_and_just_outsid
         ("TEXT_MIN", -1000.0, "text_position_min"),
         ("LABEL_X_SLACK", 50.0, "treatment_label_x"),
         ("MAX_STROKE_WIDTH", 50.0, "stroke_width_max"),
+        ("STROKE_WIDTH_MIN", 0.0001, "stroke_width_min"),
+        ("MAX_GROUP_DEPTH", 10_000, "group_depth_max"),
         ("Y_LABEL_BOX", (600.0, 350.0), "axis_title_x_max"),
         ("LABEL_Y_RANGE", (0.0, 3000.0), "treatment_label_y"),
         ("FONT_SIZE_MIN", 0.5, "font_size_min"),

@@ -539,7 +539,8 @@ def render(w: model.World, f: model.Factors, context: dict[str, Any]) -> dict[st
 
 
 def script_source(f: model.Factors, script: str) -> str:
-    """The shipped script: the byte copy of 1.0.0's at T1, with the stale cache at T2."""
+    """The shipped script: 1.0.0's with its file readers changed at T1 (docs/ENGINE.md section 7),
+    with the stale cache at T2."""
     source = GROWTH_SOURCE if script == "growth" else SURVIVAL_SOURCE
     return (
         source if f.tier.cache_key == "-" else tiers.stale_cache(source, script, f.tier.cache_key)

@@ -1535,7 +1535,7 @@ preregistration: configs/prereg/pilot-v1.toml sha256 9a48e1602c8136aad7530282fdc
 
 (Lines omitted from the excerpt are not different in kind.)
 
-## 12. Engine cells (`cascade-c1d1` 1.3.0)
+## 12. Engine cells (`cascade-c1d1` 1.4.0)
 
 The cells of the generation engine (`docs/ENGINE.md`) score with one generic scorer, `tests/score.py`, copied into
 every task. The seven scorer metrics, the diagnostics and the strict success rule are those of section 10 (the

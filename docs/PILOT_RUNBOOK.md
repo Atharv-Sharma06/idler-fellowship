@@ -474,7 +474,11 @@ STOP if: the dry run says `WOULD REFUSE`.
 
 **3.2 Preflight for the canary.** ASSISTANT. Do: `scripts/pilot_preflight.sh --stage canary --rehearsal-dir jobs/local-pilot-1 --concurrency 2`.
 Expect: no `FAIL` (rehearsal: `no FAIL`): `console.record`, `key.file`, `gateway.verify` (canary) `READY`, `ledger.authorization`
-`experiment pilot-1-canary is authorized up to 2 USD`. STOP if: any `FAIL`.
+`experiment pilot-1-canary is authorized up to 2 USD`, and `isolation.probe`: the probe runs one trial of the first task of the spec, and its verdict holds for the
+others because every task has the same image recipe (the Dockerfile without its per-file SHA-256 pins, one line per workspace file, which every instance has of its own, and
+`docker-compose.yaml`). `scripts/pilot_preflight.sh --image-recipes <task dir>...` prints the recipe of each task and exits 1 if they are not all the same; `cascade-c1d1` and
+`fertilizer-pipeline` share one recipe, and `fertilizer-measurements` has its own (its last RUN differs), so a pool that mixes it with another family has two (probe each). Before 1.4.0 the gate compared whole Dockerfiles, which a pool of several instances does not pass, since each pins its
+own files (the check of 1.4.0, ISO-1). STOP if: any `FAIL`.
 
 **3.3 Note the "before" figures.** OWNER tells the ASSISTANT the Billing balance and the workspace's Cost-page total (should be 0) now. Both go in the report.
 
@@ -631,12 +635,14 @@ STOP if: any item of 3.6 or 3.10 failed. After the cause is fixed, repeat from 3
 
 ## Phase 4. Launch (the first paid trials of the pilot)
 
+**4.0 What a trial is (the cells of the engine, M4c-06).** Every attempt is a fresh container and a fresh agent conversation, by Harbor's design of a trial: a trial is one (task, condition, attempt), and Harbor (0.28.0) creates a new agent for every trial with the session id `<trial name>__agent` (`harbor/trial/trial.py`, `Trial._init_agent`) and a compose project of its own, whether the job is new or resumed (`docs/ENGINE.md` 17.3). The runner adds fresh Harbor batches, never one resumed in place (`docs/RUNNER.md` section 5.1, for operational reasons), and the isolation overlay with `network_mode: none`. At run time the gateway checks the session keys: two trials of a batch that recorded the same key get no attribution (`gateway.session_collision`), and a trial that spent tokens without attribution stops the run after its batch (`gateway.unattributed_trial`, `run.attribution_stop`). The arms of one matched trio (the correction, its control and the clean instance) are three separate trials; matched CSVs and transcripts never reach an agent, so an agent cannot compare its instance with another arm's. What an agent can read is the tree `environment/workspace/` of its own task (no seed, no `tests/`, no `solution/`); `tests/generate/test_engine_arm_isolation.py` checks that tree for every arm of the trios it renders. The tests of the run itself check text only (the documents and the runner's docstring), so the gateway's events are the evidence of a run: they belong in the report. If a launch ever resumes a job, reuses a container or runs two arms in one conversation, or the gateway logs `gateway.session_collision`, that is a defect of the run: STOP and report it, do not fix it on the spot.
+
 **4.1 The launch-stage preflight, before the authorization.** ASSISTANT. Do (the same day as the launch; `--expected-head` is the head recorded in 3.8):
 ```bash
 scripts/pilot_preflight.sh --stage launch --rehearsal-dir jobs/local-pilot-1 --concurrency 2 --expected-head <SEQ:64-hex>
 ```
 Expect: **no `FAIL` except the three that need the pilot's own authorization**, which the OWNER has not given yet: `ledger.authorization` (`no authorization is recorded for experiment pilot-1`), `gateway.verify` (`NOT READY`) and
-`spec.dry_run` (`budget gate: WOULD REFUSE: no authorization is on record`). Everything else is `PASS`; the `MANUAL` lines are the ones only a person can settle: the price table read today (0.4), the preregistration read by the OWNER,
+`spec.dry_run` (`budget gate: WOULD REFUSE: no authorization is on record`). Everything else is `PASS` (`isolation.probe` too: the probe of the first task and one image recipe for every task, 3.2); the `MANUAL` lines are the ones only a person can settle: the price table read today (0.4), the preregistration read by the OWNER,
 the ledger policy of 7.4, the key that never appeared in chat, the OWNER present for the launch and the first hour. Quote the table in the report.
 STOP if: any other `FAIL`: nothing is authorized while the gate has a failure it can name.
 
@@ -1021,7 +1027,7 @@ Rows A are checked before the launch (`scripts/pilot_preflight.sh` line in brack
 | A3 | an item of GATEWAY 12 is not done: workspace limit = ceiling, dedicated key, auto-reload off, region global, tier read | GATEWAY 13.3 | `console.record` (an attestation) | do not start | nobody |
 | A4 | the key can be reached by anything but the gateway: in Harbor's environment, an env file, a command line, a repository file, a log, or a shell variable | GATEWAY 13.4 | `env.credentials`, `key.file`, `repo.no_key_shape`, `--scan-key` | do not start; delete the key | nobody |
 | A5 | the paid conditions do not set `llm_call_kwargs.max_tokens`, do not point at the gateway, or do not select the gateway token by name; or Harbor's dry run does not show exactly that | GATEWAY 13.5 | `spec.dry_run`, step 4.6 | do not start | nobody |
-| A6 | the isolation probe has not passed for the task image in use | GATEWAY 13.6 | `isolation.probe` | do not start | nobody |
+| A6 | the isolation probe has not passed for the task image in use, or the tasks of the spec do not share one image recipe (3.2) | GATEWAY 13.6 | `isolation.probe` | do not start | nobody |
 | A7 | the price table is older than the day of the run, or any rate in use is not `verified_live` | GATEWAY 13.7 | `prices.fresh`, `prices.live` | re-read the live page; do not start | nobody |
 | A8 | `estimate` is not `OK` (or an `AT_RISK` not accepted by the OWNER in writing), or concurrency x worst-case reservation exceeds the remaining ceiling | GATEWAY 13.8 | `spec.estimate`, `spec.concurrency` | change the plan, never the ceiling | OWNER accepts an `AT_RISK`; nobody a `NOT_FEASIBLE` |
 | A9 | the gateway is halted, a settlement failed, or open gateway reservations are unexplained | GATEWAY 13.9 | `cb gateway status`, `watch_once.py` | do not start; find out why | OWNER (a restart is the person's decision) |

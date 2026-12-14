@@ -41,7 +41,7 @@ from cascadebench.validation.artifacts import (
     scratch_dir,
 )
 from cascadebench.validation.contexts import TaskContext
-from cascadebench.validation.edits import changed_token_edits, plan_all_edits
+from cascadebench.validation.edits import changed_token_edits, plan_all_edits, preserved_lines
 from cascadebench.validation.free_text import LinePolicy, Replace, Skip, policy_for
 from cascadebench.validation.model import GateResult, Level, gate
 from cascadebench.validation.scratch import Scratch
@@ -291,8 +291,12 @@ def _modifications(
         except UnicodeDecodeError:
             skipped.append({"artifact": name, "reason": "not UTF-8 text"})
             continue
-        keep = None if name in unchanged else set(baseline.split("\n"))
-        edits = plan_all_edits(solved, keep=keep, limit=per_artifact)
+        # an unchanged artifact: every line is preserved; a changed one: only the lines that the
+        # alignment with the baseline keeps in place (version 5; version 4 kept any line whose text
+        # occurred anywhere in the baseline, so a changed line equal to another, unchanged one of
+        # the baseline was edited as if it were preserved)
+        preserved = None if name in unchanged else preserved_lines(baseline, solved)
+        edits = plan_all_edits(solved, preserved=preserved, limit=per_artifact)
         if not edits:
             skipped.append({"artifact": name, "reason": "no line with a number or a long word"})
             continue
@@ -339,7 +343,10 @@ def _modifications(
     how="Run the trusted solution on a copy of environment/workspace, confirm full reward, then "
     "score the solved workspace with one preserved line edited (the last number tripled and "
     "increased by seven, or the first letter of a long word changed; src/cascadebench/"
-    "validation/edits.py): every such line of every artifact, at most 80 per artifact (evenly "
+    "validation/edits.py). A line of an artifact that the solution changes is preserved when "
+    "the line-by-line alignment of the solution with the baseline (difflib, no junk heuristic) "
+    "keeps it in place, not merely when its text occurs somewhere in the baseline: every such "
+    "line of every artifact, at most 80 per artifact (evenly "
     "thinned out beyond that, always with the first and the last) and 800 in all. A family whose "
     "published rules leave some text free (src/cascadebench/validation/free_text.py: the "
     "fertilizer-pipeline workspace's comments, headings and digit-free prose) has those lines "
@@ -353,7 +360,7 @@ def _modifications(
     "instruction or task.toml; every perturbation of a declared path, in the solved workspace "
     "and the baseline, must leave the scorer's reward and metrics unchanged); a declaration "
     "that fails a check fails the gate.",
-    version=4,
+    version=5,
     settings_keys=("reward_key", "full_reward", "nop_max_reward", "scorer_timeout_sec"),
 )
 def unnecessary_modifications_detected(ctx: TaskContext) -> GateResult:

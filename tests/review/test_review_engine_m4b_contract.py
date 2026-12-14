@@ -78,7 +78,7 @@ def test_carrier_balance_in_a_fresh_cycle():
 
 def test_headline_clearly_limits_the_leader_comparison_when_control_is_highest():
     examples = []
-    for j in range(24):
+    for j in range(48):  # 1.4.0: the first all-lower depth-5 pair is the 27th (pair 26)
         pair, f, built = built_pair(6718099679, "T2", j)
         if f.depth < 5:
             continue

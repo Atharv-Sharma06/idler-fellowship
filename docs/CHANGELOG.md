@@ -75,6 +75,47 @@ byte of any instance of a family is a new version of the family and a new golden
   by the engine's C1D1 cell; the two design findings and six scorer departures of its independent review
   are not fixed in 1.0.0 but become design rules of the engine. There is no human validation.
 
+## cascade-c1d1 1.4.0 (2026-12-13)
+
+* **Documented (`docs/ENGINE.md` section 17, `docs/DECISIONS.md` D-24 and D-25; uncommitted when this entry was
+  written, built and tested, then amended after an independent check, next bullet; no full review of 1.4.0):** the fixes of the third independent review of 1.3.0
+  (`docs/reviews/engine_m4c_review.md`; verdict: proceed after fixes). A minor version, because the text of the
+  published rules (R1, R4, R13) and the bytes of every instance change; the engine contract does not. M4c-01: the effective
+  `stroke-width` of a line, inherited ones included, is at least 1 (a new published tolerance, `stroke_width_min`). M4c-02: no two texts overlap
+  (the rectangle of the published width calculation; axis titles and tick labels included). M4c-03: the `viewBox` is four numbers
+  with a proper separator (white space, or one comma that white space may surround). M4c-04: deep nesting is read without recursion (the
+  inherited attributes are resolved with an explicit stack; first published as "no limit but the size of the file", amended to at most 32 nested groups, next bullet). M4c-05: R1 names the
+  ordered export, R13 names the file, and the CSV parser, the claim and `key: value` readers and both shipped analysis
+  scripts accept exactly LF and CRLF and refuse a lone carriage return. M4c-06 (conditional on cross-arm access): a test that the
+  agent-visible tree of every arm holds no seed or task name of any arm of its trio and nothing of its own `tests/` or `solution/`, and another
+  arm's file only where it is the same bytes at the same path (as first written, this entry said "no other arm's file", which the test did not check
+  and no tree could pass: the correction's and the control's trees are identical by design, D-21), a test that the isolation overlay keeps `network_mode: none`, and a statement in `docs/ENGINE.md` and `docs/PILOT_RUNBOOK.md` that every attempt is a fresh container and a
+  fresh agent conversation and that matched CSVs and transcripts never reach an agent; no runner change. M4c-07 and M4c-08 are documentation
+  (the depth-5 counts are reported as counts; P4 is described as one review selection, a refresh, the claim updates and a search for the old literals).
+  The golden pins of `tests/generate/test_engine_determinism.py` were written again. The strict expected failures of the review's
+  probes for M4c-01 to M4c-05, M4c-07 and M4c-08 are ordinary tests now; the one for M4c-06 stays (section 17). The Docker validation of 1.4.0 is the orchestrator's.
+  A version bump redraws every instance: the version enters the instance seed, so 1.3.0 and 1.4.0 with the same master seed differ in almost every file;
+  the 1.3.0 source with only its version changed renders 1.4.0's instances but for the files that the fixes changed (the check of 1.4.0, REG-03).
+* **Amended after an independent check of 1.4.0 (not a full review; `docs/ENGINE.md` 17.6, `docs/DECISIONS.md` D-26; the cell stays 1.4.0, it was
+  not released):** 16 confirmed findings (one found twice), 3 contract choices and 11 notes. The figure: a number of any attribute or of the `viewBox` is
+  a plain number of R3 (ASCII, a digit after any decimal point, an optional exponent, no unit, ASCII white space around it: `500.`, `16px` and a
+  non-breaking space are refused); a paint is a published spelling exactly (ASCII only); `dominant-baseline` is `auto` or `alphabetic`; groups nest at
+  most 32 deep (a new published tolerance, `group_depth_max`: 19 entries at T1, 20 at T2). The hidden dependents (the README block, the methods note)
+  leave their final line ending and trailing blanks free, as R1 says. R1 says which files the lone-CR rule is about and that the scripts read every CSV
+  file the check accepts; R13 says in every T2 task which files keep an order of rows. The survival script reads `config/analysis.toml` as the growth
+  script does (a lone CR is a TOML error); with 1.4.0 it had already started to ignore trailing spaces and blank lines of its CSV file, as the growth
+  script and the scorer do (NOTE-2; the 1.3.0 script failed on a register with trailing spaces). The launch preflight's isolation gate compares the
+  image recipe (the Dockerfile without its per-file pins, and `docker-compose.yaml`; new mode `--image-recipes`), so a pool of instances can pass it.
+  Validation gate T04c is version 5: a line counts as kept only where the line-by-line alignment keeps it in place (the first Docker validation of
+  1.4.0, six instances before this amendment, passed five and failed one on a false alarm of T04c; the same six instances of the amended 1.4.0 pass every automatic gate, and the engine's Docker test passes, with its control list made independent of which wrong-join control an instance has). T04c is one gate for every family: version 5
+  also drops such cases from some `fertilizer-pipeline` and `fertilizer-measurements` corrections (their bytes do not move), and two
+  `fertilizer-pipeline` tasks of a fresh pool that failed version 4 with the same false alarm pass it (`docs/VALIDATION.md`). The isolation test now also checks that the
+  correction's and the control's trees are identical and that the clean arm's differing files are in no other tree; `docs/ENGINE.md` 17.3,
+  `docs/PILOT_RUNBOOK.md` 4.0 and D-25 say what is Harbor's (in Harbor 0.28.0 a new agent and session id per trial; a trial is one (task, condition,
+  attempt)), what the tests of the run check (text only) and what the gateway checks at run time (`gateway.session_collision`). The test of the
+  configuration reader runs every pair of `BOTH_PAIRS`, so the T2 wrappers' reader is run too (the verification of the amendment, `docs/ENGINE.md`
+  17.6). The golden pins of `tests/generate/test_engine_determinism.py` were written again.
+
 ## cascade-c1d1 1.3.0 (2026-12-13)
 
 * **Documented (`docs/ENGINE.md` section 16, `docs/DECISIONS.md` D-21 to D-23; uncommitted when this entry was

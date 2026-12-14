@@ -76,15 +76,26 @@ def zone_block(words: tuple[str, ...]) -> str:
     )
 
 
+_R1_NO_CHANGE = (
+    "If the review selects nothing, no file changes: every file that exists "
+    "keeps its exact bytes, whatever a value comparison would accept."
+)
+
+
 def _r1(
     inputs: list[str],
     by_value: list[tuple[str, str]],
     subject: str,
     complete_graph: bool = True,
-    no_change: str = "If the review selects nothing, no file changes: every file that exists "
-    "keeps its exact bytes, whatever a value comparison would accept.",
+    no_change: str = _R1_NO_CHANGE,
+    ordered: tuple[str, ...] = (),
 ) -> str:
     listed = ", ".join(f"`{p}`" for p in inputs)
+    # the tables whose rows keep their order (R13): the one exception to "row order does not matter"
+    kept = ", ".join(f"`{p}`" for p in ordered)
+    row_order = (
+        f"row order (but not for {kept}, whose rows keep their order, R13)" if kept else "row order"
+    )
     extras = "".join(f"* `{path}` is compared by value, see {rule}.\n" for path, rule in by_value)
     if complete_graph:
         reach = (
@@ -103,12 +114,18 @@ def _r1(
     return (
         f"{reach}\n\n"
         f"* **An affected file must be exactly what the corrected {subject} implies.** Its "
-        "values are compared, not its bytes: line endings (LF or CRLF), trailing spaces and tabs, column quoting, row "
-        "order, JSON key order and indentation, XML attribute order and quote style, and the "
-        "prose around claim lines do not matter. The scripts read a CSV file in the same way "
-        "(spaces and tabs at the end of a line are ignored, blank lines are skipped), so a file "
-        "that is accepted can always be rerun. Generate it with the scripts or write it by "
-        "hand.\n"
+        "values are compared, not its bytes: line endings (LF or CRLF), trailing spaces and tabs, "
+        f"column quoting, {row_order}, JSON key order and indentation, XML attribute order and "
+        "quote style, and the prose around claim lines do not matter. In a CSV file (the "
+        "register included), a document with claim lines and a `key: value` file, a carriage "
+        "return is accepted only as the first character of a CRLF line ending: a lone carriage "
+        "return makes the file unreadable. A JSON file and the SVG figure follow their own "
+        "syntax, in which a carriage return is white space, and a TOML file follows TOML, which "
+        "refuses a lone one. The scripts read every CSV file that the check accepts, and read "
+        "the same values from it (spaces and tabs at the end of a line are ignored, blank lines "
+        "are skipped, a lone carriage return is refused), so a file that is accepted can always "
+        "be rerun; they may also read a file that the check refuses. Generate it with the "
+        "scripts or write it by hand.\n"
         "* **Every other file must be byte-for-byte unchanged**, `FORMATS.md` and "
         "`dependency_graph.json` included. Running a script that rewrites such a file with "
         "identical bytes is fine; editing it, even only its line endings, is not.\n"
@@ -224,8 +241,12 @@ def formats_text(
     intro: str,
     complete_graph: bool = True,
     no_change: str | None = None,
+    ordered: tuple[str, ...] = (),
 ) -> str:
     """The text of ``FORMATS.md``; every argument comes from a spec object or a plug-in.
+
+    ``ordered`` lists the tables whose rows keep their order; R1 names them as the exception to
+    "row order does not matter".
 
     ``sections`` holds the scenario's and the correction's own sections (``R2`` to ``R4``, ``R7``
     to ``R9``, and tier sections ``R12`` and up).  The generic ones are computed here.
@@ -238,7 +259,14 @@ def formats_text(
         "R1": Section(
             "R1",
             "Two kinds of files",
-            _r1(editable, by_value, subject, complete_graph, *([no_change] if no_change else [])),
+            _r1(
+                editable,
+                by_value,
+                subject,
+                complete_graph,
+                no_change or _R1_NO_CHANGE,
+                ordered,
+            ),
         ),
         "R5": Section("R5", "Claim lines (`docs/*.md`)", _r5(in_play, claim_notes)),
         "R6": Section("R6", "The no-claim zone", _r6(words)),

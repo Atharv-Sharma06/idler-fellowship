@@ -39,12 +39,25 @@ EXPECTED = {  # (agent, arm) -> reward
     ("nop", "clean"): 1.0,
 }
 CONTROLS = {  # arm -> named negative controls that are run in a real trial (the T2 pair)
-    "correction": ("stale-report", "superset-exclusion", "review-id-not-recorded", "edited-branch-b-report", "wrong-join-any-map-row", "stale-cache-rerun", "hidden-readme-not-updated", "background-window-1-instead"),
+    "correction": ("stale-report", "superset-exclusion", "review-id-not-recorded", "edited-branch-b-report", "wrong-join-*", "stale-cache-rerun", "hidden-readme-not-updated", "background-window-1-instead"),
     "control": ("review-id-in-metadata", "unrequested-exclusion", "edited-readme"),
     "clean": ("unrequested-decoy-exclusion", "edited-readme"),
 }  # fmt: skip
 ARMS = support.ARMS
 TMP = support.SCRATCH_DIR.parent / "docker-tmp"
+
+
+def _control_name(controls: Path, wanted: str) -> str:
+    """The control ``wanted`` of an instance; ``wrong-join-*`` is the first join control it has.
+
+    Which wrong join an instance can show depends on its data (the any, first or last map row), so
+    the version of the cell, which redraws every instance, decides which one exists.
+    """
+    if not wanted.endswith("*"):
+        return wanted
+    found = sorted(p.stem for p in controls.glob(f"{wanted}.sh"))
+    assert found, (controls.name, wanted)
+    return found[0]
 
 
 def _docker_available() -> bool:
@@ -145,10 +158,12 @@ def test_oracle_nop_and_negative_controls_on_a_t1_and_a_t2_matched_trio(work: Pa
         control_jobs = []
         for arm_index, arm in enumerate(ARMS):
             index = 3 * PAIRS[1] + arm_index
-            for name in CONTROLS[arm]:
+            controls = work / "root" / "controls" / records[index].name
+            for wanted in CONTROLS[arm]:
+                name = _control_name(controls, wanted)
                 copy = scratch / f"{records[index].name}-{name}"
                 shutil.copytree(tasks[index], copy)
-                script = work / "root" / "controls" / records[index].name / f"{name}.sh"
+                script = controls / f"{name}.sh"
                 (copy / "solution" / "solve.sh").write_bytes(script.read_bytes())
                 control_jobs.append((copy, "oracle", f"ctl-{name}"))
         for tag, job in _run_batches(control_jobs, work):

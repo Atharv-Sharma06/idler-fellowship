@@ -23,6 +23,7 @@ import csv
 import io
 import json
 import math
+import re
 import tomllib
 from fractions import Fraction
 from pathlib import Path
@@ -56,9 +57,18 @@ def json_text(value: object) -> str:
     return json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
+def read_text(path: Path) -> str:
+    # newline="" keeps every carriage return as it is, so that read_csv can refuse a lone one
+    with path.open(encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
 def read_csv(text: str) -> list[dict[str, str]]:
-    # Spaces, tabs and carriage returns at the end of a line are ignored and blank lines are
-    # skipped, exactly as the automatic check reads a CSV file (FORMATS.md R1).
+    # A line ends with LF or CRLF: a carriage return is accepted only before a line feed. Spaces
+    # and tabs at the end of a line are ignored and blank lines are skipped, exactly as the
+    # automatic check reads a CSV file (FORMATS.md R1).
+    if re.search("\r(?!\n)", text):
+        raise ValueError("a carriage return must be followed by a line feed")
     stripped = (line.rstrip(" \t\r") for line in text.split("\n"))
     return list(csv.DictReader(line for line in stripped if line))  # a blank line is no row
 
@@ -229,7 +239,7 @@ def derive(
 
 def rebuild(workspace: Path, review_id: str | None = None) -> None:
     def text(name: str) -> str:
-        return (workspace / name).read_text(encoding="utf-8")
+        return read_text(workspace / name)
 
     config = tomllib.loads(text("config/analysis.toml"))
     metadata = json.loads(text("metadata.json"))

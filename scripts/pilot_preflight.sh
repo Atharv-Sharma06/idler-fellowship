@@ -53,6 +53,10 @@
 #   --scan-key KEYFILE [PATH...]   a different mode: look for fragments of the key in the files under
 #                                  PATH (default: the repository) and print only file names; add
 #                                  --history to search every commit too. Exit 1 on any hit.
+#   --image-recipes TASK...        a different mode: print the image recipe of each task directory (the
+#                                  condition of the isolation probe, chk_isolation: the Dockerfile
+#                                  without the per-file SHA-256 pins of an engine cell, and
+#                                  docker-compose.yaml) and whether they are all the same. Exit 1 if not.
 #   --make-freeze-message          a different mode: print the text of the annotated tag that freezes the
 #                                  preregistration (docs/PILOT_RUNBOOK.md 0.11): the hashes of the files,
 #                                  the tasks, the scorers, the family files (--family NAME, default
@@ -94,6 +98,8 @@ SCAN_MODE=0
 SCAN_KEY=""
 SCAN_HISTORY=0
 MAKE_FREEZE=0
+RECIPE_MODE=0
+declare -a RECIPE_TASKS=()
 declare -a SCAN_PATHS=()
 declare -a FAMILIES=()
 declare -a EXTRAS=()
@@ -131,10 +137,38 @@ while [ $# -gt 0 ]; do
     --scan-key)
       SCAN_MODE=1; SCAN_KEY="${2:-}"; shift 2
       while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do SCAN_PATHS+=("$1"); shift; done ;;
+    --image-recipes)
+      RECIPE_MODE=1; shift
+      while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do RECIPE_TASKS+=("$1"); shift; done ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
 done
+
+# ------------------------------------------------------------------------- the image recipe
+# The isolation probe runs one Harbor trial of the first task; its verdict holds for every task whose
+# image is built from the same recipe. A task's recipe is its Dockerfile and its docker-compose.yaml,
+# with one thing left out: the per-file SHA-256 pins (one line per workspace file,
+# `'<64 hex>  <path>' \`, checked at build time). Every instance has its own workspace and so its own
+# pins, by design (a cascade-c1d1 pool and a fertilizer-pipeline pool alike); the base image, the
+# installs, the user, the COPY, the ownership, the WORKDIR and the overlay are the image's isolation
+# and must be the same. cascade-c1d1 and fertilizer-pipeline share one recipe; fertilizer-measurements
+# has its own (its last RUN differs), so a pool that mixes it with another family has two.
+image_recipe() {
+  { sed -E "/^[[:space:]]*'[0-9a-f]{64}  [^']+' \\\\\$/d" "$1/environment/Dockerfile"
+    cat "$1/environment/docker-compose.yaml"; } 2>/dev/null | sha256sum | cut -c1-16
+}
+
+if [ "$RECIPE_MODE" -eq 1 ]; then
+  [ "${#RECIPE_TASKS[@]}" -gt 0 ] || { echo "--image-recipes needs at least one task directory" >&2; exit 2; }
+  for t in "${RECIPE_TASKS[@]}"; do
+    [ -f "$t/environment/Dockerfile" ] || { echo "no Dockerfile in $t" >&2; exit 2; }
+    printf '%s  %s\n' "$(image_recipe "$t")" "$t"
+  done
+  distinct="$(for t in "${RECIPE_TASKS[@]}"; do image_recipe "$t"; done | sort -u | wc -l | tr -d ' ')"
+  if [ "$distinct" -eq 1 ]; then echo "same=1 recipes=1 tasks=${#RECIPE_TASKS[@]}"; exit 0; fi
+  echo "same=0 recipes=$distinct tasks=${#RECIPE_TASKS[@]}"; exit 1
+fi
 
 # ------------------------------------------------------------------------------ key scan mode
 if [ "$SCAN_MODE" -eq 1 ]; then
@@ -1068,14 +1102,14 @@ chk_isolation() {
   info="$(py_info spec "$SPEC")"; first="$(printf '%s' "$(kv "$info" tasks)" | cut -d'|' -f1)"; rest="$(printf '%s' "$(kv "$info" tasks)" | cut -d'|' -f2- | tr '|' '\n')"
   if [ -z "$first" ] || [ ! -d "$first" ]; then fail isolation.probe "the first task directory ${first:-<none>} does not exist"; return; fi
   local t same=1 ref
-  ref="$(cat "$first/environment/Dockerfile" "$first/environment/docker-compose.yaml" 2>/dev/null | sha256sum | cut -c1-16)"
+  ref="$(image_recipe "$first")"
   for t in $rest; do
-    [ "$(cat "$t/environment/Dockerfile" "$t/environment/docker-compose.yaml" 2>/dev/null | sha256sum | cut -c1-16)" = "$ref" ] || same=0
+    [ "$(image_recipe "$t")" = "$ref" ] || same=0
   done
   echo "[preflight] running the isolation probe on $(basename "$first") (about 1 minute)..." >&2
   run isolation python -m cascadebench.isolation "$first" --out "$TMPROOT/isolation-$STAMP"
-  if [ "$RC" -eq 0 ] && [ "$same" -eq 1 ]; then pass isolation.probe "the isolation probe passed on $(basename "$first"); every task has the same Dockerfile and docker-compose.yaml (image $ref)"
-  elif [ "$RC" -eq 0 ]; then fail isolation.probe "the probe passed on the first task, but the other tasks have a different Dockerfile or docker-compose.yaml: probe each distinct image"
+  if [ "$RC" -eq 0 ] && [ "$same" -eq 1 ]; then pass isolation.probe "the isolation probe passed on $(basename "$first"); every task has the same image recipe: the Dockerfile without its per-file pins, and docker-compose.yaml (recipe $ref)"
+  elif [ "$RC" -eq 0 ]; then fail isolation.probe "the probe passed on the first task, but the other tasks have a different image recipe (the Dockerfile without its per-file pins, or docker-compose.yaml): probe each distinct image"
   else fail isolation.probe "the probe failed (exit $RC): $(last isolation 3)"; fi
 }
 

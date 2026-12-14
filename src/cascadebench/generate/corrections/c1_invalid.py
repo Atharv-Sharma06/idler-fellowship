@@ -666,7 +666,9 @@ def plan(
             **_z_report(shown.values, shown.treatment_of, set(window["ids"]), window["faulty"]),
         }
         decoys = {"miss": [window["miss"], window["sensor"]], "false_alarm": window["alarm"]}
-        return _chosen(_plant(w0, specs), specs, f, cand, outcome, decoys, null, flip_class, attempt)
+        return _chosen(
+            _plant(w0, specs), specs, f, cand, outcome, decoys, null, flip_class, attempt
+        )
     return None
 
 
@@ -781,7 +783,9 @@ def arm_plan(plan: dict, arm: str) -> dict:
     """The plan as an arm sees it: a control names things that select nothing, a clean one nothing."""
     if arm == "correction":
         return plan
-    if arm == "control":  # a review that names nothing the experiment used, drawn apart from the fault
+    if (
+        arm == "control"
+    ):  # a review that names nothing the experiment used, drawn apart from the fault
         return {
             **plan,
             "targets": [],

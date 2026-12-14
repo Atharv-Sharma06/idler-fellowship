@@ -1103,7 +1103,9 @@ Do not run it, and say so in the pilot's record, if **any** of these is true:
    the gateway, or select anything but the gateway token with `--api-key-name`; or the dry run
    does not show exactly that.
 6. The task image's isolation probe (`python -m cascadebench.isolation <task>`) has not passed for
-   the benchmark image being used.
+   the benchmark image being used, or the tasks of the pool do not share one image recipe (the
+   Dockerfile without its per-file SHA-256 pins, and `docker-compose.yaml`;
+   `scripts/pilot_preflight.sh --image-recipes`), so that the one probe does not speak for all.
 7. The price table is older than the day of the run, or any rate of a model in use is not
    `verified_live`.
 8. `estimate` is not `OK` for the plan (or the owner has not accepted an `AT_RISK` in writing), or

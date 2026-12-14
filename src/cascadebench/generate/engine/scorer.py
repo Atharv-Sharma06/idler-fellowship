@@ -104,6 +104,10 @@ def parse_table(text: str, art: model.ArtifactSpec) -> Parsed:
 def _generic_parse(
     path: str, text: str, art: model.ArtifactSpec, scn: Any, zone: Any, grammar: dict[str, Any]
 ) -> Parsed:
+    if art.kind in ("register", "csv", "claims", "keyvalue") and re.search("\r(?!\n)", text):
+        # R1: a line ends with LF or CRLF; a lone carriage return, at the end of the file too, is no
+        # line ending (M4b-06: the README block and the claim documents; M4c-05: a CSV table too)
+        raise InvalidArtifact("a carriage return must be followed by a line feed")
     if art.kind in ("register", "csv"):
         return parse_table(text, art)
     if art.kind == "json":
@@ -114,20 +118,27 @@ def _generic_parse(
     if art.kind == "toml":
         value = kit_parse.toml_load(text)
         return Parsed(kit_parse.flatten_facts(value), value)
-    if art.kind in ("claims", "keyvalue") and re.search("\r(?!\n)", text):
-        # R1: a line ends with LF or CRLF; a lone carriage return, at the end of the file too, is no
-        # line ending (M4b-06: the README block is parsed by lines like the claim documents)
-        raise InvalidArtifact("a carriage return must be followed by a line feed")
     if art.kind == "claims":
         if re.search(r"^- \[claim:[a-z0-9_]+\](?! [^ \t])", text, re.M):
             raise InvalidArtifact("exactly one space follows the claim id")
         facts = kit_parse.parse_claim_lines(text, path, grammar, zone)
         if art.exact_prose:  # a hidden dependent: every sentence stays as it is
-            facts[("prose",)] = kit_ext.claim_skeleton_digest(text)
+            facts[("prose",)] = kit_ext.claim_skeleton_digest(_layout(scn, text))
         return Parsed(facts)
     if art.kind == "keyvalue":
-        return Parsed(kit_ext.parse_key_values(text, scn.key_value_kinds(path), prose=True))
+        kinds = scn.key_value_kinds(path)
+        facts = kit_ext.parse_key_values(text, kinds)
+        facts[("prose",)] = kit_ext.prose_digest(_layout(scn, text), kinds)
+        return Parsed(facts)
     raise InvalidArtifact(f"no generic parser for {art.kind}")
+
+
+def _layout(scn: Any, text: str) -> str:
+    """The text whose lines the layout digest of a hidden dependent holds: the scenario's reading of
+    its published rules (``prose_layout``: what R1 frees, such as trailing blanks and the final
+    line ending), or the text as it is when the scenario has none."""
+    layout = getattr(scn, "prose_layout", None)
+    return text if layout is None else layout(text)
 
 
 # ----------------------------------------------------------------------------- the score
