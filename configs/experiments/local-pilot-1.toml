@@ -1,0 +1,99 @@
+# The free local dress rehearsal of the paid pilot pilot-1 (docs/PILOT_RUNBOOK.md 0.6).
+#
+# The same 36 tasks, the same K (3), the same step limit (max_turns 30) and the same agent timeout
+# (each task's task.toml) as configs/experiments/pilot-1.toml, on the local route, with the oracle
+# and nop health rows (preregistration section 8). The tasks are the first 6 pairs of tier T1 and
+# the first 6 pairs of tier T2 of the public master seed pilot-1 (20261215), by position alone:
+#
+#   cb generate generate --family cascade-c1d1 --seed-name pilot-1 --seed 20261215 --public \
+#     --indices 0-2,3-5,9-11,12-14,18-20,21-23,27-29,30-32,36-38,39-41,45-47,48-50 --out generated/pilot-1
+#
+# (the indices are pair_indices(range(18)) of cascadebench.generate.engine.factors: pairs p with
+# p % 3 == 0 are T1, p % 3 == 1 are T2, and p % 3 == 2 would be T3, which this cell does not build).
+# The listed order alternates T1 and T2 trios, so the runner (attempt, then task, then condition)
+# runs both tiers early and late.
+#
+# What differs from the paid spec, by necessity: the model, the sampling (the local model needs an
+# explicit temperature; the paid model gets the provider's default) and summarisation (left at the
+# agent's default here, as in every local calibration, because the local context is 64k tokens).
+# Its trajectories give the plan's first token profile (Appendix A.3); a local model's steps and
+# tokens are not an API model's, and the canary replaces the profile with measured numbers.
+
+name = "local-pilot-1"
+description = "Free local dress rehearsal of pilot-1: cascade-c1d1 1.4.0, T1 and T2, 6 pairs each, three arms, K = 3, with oracle and nop."
+tasks = [
+  "../../generated/pilot-1/tasks/c1d1-0-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-1-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-2-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-3-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-4-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-5-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-9-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-10-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-11-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-12-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-13-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-14-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-18-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-19-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-20-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-21-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-22-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-23-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-27-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-28-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-29-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-30-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-31-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-32-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-36-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-37-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-38-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-39-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-40-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-41-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-45-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-46-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-47-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-48-3d91b525",
+  "../../generated/pilot-1/tasks/c1d1-49-3d91b525",
+  "../../generated/pilot-1/tasks/c1d1-50-3d91b525",
+]
+attempts = 3
+batch_size = 8
+
+[retry]
+max_attempts = 3                       # attempts per unit that may end in an infrastructure failure
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+backoff = "exponential"
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"
+
+[[conditions]]
+id = "local-qwen"
+agent = "terminus-2"
+route = "local"
+model = "openai/cb-qwen36-35b-a3b-q4km-c64k"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_name = "CB_LOCAL_DUMMY"
+api_key_value = "dummy"
+kwargs = { max_turns = "30" }
+
+[conditions.sampling]
+temperature = 1.0
+max_tokens = 8192
+seed = "unseeded"
+
+[conditions.model_info]
+max_input_tokens = 57344              # 65,536 (configured context) - 8,192 reserved for the reply
+max_output_tokens = 8192
