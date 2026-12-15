@@ -9,7 +9,7 @@ quoted in ``docs/research/api_costs.md``.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -69,7 +69,8 @@ def test_default_pricing_path_is_the_repository_file() -> None:
 
 
 def test_file_records_provenance(price_table: PriceTable) -> None:
-    assert price_table.as_of == date(2026, 12, 5)
+    # first read 2026-12-05; re-read on the live page on the day of a run (PILOT_RUNBOOK 0.4)
+    assert price_table.as_of >= date(2026, 12, 5)
     assert price_table.currency == "USD"
     assert price_table.unit == "usd_per_million_tokens"
     assert price_table.source == "https://platform.claude.com/docs/en/about-claude/pricing"
@@ -637,10 +638,11 @@ def test_explicit_zero_price_is_allowed_but_only_when_written_down() -> None:
 
 
 def test_age_and_freshness(price_table: PriceTable) -> None:
-    assert price_table.age_days(date(2026, 12, 5)) == 0
-    assert price_table.age_days(date(2026, 12, 25)) == 20
-    price_table.ensure_fresh(today=date(2026, 12, 25), max_age_days=30)
+    as_of = price_table.as_of
+    assert price_table.age_days(as_of) == 0
+    assert price_table.age_days(as_of + timedelta(days=20)) == 20
+    price_table.ensure_fresh(today=as_of + timedelta(days=20), max_age_days=30)
     with pytest.raises(StalePriceTableError, match="Re-verify"):
-        price_table.ensure_fresh(today=date(2027, 2, 1), max_age_days=30)
+        price_table.ensure_fresh(today=as_of + timedelta(days=58), max_age_days=30)
     with pytest.raises(StalePriceTableError, match="after today"):
-        price_table.ensure_fresh(today=date(2026, 12, 1), max_age_days=30)
+        price_table.ensure_fresh(today=as_of - timedelta(days=4), max_age_days=30)

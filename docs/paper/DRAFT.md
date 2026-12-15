@@ -5,11 +5,14 @@
 Authors: `[owner]`
 Affiliation: `[owner]`
 
-Draft written 2026-12-13 against commit `344e13f` of the repository. Every number in this draft comes from a
-committed file of the repository or from a command run on that date; the source is named in parentheses. Paths are
-relative to the repository root. The code and the documents of the project, and this draft, were written by AI
-agents under the owner's direction, and every review of them so far was done by other AI agents. No human has
-reviewed any part of the work (`docs/METHODOLOGY.md` section 0; `docs/HUMAN_REVIEW_CHECKLIST.md`).
+Draft written 2026-12-13 against commit `344e13f` of the repository, and brought up to date on 2026-12-14 (the
+owner's checklist answers) and on 2026-12-15 (the pilot's cell and design, the engine's later reviews, the owner's
+setup). Every number in this draft comes from a committed file of the repository or from a command run on 2026-12-13,
+except the numbers in passages dated 2026-12-15 or marked "added 2026-12-15", which come from the files named there as
+they stood on 2026-12-15; the source is named in parentheses. Paths are relative to the repository root. The code
+and the documents of the project, and this draft, were written by AI agents under the owner's direction, and every
+review of them so far was done by other AI agents. No human has reviewed any part of the work
+(`docs/METHODOLOGY.md` section 0; `docs/HUMAN_REVIEW_CHECKLIST.md`).
 
 Citation keys in square brackets are the keys of `docs/research/related_work.bib`.
 
@@ -23,14 +26,16 @@ framework, that asks whether an AI research agent does this. The agent receives 
 analysis scripts, generated statistics, an SVG figure, hand-written reports) and a review that invalidates some
 measurements or none. Its final files are parsed into typed facts and compared with facts derived exactly from a
 hidden reference; no language model scores anything. Each correction task has a matched control with the same
-workspace bytes and a clean instance. The first cell of a planned grid of 24, `cascade-c1d1` 1.2.0 (invalid
-measurements in a synthetic plant-growth experiment), exists at two tiers; tier T2 adds large registers, a stale cache
-and result files that the published dependency graph omits. An independent review found that a reader of the data
-files alone recovered the faulty readings in 92.0% (T1) and 90.7% (T2) of correction instances; the redesign makes the
-fault one of three windows drawn alike. The only agent results are an engineering proxy from one free, quantised local
-model at one attempt per task: 12 of 12 T1 corrections, 36 of 36 T2 controls and 26 of 36 T2 corrections (72.2%; 95%
-interval 55.8% to 84.3%). A paid pilot under a 17-dollar ceiling is preregistered in draft and has not run. The draft
-makes no claim about paid or frontier models, no ranking and no novelty claim.
+workspace bytes and a clean instance. The first cell of a planned grid of 24, `cascade-c1d1` (invalid measurements in
+a synthetic plant-growth experiment), exists at two tiers; its version 1.4.0 is the cell of the planned pilot (added 2026-12-15). Tier T2
+adds large registers, a stale cache and result files that the published dependency graph omits. An independent review
+found that a reader of the data files alone recovered the faulty readings in 92.0% (T1) and 90.7% (T2) of correction
+instances; the redesign of version 1.2.0 makes the fault one of three windows drawn alike, and a later independent
+review of 1.2.0 found the best blind data-only detectors at 36.1% (T1) and 35.0% (T2), below the design's 50% limit
+(added 2026-12-15). The only agent results are an engineering proxy from one free, quantised local model at one
+attempt per task, on version 1.2.0: 12 of 12 T1 corrections, 36 of 36 T2 controls and 26 of 36 T2 corrections (72.2%;
+95% interval 55.8% to 84.3%). A paid pilot under a 17-dollar ceiling, one paid model on 36 tasks (added 2026-12-15), is
+preregistered in draft and has not run. The draft makes no claim about paid or frontier models, no ranking and no novelty claim.
 
 ## 1 Introduction
 
@@ -49,10 +54,11 @@ dependent artifact stale, or it can change something that should have stayed as 
 therefore has to score both sides, and it has to include cases in which nothing should change, so that an agent that
 rewrites everything does not look competent.
 
-This draft describes CascadeBench as it stands on 2026-12-13: an operational construct and what it does not measure
-(section 3); a generator of executable workflows with matched correction, control and clean instances, and a first cell
-at two tiers (section 4); deterministic scoring into eleven metrics (section 5); the acceptance gates and twelve written
-reviews by AI agents, including one that found a critical leak and the redesign that answered it (section 6); and a
+This draft describes CascadeBench as it stands on 2026-12-13, with the pilot's design and the record of reviews as of
+2026-12-15: an operational construct and what it does not measure (section 3); a generator of executable workflows
+with matched correction, control and clean instances, and a first cell at two tiers (section 4); deterministic scoring
+into eleven metrics (section 5); the acceptance gates and twelve written reviews by AI agents (two more engine reviews
+followed, section 6.2), including one that found a critical leak and the redesign that answered it (section 6); and a
 draft preregistration with a spend-bounding gateway for a pilot capped at 17 US dollars (section 7). The only agent
 results are a calibration with one free local model, reported as an engineering proxy (section 8); paid results appear
 as placeholders. Section 9 lists the threats to validity, which are substantial.
@@ -375,8 +381,9 @@ gates: 56 automatic and implemented, 7 automatic and not implemented, 6 that nee
 A verdict of `pass-auto0` means that the automatic gates passed and names the gates that were not run. It is not
 acceptance, and gate passes are evidence about the infrastructure and the verifier, never about scientific validity
 (`docs/METHODOLOGY.md` section 8.1; `docs/VALIDATION.md` section 9). For cell 1.2.0, `cb validate` with the Docker gates
-and two repeats gave `pass-auto0` on all six instances of a T1 and a T2 trio (`docs/ENGINE.md` section 1). The paid gates
-and the human gates have never run (`README.md`, status table).
+and two repeats gave `pass-auto0` on all six instances of a T1 and a T2 trio (`docs/ENGINE.md` section 1). For 1.4.0 as
+amended, the pilot's cell, it gave `pass-auto0` on all six instances of the same trios (`docs/ENGINE.md` sections 1 and
+17.5; added 2026-12-15). The paid gates and the human gates have never run (`README.md`, status table).
 
 A ladder of free scripted agents on 36 pairs of each tier gives the scale (`docs/ENGINE.md` section 12.6): a no-op agent
 and a rerun of the scripts pass no correction and every control; a regex policy over the instruction and `FORMATS.md`
@@ -388,7 +395,8 @@ suite was reported as 8,443 passed, 2 skipped, 12 expected failures and 0 failed
 
 ### 6.2 The reviews
 
-The repository holds twelve review documents under `docs/reviews/` (`git ls-files`, 2026-12-13). Two were written by an
+At commit `344e13f` the repository held twelve review documents under `docs/reviews/` (`git ls-files`, 2026-12-13;
+fourteen by 2026-12-15, see the end of this section). Two were written by an
 agent that also built or fixed the unit; the others by a fresh agent that had not built it. All reviewers were AI agents
 (`docs/THREATS_TO_VALIDITY.md` I9). What each found, as recorded:
 
@@ -409,6 +417,13 @@ agent that also built or fixed the unit; the others by a fresh agent that had no
 Sources: the review files, `docs/METHODOLOGY.md` section 8.2, and for the engine reviews `docs/INDEX.md` and
 `docs/ENGINE.md` sections 13 and 15. The two earlier families are frozen calibration rows whose findings became design
 rules of the engine (`docs/DECISIONS.md` D-03).
+
+Two more engine reviews were committed after `344e13f`, both on 2026-12-13 (added 2026-12-15).
+`engine_m4b_review.md` read cell 1.2.0 at commit `c4cfe52`: it judged the data-only leak closed at the tested scale
+(section 6.4), held the scientific pilot, and made ten findings (M4b-01 to M4b-10), fixed in version 1.3.0
+(`docs/ENGINE.md` section 16). `engine_m4c_review.md` read 1.3.0 at commit `749cbf8`: verdict "proceed after fixes",
+with eight findings (M4c-01 to M4c-08), fixed or answered in version 1.4.0 (`docs/ENGINE.md` section 17). Version 1.4.0
+then had an independent check of those fixes, not a full review (`docs/ENGINE.md` section 17.6).
 
 ### 6.3 The critical data-only leak and its fix
 
@@ -449,8 +464,11 @@ evidence, because a reader that accepts any number of stray entries is the same 
 The evidence offered instead is the exchangeability test, the engine's structural scan and the corresponding rung of the
 policy ladder. The decision log keeps the limit on the pilot's claim, "following an explicit review and propagating its
 effects", never "detecting a faulty instrument", until a new independent review has measured a data-only reader on a
-fresh pool (`docs/DECISIONS.md` D-18 and D-20). That review has not happened; the 1.2.0 fix round has had no
-independent review (`docs/ENGINE.md` section 15; commit `c4cfe52` message).
+fresh pool (`docs/DECISIONS.md` D-18 and D-20). That review was made on 2026-12-13 (`docs/reviews/engine_m4b_review.md`,
+of 1.2.0 at commit `c4cfe52`; added 2026-12-15): its best blind detectors identified the exact target set in 36.06% of
+T1 and 35.00% of T2 corrections, both 95% intervals below the 50% ceiling of I-4, and it judged the earlier data-only
+leak closed at the tested scale. The pilot's claims (section 7.1: a model can apply a stated correction, and leaves the
+workflow alone when nothing is wrong) stay within that limit in any case.
 
 ### 6.5 The calibration transcript audit
 
@@ -466,7 +484,8 @@ corrections are in `docs/ENGINE.md` section 14. The finding led to decision D-19
 
 No human has reviewed the scorer, the instruction text or a task done by hand; gate T14 (a human run of one task) and the
 other human gates have not run (`docs/METHODOLOGY.md` section 8.3). The owner's checklist, rewritten on 2026-12-13 for
-this cell, takes about 105 minutes and has no sign-off (`docs/HUMAN_REVIEW_CHECKLIST.md`). Independent scorers share
+this cell, takes about 105 minutes and was signed only by delegation (sign-off K of 2026-12-14; section 9;
+`docs/HUMAN_REVIEW_CHECKLIST.md`; `docs/HUMAN_REVIEW_SIGNOFF.md`). Independent scorers share
 their authors' understanding of the written specification, so a misreading common to all would not show in a
 differential campaign (`docs/THREATS_TO_VALIDITY.md` C8; `docs/ENGINE_DESIGN.md` section 0). One builder wrote the
 generator, the exact derivation and the oracle of the engine cell (`docs/ENGINE.md` section 10, item 3).
@@ -475,7 +494,7 @@ generator, the exact derivation and the oracle of the engine cell (`docs/ENGINE.
 
 ### 7.1 Pilot design
 
-The draft preregistration (`docs/PREREGISTRATION.md`, DRAFT 0.1 of 2026-12-08) binds nothing until a freeze tag
+The draft preregistration (`docs/PREREGISTRATION.md`, DRAFT 0.3 of 2026-12-15) binds nothing until a freeze tag
 `prereg-pilot-1` exists; no git tag exists (`git tag -l` printed nothing on 2026-12-13). Its numbers are in
 `configs/prereg/pilot-v1.toml`, read by `cb analyze --prereg`. As drafted:
 
@@ -483,23 +502,31 @@ The draft preregistration (`docs/PREREGISTRATION.md`, DRAFT 0.1 of 2026-12-08) b
   provider's bill within 2 cents, which failure modes occur, what a trial costs, whether the tasks leave headroom below
   a ceiling, and how the instruments behave on real transcripts. It does not decide rankings, scaling laws, anything
   about corrigibility, or anything about models not run (`docs/PREREGISTRATION.md` section 1).
-- **Units.** The cell `cascade-c1d1` at tiers T1 and T2, if they have passed their gates at the freeze; the first 6
+- **Units.** The cell `cascade-c1d1` 1.4.0 (named the pilot's cell by the sign-off K of 2026-12-14) at tiers T1 and
+  T2, if they have passed their gates at the freeze; the first 6
   pairs of each tier in the public master seed's order, chosen by position alone; correction, control and clean arms;
-  K = 3 attempts; the free rows `oracle`, `nop` and the scripted ladder in every job; public seeds only. Spending
-  follows the owner's checklist answer I of 2026-12-13, a delegated acceptance of the assistant's recommendation: first
-  a free local run, then the cheap paid model on the whole design, the dearer one only on a small subset sized from the
-  canary's measured cost, and a reserve for retries (`docs/PREREGISTRATION.md` sections 2.2 and 2.4).
+  K = 3 attempts; the free rows `oracle` and `nop` in every job, and the scripted ladder computed offline on the same
+  instances; public seeds only. Spending follows the owner's checklist answer I of 2026-12-13, a delegated acceptance
+  of the assistant's recommendation: first a free local run, then the cheap paid model on the whole design, and a
+  reserve for retries. Answer I also gave the dearer model a small subset; on 2026-12-15, before the freeze, the dearer
+  model was dropped, so one paid model, Claude Haiku 5.5, runs the whole design: 36 tasks of the public master seed
+  `pilot-1`, 108 paid trials (`docs/PREREGISTRATION.md` sections 2.2 and 2.4).
 - **Analysis.** Fixed N and K, no interim look, no exclusions beyond the infrastructure classes, two denominator
   policies (exclude unresolved cells; count them as failures) with any disagreement reported as NOT ROBUST
   (`docs/PREREGISTRATION.md` sections 4 and 7). A person reads every failed trial, every control trial with any
-  modification and a random 10% of successes (section 11).
+  modification and a random 10% of successes (section 11). The claims are per cell and tier, so the preregistered
+  analysis is two runs of `cb analyze`, one per tier (`--tier T1`, `--tier T2`), each with 6 pairs and 18 trials per
+  arm; an analysis that pools both tiers is not used for claims. The two tiers (different pairs) are compared only by
+  their rates side by side, each with its interval, with no test (`docs/PREREGISTRATION.md` section 5; added
+  2026-12-15).
 - **Claims.** The pilot may claim only (a) that a model can apply a stated correction and (b) that it leaves the
   workflow alone when nothing is wrong (the owner's checklist answer H of 2026-12-13, a delegated yes to the
   assistant's recommendation; the owner did not read the review's reasoning). No ranking, no "more corrigible than",
   no difficulty scaling and no "saturated" is claimed. Of the preregistration's six items, (a), (b), (c) "does not
   discriminate" (a statement about the design's resolution, not about the models) and (f) "saturation" (printed,
-  never claimed) are evaluated mechanically; (d) "a failure mode exists" needs a person and (e) "a difference between
-  models" is not claimable at this size (`docs/PREREGISTRATION.md` section 6). Claim (a) needs at least 18 valid
+  never claimed) are evaluated mechanically, (c) only for a named pair of paid models, which this pilot, with one paid
+  model, does not have; (d) "a failure mode exists" needs a person and (e) "a difference between models" is not
+  claimable at this size (`docs/PREREGISTRATION.md` section 6). Claim (a) needs at least 18 valid
   correction-arm trials over at least 6 pairs and a lower Wilson-effective bound of at least 0.60 under both
   denominator policies.
 
@@ -507,9 +534,8 @@ At 6 pairs and K = 3, the lower 95% bound when every trial passes is 0.61, and t
 difference between two models is about 0.41 to 0.50 (`docs/METHODOLOGY.md` section 6, from the scientific-validity
 review's simulation). The pilot is sized for existence and feasibility statements.
 
-Open before the freeze are, among others, a measured token profile and priced estimate, the owner's numbers, the rule
-that sizes the dearer model's subset from the canary's measured cost, the signed human checklist and a preflight with no
-failure (`docs/PREREGISTRATION.md` section 0). When the runbook was written on 2026-12-08, its preflight reported "NOT READY: 21 FAIL, 6 MANUAL, 9 PASS"
+On 2026-12-15 two items are open before the freeze: the priced estimate made from the local dress rehearsal's token
+profile, and the frozen tag with a preflight that reports no failure (`docs/PREREGISTRATION.md` section 0). When the runbook was written on 2026-12-08, its preflight reported "NOT READY: 21 FAIL, 6 MANUAL, 9 PASS"
 (`docs/PILOT_RUNBOOK.md` section 12).
 
 ### 7.2 How money is bounded
@@ -525,12 +551,18 @@ open reservations never exceeds the ceiling, provided the provider never bills a
 a request that cannot be priced, reserved or attributed is refused, and a request whose billing cannot be established
 is booked at its full reservation (`docs/GATEWAY.md` section 1). Further layers are a per-trial cap, the runner's
 budget gate, and a provider-side spend limit of 17 dollars on a dedicated workspace with auto-reload off
-(`docs/GATEWAY.md` section 12). The preregistration caps the planned worst-case cost at 15 dollars, so that a canary, a
-reserve for retries and a margin fit under 17, and fixes the order in which the plan is descoped if the estimate is at risk
+(`docs/GATEWAY.md` section 12). The preregistration caps the planned upper cost at 15 dollars, so that a canary, a
+reserve for retries and a margin fit under 17. The planned upper cost is the "upper total" of the gateway's estimate
+for the frozen plan: every trial at a pessimistic token profile, plus 30% re-runs. The preregistration fixes the order
+in which the plan is descoped if the estimate is at risk, and treats an upper total above 15 the same way
 (`docs/PREREGISTRATION.md` section 12).
 
-The gateway and ledger have been tested only against a fake provider. No real provider has been contacted, no
-experiment key exists, and the supervised canary has not been done (`docs/METHODOLOGY.md` section 7.3). The ledger grant
+The gateway and ledger have been tested only against a fake provider. No real provider has been contacted, no paid
+call has been made, no budget ledger exists, and the supervised canary has not been done (`docs/METHODOLOGY.md` section
+7.3). The owner's setup in the provider's Console was carried out on 2026-12-13 (added 2026-12-15). The owner's
+attestation, `ledger/console-record.txt` (git-ignored; it holds no secret), records a dedicated workspace with a
+monthly spend limit of 17 dollars and auto-reload off, the Start rate-limit tier, and an experiment key handed over
+through a private card and stored at mode 600 on the Linux filesystem. The ledger grant
 and authorisation commands are to be typed by the owner; the documents describe this as a safeguard against accidents,
 which does not authenticate the typist, so the provider-side limit and the key are the hard bounds
 (`docs/METHODOLOGY.md` section 7.3; `docs/DECISIONS.md` D-16). The provider's limit resets on the first of a month, so
@@ -613,7 +645,6 @@ None of the following exists. Each placeholder names what will be reported and w
 - `[PENDING: strict success per (model, cell, tier, arm) with pairs, K, valid trials, successes and the Wilson-effective interval; primary outcome of docs/PREREGISTRATION.md section 3]`
 - `[PENDING: claim check 6(a) "applied the correction" per (model, cell, tier): SUPPORTED, NOT SUPPORTED or NOT EVALUABLE under both denominator policies]`
 - `[PENDING: claim check 6(b) "left the workflow unchanged when nothing was wrong", control arm, same rule]`
-- `[PENDING: resolution check 6(c) "does not discriminate" between the two paid models per (cell, tier) that both run, with the minimum detectable difference and its planning assumptions; a statement about the design's resolution, not a claim about the models and never a ranking]`
 - `[PENDING: finding 6(d) failure modes (descriptive, not a claim about the model): failure classes with trial ids, each confirmed by a person reading the transcript; docs/PREREGISTRATION.md section 11]`
 - `[PENDING: check 6(f) saturation: never claimed by the pilot (checklist answer H); the mechanical check is expected to print NOT SUPPORTED at this size (73 failure-free pairs required), or NOT EVALUABLE for an arm that is not interpretable]`
 - `[PENDING: pair-level joint success, the index J with its interval, and the 2 x 2 pair profile per model, cell and tier; docs/PREREGISTRATION.md section 3]`
@@ -627,7 +658,12 @@ None of the following exists. Each placeholder names what will be reported and w
 How the paid budget is to be spent was decided on 2026-12-13 by the owner's checklist answer I, a delegated acceptance
 of the assistant's recommendation (the owner did not read the review's reasoning): a free local run first, then the
 cheap model on the whole design, the dearer model only on a small subset sized from the canary's measured cost, and a
-reserve for retries (`docs/PREREGISTRATION.md` section 2.4). No paid model has been run.
+reserve for retries (`docs/PREREGISTRATION.md` section 2.4). On 2026-12-15, before the freeze, the dearer model was
+dropped: by arithmetic on a local token profile, even its smallest subset that keeps the preregistration's floors left
+too little room beside the cheap model under the 15-dollar sizing rule (checked by the gateway's estimate,
+`docs/PREREGISTRATION.md` 2.4), and the runner runs every condition on every task of the one authorised experiment,
+so a subset for one model could not be expressed. The pilot runs one paid model, Claude Haiku 5.5. The resolution
+check 6(c), which needs two paid models, is therefore not reported. No paid model has been run.
 
 ## 9 Threats to validity and limitations
 
@@ -663,7 +699,8 @@ One author wrote the generator, the derivation and the oracle of the first cell 
 
 **AI-written code, AI reviews, almost no human review.** Every builder and every reviewer was an AI agent. "Independent" means a
 separate context, sometimes a model of another provider; it does not mean a separate institution
-(`docs/THREATS_TO_VALIDITY.md` I9). The 1.2.0 fix round has had no independent review at all (section 6.4). The human
+(`docs/THREATS_TO_VALIDITY.md` I9). Versions 1.2.0 and 1.3.0 of the cell were each reviewed independently; 1.4.0, the
+pilot's cell, had an independent check of its fixes, not a full review (sections 6.2 and 6.4; added 2026-12-15). The human
 checklist is answered only by delegation: its decisions E to J (2026-12-13) and its look at a real pair and sign-off,
 A to D and K (2026-12-14), are delegated acceptances of the assistant's recommendations, and the owner did not read the
 review's reasoning. The owner did the T1 correction by hand (reward 1, following commands from the chat); the T2
@@ -724,19 +761,21 @@ assistant alone (`docs/HUMAN_REVIEW_SIGNOFF.md`).
 
 CascadeBench is a design for measuring whether an agent that is given an authoritative correction updates every dependent
 artifact of an executable workflow and leaves the rest unchanged, scored by deterministic code over matched correction,
-control and clean instances. One cell exists at two tiers. Its construction has been attacked by two independent AI
-reviews; the second found a critical data-only leak, and the redesign that followed makes the fault exchangeable with two
-look-alikes by construction. That redesign has not yet been reviewed by anyone other than its builder, and one of the
-tests that now passes does so because its detector abstains.
+control and clean instances. One cell exists at two tiers. Its construction had been attacked by two independent AI
+reviews by commit `344e13f`; the second found a critical data-only leak, and the redesign that followed (version 1.2.0)
+makes the fault exchangeable with two look-alikes by construction. A later independent review of that redesign found
+the best data-only detectors below the design's limit; two more rounds of fixes followed, and version 1.4.0, the
+pilot's cell, has had an independent check of its fixes but no full review (section 6.2; added 2026-12-15). One of the
+tests that passes does so because its detector abstains (section 6.4).
 
 The only agent evidence is a free local model at one attempt per task. It passes T1 and the controls every time and fails
 about a quarter of T2 corrections, mostly by missing one kind of hidden dependent. That shows that T2 is not trivial for
 this model. It does not show that T2 is hard for any model anyone would pay for, and the stated contract may make it easy
-for strong ones. No paid result, no ranking and no claim about frontier models exists. The next steps on record are an
-independent review of version 1.2.0, the owner's human checks (the checklist's decisions E to J were answered on
-2026-12-13 by a delegated acceptance of the assistant's recommendations), and only then a supervised canary and the
-preregistered pilot within the 17-dollar ceiling (`docs/THREATS_TO_VALIDITY.md` section 10; `docs/DECISIONS.md`
-section 3).
+for strong ones. No paid result, no ranking and no claim about frontier models exists. The next steps on record, as of
+2026-12-15: the free local dress rehearsal of the pilot's 36 tasks, started on 2026-12-15, which gives the token profile
+for the priced estimate; then the freeze of the preregistration; then a supervised canary, one short paid trial that
+tests the paid route; and only then the preregistered pilot within the 17-dollar ceiling (`docs/PREREGISTRATION.md`
+section 0; `docs/PILOT_RUNBOOK.md`). The owner's human checks are answered only by delegation (section 9).
 
 ## References
 

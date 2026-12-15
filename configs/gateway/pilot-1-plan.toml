@@ -1,0 +1,45 @@
+# The gateway plan of pilot-1 (docs/PILOT_RUNBOOK.md 0.6 and 0.7; docs/GATEWAY.md section 9): what
+# `cb gateway estimate` prices. Every token number is the free local dress rehearsal's profile
+# (configs/experiments/local-pilot-1.toml, the same 36 tasks, K = 3, max_turns 30), built by the
+# program of the runbook's Appendix A.3: typical = the median trial; pessimistic = each quantity at
+# its own 90th percentile, requests, tool-result and output tokens times 1.5; uncached input tokens
+# are assumed (150 and 300). The pessimistic trial is then bounded (the owner's decision of
+# 2026-12-15, docs/PREREGISTRATION.md 12): at most 30 requests (the step limit) and a last prompt of
+# at most max_prompt_tokens (the largest prompt of the rehearsal x 1.5), the tool result per request
+# cut first; the "# pessimistic bound" lines say what was cut. A local model's steps and tokens are
+# not an API model's: this is an estimate, replaced by measured per-trial costs only after the
+# first batch (runbook 4.9).
+
+[plan]
+name = "pilot-1"
+ceiling_usd = "17"
+concurrency = 4
+retry_fraction = "0.10"
+max_retry_fraction = "0.30"
+per_session_cap_usd = "1"
+per_request_cap_usd = "0.50"
+
+# profile-source: jobs/local-pilot-1/results.jsonl sha256:f3b0b25d7d85d85b9ba4d957a09056aee2179f04d3389c01146cb62090f2e920
+[[conditions]]
+id = "haiku-gw"
+model = "claude-haiku-5-5"
+effort = "medium"
+trials = 108
+max_tokens = 8192
+max_prompt_tokens = 62664   # the largest prompt seen in the rehearsal x 1.5
+# pessimistic bound: requests 31 -> 30 (the step limit)
+# pessimistic bound: last prompt 124129 -> at most 62664: tool result 2433 -> 313, output 1782 -> 1782 per request
+
+[conditions.typical]
+requests = 10
+prefix_tokens = 1484
+tool_result_tokens = 998
+output_tokens = 811
+uncached_input_tokens = 150
+
+[conditions.pessimistic]
+requests = 30
+prefix_tokens = 1594
+tool_result_tokens = 313
+output_tokens = 1782
+uncached_input_tokens = 300

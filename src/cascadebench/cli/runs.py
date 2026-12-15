@@ -32,6 +32,7 @@ __all__ = [
     "planned_units",
     "read_results",
     "render_analysis",
+    "task_tiers",
 ]
 
 ANALYSIS_FORMAT: Final = "cascadebench.cli.analyze/1"
@@ -217,6 +218,40 @@ def read_results(run_dir: Path) -> tuple[list[dict[str, Any]], str]:
     return records, hashlib.sha256(raw).hexdigest()
 
 
+def task_tiers(
+    task_dirs: Sequence[str | Path], records: Sequence[Mapping[str, Any]]
+) -> dict[str, str]:
+    """Task id -> tier (the task metadata ``tier``, for example ``"T1"``), for ``cb analyze --tier``.
+
+    A task's rows carry the tier in ``task_metadata`` (copied from its ``task.toml`` when the
+    trial was reconciled); a task of the spec with no row yet is read from its directory, whose
+    name is its task id.  A task whose rows disagree about the tier is an error: the subset would
+    be ambiguous.  A task with no recorded tier is simply absent from the map.
+    """
+    from cascadebench.runner.science import task_metadata
+
+    tiers: dict[str, str] = {}
+    for row in records:
+        meta = row.get("task_metadata")
+        value = meta.get("tier") if isinstance(meta, Mapping) else None
+        task = row.get("task_id")
+        if not isinstance(value, str) or not isinstance(task, str):
+            continue
+        if tiers.setdefault(task, value) != value:
+            raise CliError(
+                f"the rows of task {task} record two tiers ({tiers[task]} and {value}):"
+                " a subset by tier would be ambiguous"
+            )
+    for directory in task_dirs:
+        path = Path(directory)
+        if path.name in tiers or not path.is_dir():
+            continue
+        value = task_metadata(path).get("tier")
+        if isinstance(value, str):
+            tiers[path.name] = value
+    return tiers
+
+
 def planned_units(run_dir: Path) -> dict[str, int]:
     """Planned units per condition, from ``plan.json`` (empty when it is missing)."""
     try:
@@ -320,6 +355,14 @@ def render_analysis(document: Mapping[str, Any], *, show_infrastructure: bool = 
         f" ({'complete' if document['complete'] else 'INCOMPLETE'} run)",
         f"seed {rng['seed']} ({rng['derivation']})",
     ]
+    subset = document.get("subset")
+    if subset:
+        lines.insert(
+            1,
+            f"subset: tier {subset['tier']} only, {subset['n_tasks']} of the run's tasks (tiers in"
+            f" the run: {', '.join(subset['tiers_in_run'])}); every figure and claim check below"
+            " is this tier's",
+        )
     pair_report = document.get("pair_report")
     if pair_report:
         # Only a run with matched pairs (or --prereg) gets this line and the report below.

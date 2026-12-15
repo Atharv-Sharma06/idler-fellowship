@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from gwsupport import EXPERIMENT, MODELS, Harness, TickingClock, make_ledger
+from gwsupport import EXPERIMENT, MODELS, PRICING_PATH, Harness, TickingClock, make_ledger
 from mock_upstream import FAKE_KEY, usage
 
 from cascadebench.budget import Ledger, load_price_table
@@ -83,7 +84,11 @@ def test_verify_refuses_every_unsafe_setup(
     elif breakage == "loose-key":
         config.api_key_file.chmod(0o644)
     elif breakage == "stale":
-        path = write_config(tmp_path, config, max_price_age_days="0")
+        # a copy of the real table dated long ago: stale whatever today and as_of are
+        old = tmp_path / "old-pricing.toml"
+        text = PRICING_PATH.read_text(encoding="utf-8")
+        old.write_text(re.sub(r"(?m)^as_of = .*$", "as_of = 2020-01-01", text), encoding="utf-8")
+        path = write_config(tmp_path, config, pricing_path=f'"{old}"', max_price_age_days="0")
     elif breakage == "ceiling-reached":
         Ledger(config.ledger).record_spend(
             experiment=EXPERIMENT,

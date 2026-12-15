@@ -251,7 +251,7 @@ exit. Nothing running: exit 0, and no request is left behind for a later runner 
 than the runner's lock is discarded unread). To stop a runner by hand: Ctrl-C in its terminal, or
 `kill -INT <pid>` of the `cb run`/`cb resume` process; never `kill -9`.
 
-### `cb analyze RUN_DIR [--pair A:B ...] [--invalid-policy exclude|count_as_zero] [--sensitivity|--no-sensitivity] [--allow-mixed-model-kinds] [--unpaired error|drop] [--adjustment holm|bh|by] [--confidence C] [--seed N] [--out FILE] [--allow-incomplete] [--prereg FILE] [--min-valid-attempts N]`
+### `cb analyze RUN_DIR [--pair A:B ...] [--invalid-policy exclude|count_as_zero] [--sensitivity|--no-sensitivity] [--allow-mixed-model-kinds] [--unpaired error|drop] [--adjustment holm|bh|by] [--confidence C] [--seed N] [--out FILE] [--allow-incomplete] [--prereg FILE] [--min-valid-attempts N] [--tier T]`
 
 Reads `RUN_DIR/results.jsonl` and calls `cascadebench.stats.evaluation_report` with
 `expected_attempts` = the spec's K and an explicit `numpy.random.default_rng(seed)`. The seed is
@@ -325,6 +325,14 @@ the run's spec hash, the SHA-256 of `results.jsonl`, the record count, the RNG a
 * `--min-valid-attempts N`: analysable cells need at least N valid attempts (default 2, lowered to
   the planned attempts per cell when that is 1; with `--prereg` the file's number, and a different N
   is refused).
+* `--tier T`: analyse only the tasks whose task metadata `tier` is `T` (for example `T1`): their
+  rows, their planned units (`plan.json`) and the stops of those units, so that every figure,
+  infrastructure count and claim check is that tier's, exactly as for a run that held only those
+  tasks (`tests/cli/test_cli_analyze_tier.py`). The JSON gets a `subset` block (`tier`, `tasks`,
+  `n_tasks`, `tiers_in_run`) and the text a `subset:` line. A tier that no task of the run has, or a
+  task of the run that records no tier or two tiers, is refused. It exists because a preregistration
+  can state its claims per tier while one condition runs the tasks of several tiers (pilot-1,
+  `docs/PREREGISTRATION.md`); without it the claim checks pool the tiers.
 * `--prereg FILE`: a preregistration (TOML, strict schema; template
   `configs/prereg/pilot-v1.toml`; keys and ranges in `docs/METRICS.md` section 11.5). Its numbers
   replace the defaults (`confidence`, the primary invalid-trial policy and `min_valid_attempts` of the

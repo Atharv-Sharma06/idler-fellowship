@@ -16,7 +16,7 @@ from typing import Any
 
 import litellm
 import pytest
-from gwsupport import Harness
+from gwsupport import PRICES_AS_OF, Harness
 from harbor.llms.lite_llm import LiteLLM
 from mock_upstream import Reply, usage
 
@@ -88,9 +88,9 @@ def test_without_an_explicit_max_tokens_litellm_asks_for_128000_and_is_refused(
 def test_a_final_refusal_reaches_the_agent_as_an_authentication_error_and_is_not_retried(
     start_gateway: Factory, scenario: str
 ) -> None:
-    from datetime import date
+    from datetime import timedelta
 
-    clock = {"today": date(2026, 12, 7)}
+    clock = {"today": PRICES_AS_OF + timedelta(days=2)}
     overrides: dict[str, Any] = {"today": lambda: clock["today"]}
     if scenario == "ceiling":
         overrides.update(ceiling_usd=D("0.001"), per_request_cap_usd=D("0.001"))
@@ -106,7 +106,7 @@ def test_a_final_refusal_reaches_the_agent_as_an_authentication_error_and_is_not
     elif scenario == "ledger":
         h.config.ledger.write_bytes(h.config.ledger.read_bytes() + b"junk\n")
     elif scenario == "stale":
-        clock["today"] = date(2028, 1, 1)
+        clock["today"] = PRICES_AS_OF + timedelta(days=400)
 
     started = time.monotonic()
     with pytest.raises(litellm.AuthenticationError):

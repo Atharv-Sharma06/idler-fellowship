@@ -1,0 +1,19 @@
+# The gateway configuration of the canary of pilot-1 (docs/PILOT_RUNBOOK.md 3.1): a supervised,
+# tiny paid test on the SAME ledger as the pilot, under its own experiment name and a 2 USD ceiling
+# that counts everything on the ledger. Nothing here is secret.
+
+[gateway]
+experiment = "pilot-1-canary"
+ledger = "../../ledger/ledger.jsonl"
+ceiling_usd = "2"
+per_request_cap_usd = "0.50"
+per_session_cap_usd = "1.00"
+max_uncertain_spend_usd = "0.50"
+models = ["claude-haiku-5-5"]
+api_key_file = "~/.config/cascadebench/pilot-anthropic.key"
+upstream_base_url = "https://api.anthropic.com"
+host = "127.0.0.1"
+port = 18435                       # the canary spec's [routes] gateway_port; never up at the same time as the pilot's
+max_output_tokens = 8192
+max_concurrent = 1
+max_consecutive_upstream_failures = 3

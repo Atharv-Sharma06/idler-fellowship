@@ -16,8 +16,10 @@
 # What differs from the paid spec, by necessity: the model, the sampling (the local model needs an
 # explicit temperature; the paid model gets the provider's default) and summarisation (left at the
 # agent's default here, as in every local calibration, because the local context is 64k tokens).
-# Its trajectories give the plan's first token profile (Appendix A.3); a local model's steps and
-# tokens are not an API model's, and the canary replaces the profile with measured numbers.
+# Its trajectories give the plan's token profile (Appendix A.3); a local model's steps and tokens
+# are not an API model's. The canary (one trial) checks the paid route and gives the estimate only
+# its largest request reservation; the first batch of the paid run gives the first measured
+# per-trial costs (docs/PILOT_RUNBOOK.md 3.11 and 4.9).
 
 name = "local-pilot-1"
 description = "Free local dress rehearsal of pilot-1: cascade-c1d1 1.4.0, T1 and T2, 6 pairs each, three arms, K = 3, with oracle and nop."

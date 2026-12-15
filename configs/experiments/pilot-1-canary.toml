@@ -1,0 +1,44 @@
+# The canary of pilot-1 (docs/PILOT_RUNBOOK.md 3.1 and 3.7): ONE real Terminus-2 trial of the pilot's
+# paid condition, through the canary gateway (configs/gateway/pilot-1-canary.toml, 2 USD ceiling on
+# the same ledger), to test the plumbing against the real provider before the pilot. Its reward
+# does not matter and is never analysed. The task is the first T2 correction of the pilot;
+# max_turns is cut to 6, so the trial is shorter than a pilot trial (30 turns) and its tokens are
+# not a profile of one: the plan's profile stays the dress rehearsal's (docs/PREREGISTRATION.md 2.2).
+
+name = "pilot-1-canary"
+description = "Canary of pilot-1: one Terminus-2 trial of Claude Haiku 5.5 through the gateway on one pilot task (plumbing test, not a result)."
+tasks = [
+  "../../generated/pilot-1/tasks/c1d1-3-5bcfa099",
+]
+attempts = 1
+batch_size = 1
+
+[retry]
+max_attempts = 1
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 0
+max_paid_reruns = 0
+
+[routes]
+gateway_port = 18435
+gateway_config = "../gateway/pilot-1-canary.toml"
+gateway_plan = "../gateway/pilot-1-canary-plan.toml"
+
+[[conditions]]
+id = "haiku-gw"
+agent = "terminus-2"
+route = "gateway"
+model = "anthropic/claude-haiku-5-5"
+base_url = "http://127.0.0.1:18435"
+api_key_name = "CB_GATEWAY_TOKEN"
+kwargs = { max_turns = "6", enable_summarize = "false" }
+
+[conditions.sampling]
+temperature = "provider-default"
+max_tokens = 8192
+seed = "unseeded"
+
+[conditions.cost]
+expected_usd = "0.0041"
+upper_usd = "0.0123"
+assumption = "cb gateway estimate of configs/gateway/pilot-1-canary-plan.toml on 2026-12-15: 0.004094225 expected and 0.012252105 upper for the one trial (rounded up), 6 and 8 requests at the dress rehearsal's sizes per request"

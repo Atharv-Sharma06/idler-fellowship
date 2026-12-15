@@ -214,13 +214,20 @@ condition (model build, quantisation, runtime version, context, sampling) and ne
 ```bash
 cb analyze jobs/NAME --pair A:B --invalid-policy exclude --out analysis.json
 cb analyze jobs/NAME --prereg configs/prereg/pilot-v1.toml      # pair-level report and claim checks
+# pilot-1, the preregistered analysis: one run per tier
+cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --tier T1 --out jobs/pilot-1/analysis-T1.json
+cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --tier T2 --out jobs/pilot-1/analysis-T2.json
 ```
 
 `cb analyze` reads `results.jsonl`, uses a random seed derived from the run's spec hash (recorded in the output;
 `--seed` overrides it), reports both denominator policies, and with `--prereg` prints the SHA-256 of the file it was
 given and evaluates the claim rules mechanically (SUPPORTED, NOT SUPPORTED, NOT EVALUABLE). Without `--prereg` the
-report says it is exploratory and prints no claim check. The shipped `pilot-v1.toml` is a **template**, not a
-frozen preregistration. `cb analyze --help` lists the options **verified**.
+report says it is exploratory and prints no claim check. `--tier` keeps only the tasks whose task metadata gives that
+tier, so every figure, interval, infrastructure count and claim check is that tier's, and it records the subset in
+the analysis JSON (`subset`). The claims of pilot-1 are per cell and tier, so its preregistered analysis is the two
+runs above; a run without `--tier` pools both tiers and is not used for claims
+([PREREGISTRATION.md](PREREGISTRATION.md) section 5). The shipped `pilot-v1.toml` is decided (checklist answer G)
+but not frozen. `cb analyze --help` lists the options **verified** (`--tier` included, checked on 2026-12-15).
 
 ## 4. What is deterministic and what is not
 
@@ -242,9 +249,14 @@ frozen preregistration. `cb analyze --help` lists the options **verified**.
   committed (a git-ignored `.key` file written by `SecretStore`). No held-out set exists yet and the owner has not
   decided who holds the seed (DECISIONS D-10). Until then only public seeds are used.
 - **The provider key and the dedicated workspace.** The experiment key lives only in a mode 0600 file outside the
-  repository and is read only by the gateway. No key exists today **verified**.
+  repository and is read only by the gateway. The owner's setup was carried out on 2026-12-13: the owner's
+  attestation `ledger/console-record.txt` (git-ignored; it holds no secret) records a dedicated workspace with a
+  monthly spend limit of 17 US dollars, the Start rate-limit tier, and the key handed over by the private card and
+  stored at mode 600 on the Linux filesystem **documented** (an attestation; the key file was not opened to write
+  this). No paid call has been made.
 - **The budget ledger.** It holds the owner's name and approval texts and is git-ignored (`/ledger/*`); none
-  exists **verified**. Publishing it or its head is the owner's deliberate decision.
+  exists **verified** (checked again on 2026-12-15: `ledger/` holds only the owner's console record). Publishing it
+  or its head is the owner's deliberate decision.
 - **Raw transcripts and held-out run folders.** A run folder of held-out tasks contains their answers and is as
   secret as the set.
 - **The console figures** the ledger is reconciled against.
@@ -259,9 +271,14 @@ The procedure is [PILOT_RUNBOOK.md](PILOT_RUNBOOK.md) step 0.11 (**documented**;
 repository, not on this one). **No freeze tag exists** **verified** (`git tag -l` is empty), so none of this
 can be checked yet **planned**.
 
-1. The design (preregistration TOML, experiment spec, gateway configuration, planned-run file, price table,
+1. The design (preregistration TOML, experiment spec, gateway configuration, gateway plan, price table,
    sign-off, family code, every task's scorer and tree digest) is committed, then recorded as hashes in an
-   **annotated** git tag `prereg-pilot-1`, made with `scripts/pilot_preflight.sh --make-freeze-message`.
+   **annotated** git tag `prereg-pilot-1`, made with `scripts/pilot_preflight.sh --make-freeze-message`. For pilot-1
+   the message also hashes, by `--extra ROLE=PATH`, the prose preregistration (`design`), the ladder file and its
+   program (`ladder`, `ladder-script`) and the canary's spec, gateway configuration and plan; the command refuses
+   while any of these files still holds `TBD-ESTIMATE` or `<<FILL`. Lines that start with `note ` (the estimate's
+   expected and upper totals, any descope) are appended before the tag is made; the preflight reads only the
+   `file`, `tree` and `value` lines ([PREREGISTRATION.md](PREREGISTRATION.md) section 12).
 2. `scripts/pilot_preflight.sh --stage design ...` must show `prereg.schema`, `prereg.file`, `prereg.freeze` and
    `prereg.hashes` as PASS (documented: "14 recorded hashes match the working tree and the spec hash"). A tag on a
    commit that is not an ancestor of HEAD fails; a lightweight tag is refused; any listed file changed since the
@@ -271,7 +288,9 @@ can be checked yet **planned**.
    report. The family version, the generator code hash and the tree digest of each task are in the generation
    manifest; gate T17 regenerates an instance in fresh processes and compares.
 5. A change to the design after the freeze is a new preregistration with a new tag. A budget-only amendment is tagged
-   `prereg-pilot-1-a1`. Whether to push the tag is the owner's decision.
+   `prereg-pilot-1-a1` (then `-a2` and so on), for example when the prices are read again on the day of a canary or
+   launch that is later than the freeze; later preflights name the tag in force with `--freeze-tag`. Whether to push
+   the tag is the owner's decision.
 
 ## 7. Expected run times
 

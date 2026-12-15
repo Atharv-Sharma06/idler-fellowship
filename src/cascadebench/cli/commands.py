@@ -912,6 +912,16 @@ def analyze(
             " (default 2; with --prereg, the preregistration's number).",
         ),
     ] = None,
+    tier: Annotated[
+        str | None,
+        typer.Option(
+            "--tier",
+            help="Analyse only the tasks of this tier (the task metadata `tier`, for example T1):"
+            " every figure, interval, infrastructure count and claim check is then that tier's."
+            " Use it when the preregistered claims are per tier. The subset is recorded in the"
+            " report (`subset`).",
+        ),
+    ] = None,
 ) -> None:
     """Analyse a run with cascadebench.stats.evaluation_report: per-condition means with
     task-clustered intervals and paired comparisons, using a seeded numpy Generator. Results
@@ -936,6 +946,7 @@ def analyze(
         planned_units,
         read_results,
         render_analysis,
+        task_tiers,
         utc_now_text,
     )
     from cascadebench.cli.sensitivity import (
@@ -995,12 +1006,56 @@ def analyze(
     records, digest = read_results(directory)
     if not records:
         raise CliError(f"{directory / 'results.jsonl'} holds no results yet")
+    units = plan_unit_list(directory)
+    planned = planned_units(directory)
+    stops = journal_stops(directory)
+    subset: dict[str, Any] | None = None
+    if tier is not None:
+        tiers = task_tiers([str(t) for t in spec.tasks], records)
+        seen = {str(r.get("task_id")) for r in records} | {
+            str(u.get("task_id")) for u in units or ()
+        }
+        in_run = sorted({tiers[task] for task in seen if task in tiers})
+        keep = {task for task, value in tiers.items() if value == tier}
+        unknown = sorted(seen - set(tiers))
+        if unknown:
+            raise CliError(
+                f"--tier {tier}: {len(unknown)} task(s) of the run record no tier"
+                f" ({', '.join(unknown[:3])}{' ...' if len(unknown) > 3 else ''}), so the subset"
+                " cannot be formed",
+                EXIT_USAGE,
+            )
+        if not keep & seen:
+            raise CliError(
+                f"--tier {tier}: no task of this run has that tier (tiers in the run:"
+                f" {', '.join(in_run) or 'none'})",
+                EXIT_USAGE,
+            )
+        records = [r for r in records if r.get("task_id") in keep]
+        if not records:
+            raise CliError(f"--tier {tier}: no result of a task of that tier yet")
+        if units is not None:
+            units = [u for u in units if u.get("task_id") in keep]
+            planned = {}
+            for unit in units:
+                planned[str(unit.get("condition"))] = planned.get(str(unit.get("condition")), 0) + 1
+            if stops is not None:
+                kept_units = {str(u.get("unit_id")) for u in units}
+                stops = {k: v for k, v in stops.items() if k in kept_units}
+        else:
+            stops = None  # without plan.json no stop can be placed in a tier: unknown, not zero
+        subset = {
+            "tier": tier,
+            "tasks": sorted(keep & seen),
+            "n_tasks": len(keep & seen),
+            "tiers_in_run": in_run,
+        }
     kinds = {c.id: c.model_kind for c in spec.conditions}
     try:
         groups = group_by_model_kind(kinds, pairs, allow_mixed=allow_mixed_model_kinds)
     except ModelKindError as exc:
         raise Refused(str(exc)) from exc
-    infra = infrastructure_summary(records, planned_units(directory))
+    infra = infrastructure_summary(records, planned)
     has_unresolved = any(row["unresolved_infra"] for row in infra.values())
     want_sensitivity = has_unresolved if sensitivity is None else sensitivity
     policy = invalid_policy
@@ -1080,6 +1135,7 @@ def analyze(
         },
         "harbor_version": harbor_version(),
         "invalid_policy": policy,
+        **({"subset": subset} if subset is not None else {}),
         "report": group_documents[0]["report"],
         "groups": group_documents,
         "infrastructure": infra,
@@ -1113,8 +1169,8 @@ def analyze(
             for c in spec.conditions
         },
         attempts_planned=spec.attempts,
-        plan_units=plan_unit_list(directory),
-        unit_stops=journal_stops(directory),
+        plan_units=units,
+        unit_stops=stops,
         prereg=prereg,
         min_valid_attempts=min_valid_attempts,
         confidence=confidence,

@@ -37,12 +37,17 @@ from cascadebench.gateway import GatewayConfig, GatewayServer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRICING_PATH = REPO_ROOT / "configs" / "pricing.toml"
+#: The date of the real price table. The tests' clocks are set relative to it, so that
+#: re-reading the live prices on the day of a run (docs/PILOT_RUNBOOK.md 0.4), which moves
+#: as_of, does not break them.
+PRICES_AS_OF: date = load_price_table(PRICING_PATH).as_of
 EXPERIMENT = "pilot"
 MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
 
 __all__ = [
     "EXPERIMENT",
     "MODELS",
+    "PRICES_AS_OF",
     "PRICING_PATH",
     "REPO_ROOT",
     "Harness",
@@ -218,7 +223,8 @@ def start_gateway(
         server = GatewayServer(
             config,
             ledger=Ledger(config.ledger, lock_timeout_s=60, clock=TickingClock()),
-            today=today,
+            # the table's own date unless a test sets one: gateways built here do not age with the calendar
+            today=today if today is not None else (lambda: PRICES_AS_OF),
         )
         server.start()
         client = httpx.Client(base_url=server.base_url, timeout=60.0, trust_env=False)

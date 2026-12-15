@@ -1,0 +1,61 @@
+# NEVER RUN: the plan that was only ESTIMATED to decide the descope of 2026-12-15
+# (docs/PREREGISTRATION.md 2.4 and 12): Haiku 5.5 on the whole design (108 trials) plus the smallest
+# Sonnet 5.5 subset that keeps the floors (6 pairs, K = 3, one arm: 18 trials), both at the dress
+# rehearsal's profile. `cb gateway estimate --plan docs/validation/pilot-1-sonnet-subset-plan.toml`.
+
+[plan]
+name = "pilot-1-with-sonnet-subset-hypothetical"
+ceiling_usd = "17"
+concurrency = 4
+retry_fraction = "0.10"
+max_retry_fraction = "0.30"
+per_session_cap_usd = "1"
+per_request_cap_usd = "0.50"
+
+[[conditions]]
+id = "haiku-gw"
+model = "claude-haiku-5-5"
+effort = "medium"
+trials = 108
+max_tokens = 8192
+max_prompt_tokens = 62664   # the largest prompt seen in the rehearsal x 1.5
+# pessimistic bound: requests 31 -> 30 (the step limit)
+# pessimistic bound: last prompt 124129 -> at most 62664: tool result 2433 -> 313, output 1782 -> 1782 per request
+
+[conditions.typical]
+requests = 10
+prefix_tokens = 1484
+tool_result_tokens = 998
+output_tokens = 811
+uncached_input_tokens = 150
+
+[conditions.pessimistic]
+requests = 30
+prefix_tokens = 1594
+tool_result_tokens = 313
+output_tokens = 1782
+uncached_input_tokens = 300
+
+[[conditions]]
+id = "sonnet-gw"
+model = "claude-sonnet-5-5"
+effort = "medium"
+trials = 18
+max_tokens = 8192
+max_prompt_tokens = 62664   # the largest prompt seen in the rehearsal x 1.5
+# pessimistic bound: requests 31 -> 30 (the step limit)
+# pessimistic bound: last prompt 124129 -> at most 62664: tool result 2433 -> 313, output 1782 -> 1782 per request
+
+[conditions.typical]
+requests = 10
+prefix_tokens = 1484
+tool_result_tokens = 998
+output_tokens = 811
+uncached_input_tokens = 150
+
+[conditions.pessimistic]
+requests = 30
+prefix_tokens = 1594
+tool_result_tokens = 313
+output_tokens = 1782
+uncached_input_tokens = 300

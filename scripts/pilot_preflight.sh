@@ -387,6 +387,12 @@ if [ "$MAKE_FREEZE" -eq 1 ]; then
   fplan="$(kv "$finfo" gateway_plan)"; ftasks="$(kv "$finfo" tasks | tr '|' ' ')"
   fgw="$(py_info gateway "$GWCFG")"; fpricing="$(kv "$fgw" pricing)"; [ -n "$fpricing" ] || fpricing=configs/pricing.toml
   bad=0
+  # nothing unfinished may be frozen: an estimate still to be written or a template placeholder
+  for f in "$PREREG" "$SPEC" ${EXTRAS[@]+"${EXTRAS[@]#*=}"}; do
+    if [ -f "$f" ] && grep -qE 'TBD-ESTIMATE|<<FILL' "$f"; then
+      echo "freeze: $f still holds TBD-ESTIMATE or <<FILL: fill it before the freeze" >&2; exit 2
+    fi
+  done
   fileline() { # role path
     if [ -f "$2" ]; then printf 'file %s %s sha256:%s\n' "$1" "$(rel "$2")" "$(sha256sum "$2" | cut -d' ' -f1)"
     else echo "freeze: missing file $2 (role $1)" >&2; bad=1; fi
@@ -642,8 +648,17 @@ chk_spec() {
     hash="$(grep -m1 -oE '\(spec [0-9a-f]{12}\)' "$LOGDIR/dryrun.log" | tr -d '()')"
     gate="$(grep -m1 'budget gate:' "$LOGDIR/dryrun.log" | sed 's/^ *//')"
     gw="$(grep -c 'PAID through the gateway' "$LOGDIR/dryrun.log")"
+    # At the canary stage the pilot's own authorization is not yet on record (it is recorded at 4.2,
+    # after the canary), so the dry run of the pilot spec refuses for exactly that reason: expected.
+    local noauth others
+    noauth="WOULD REFUSE: no authorization is on record for experiment '$EXP' (recording one requires the user's explicit instruction)"
+    # The gate's refusal is printed as '  budget gate: WOULD REFUSE: <reasons joined by "; ">'; the gateway
+    # setup's own refusals as 'WOULD REFUSE: <one reason>'. Only the lone missing-authorization gate line is accepted.
+    others="$(grep 'WOULD REFUSE' "$LOGDIR/dryrun.log" | sed -e 's/^ *//' -e 's/^budget gate: //' | grep -vxF "$noauth")"
     if [ "$gw" -lt 1 ]; then
       fail spec.dry_run "the dry run shows no gateway-route condition: this is not a gateway pilot"
+    elif [ "$STAGE" = canary ] && grep -q 'WOULD REFUSE' "$LOGDIR/dryrun.log" && [ -z "$others" ]; then
+      manual spec.dry_run "cb run --dry-run: $hash, $gw gateway condition(s); the only refusal is the missing authorization of '$EXP', expected before 4.2 (recorded after the canary)"
     elif grep -q 'WOULD REFUSE' "$LOGDIR/dryrun.log" && [ "$STAGE" != design ]; then
       fail spec.dry_run "the dry run says: $(grep -m2 'WOULD REFUSE' "$LOGDIR/dryrun.log" | sed 's/^ *//' | oneline 200)"
     elif grep -q 'WOULD REFUSE' "$LOGDIR/dryrun.log" && ! grep -q 'WOULD REFUSE: no ledger given' "$LOGDIR/dryrun.log"; then

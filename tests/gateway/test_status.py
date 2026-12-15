@@ -11,14 +11,14 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 from filelock import FileLock
-from gwsupport import EXPERIMENT, REPO_ROOT, Harness, make_ledger
+from gwsupport import EXPERIMENT, PRICES_AS_OF, REPO_ROOT, Harness, make_ledger
 from mock_upstream import FAKE_KEY, Hang, Reset
 from test_cli import write_config
 
@@ -103,7 +103,7 @@ def test_a_healthy_gateway_is_ready_and_reports_the_budget(start_gateway: Factor
         "anchor_lag": 0,
         "problems": [],
     }
-    assert status["prices_as_of"] == "2026-12-05"
+    assert status["prices_as_of"] == PRICES_AS_OF.isoformat()
     assert status["last_request_at"] == h.log()[-1]["ts"]
     assert status["log"]["outcomes"] == {"ok": 1}
     assert set(status) == STATUS_KEYS
@@ -160,7 +160,7 @@ def test_the_reasons_a_gateway_is_not_ready(start_gateway: Factory) -> None:
     assert revoked["ready"] is False
     assert any("revoked" in reason for reason in revoked["not_ready_reasons"])
 
-    stale = collect_status(h.config, today=date(2027, 6, 1))
+    stale = collect_status(h.config, today=PRICES_AS_OF + timedelta(days=178))
     assert any("price table is stale" in reason for reason in stale["not_ready_reasons"])
 
 

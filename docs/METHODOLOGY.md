@@ -307,8 +307,11 @@ assistant's recommendation; the owner did not read the review's reasoning) the p
 can apply a stated correction and that it leaves the workflow alone when nothing is wrong; "more corrigible
 than", rankings, difficulty scaling and "saturated" are not claimed. The draft preregistration lists six items,
 four of them checked mechanically by `cb analyze` (of which only (a) and (b) are claims), and a list of claims
-that are never made ([PREREGISTRATION.md](PREREGISTRATION.md) section 6). Comparisons between models are
-reported with intervals and with the design's minimum detectable difference beside them; **no p-values**.
+that are never made ([PREREGISTRATION.md](PREREGISTRATION.md) section 6). A comparison between two models would be
+reported with intervals and with the design's minimum detectable difference beside it, and **no p-values**; pilot-1
+runs one paid model and makes no such comparison. Its claims are checked per tier, by one `cb analyze` run for each
+tier (`--tier T1`, `--tier T2`), and its comparison of the two tiers (different pairs) is the two per-tier rates side
+by side, each with its interval, with no test ([PREREGISTRATION.md](PREREGISTRATION.md) section 5).
 
 **Validation of the statistics.** The shipped tools were validated by simulation for 20 or more tasks and at most
 5 attempts; the pilot's 4 to 12 pairs rely on the review's separate simulation of intervals only
@@ -370,9 +373,14 @@ authenticate the typist (any process of the same operating-system user could sup
 limit and the key are the hard bounds.
 
 The honest status: the gateway, the ledger and the runner were tested against a **fake** provider; no real
-provider has been contacted, no experiment key exists, and the supervised canary has not been done. The runbook
-lists 22 conditions under which the pilot must not start. If the ceiling cannot be shown to hold, the specification
-says not to run the paid pilot.
+provider has been contacted and the supervised canary has not been done. The owner's setup
+([OWNER_SETUP.md](OWNER_SETUP.md), phase 1 of the runbook) was carried out on 2026-12-13. The owner's attestation,
+`ledger/console-record.txt` (git-ignored; it holds no secret), records a dedicated workspace with a monthly spend
+limit of 17 US dollars and auto-reload off, the Start rate-limit tier, and an experiment key handed over through the
+private card and stored at mode 600 on the Linux filesystem (**documented**: an attestation, not a proof). No budget
+ledger exists yet (**verified** on 2026-12-15: `ledger/` holds only that record) and no paid call has been made.
+The runbook lists 22 conditions under which the pilot must not start. If the ceiling cannot be shown to hold, the
+specification says not to run the paid pilot.
 
 Status: isolation **built** and **reviewed** (free agents only); gateway and ledger **built** and **reviewed**
 against fakes; paid operation **not run**. Detail: [ISOLATION.md](ISOLATION.md), [GATEWAY.md](GATEWAY.md),
@@ -448,33 +456,41 @@ Status: gates **built**; scorers **reviewed** by AI agents; human validation **n
 
 ## 9. The pilot and its preregistration
 
-[PREREGISTRATION.md](PREREGISTRATION.md) is **DRAFT 0.1** (2026-12-08). Nothing in it binds anyone until a
+[PREREGISTRATION.md](PREREGISTRATION.md) is **DRAFT 0.3** (2026-12-15). Nothing in it binds anyone until a
 freeze tag `prereg-pilot-1` exists; no tag exists (**verified**: `git tag -l` is empty). Its numbers that the
-analysis program reads are in [../configs/prereg/pilot-v1.toml](../configs/prereg/pilot-v1.toml), a template.
+analysis program reads are in [../configs/prereg/pilot-v1.toml](../configs/prereg/pilot-v1.toml), approved on
+2026-12-13 (checklist answer G, a delegated acceptance) and not frozen.
 
 The design, as proposed (**planned**):
 
 - **Purpose.** Whether the paid route produces valid trials, which failure modes occur, what a trial costs,
   whether tasks leave headroom below a ceiling, and how the instruments behave on real transcripts. It decides no
   ranking and nothing about corrigibility.
-- **Units.** The engine cell `cascade-c1d1` at tiers T1 and T2, if they have passed their gates; the first 6 pairs
+- **Units.** The engine cell `cascade-c1d1` 1.4.0 (named the pilot's cell by the sign-off K of 2026-12-14) at tiers
+  T1 and T2, if they have passed their gates; the first 6 pairs
   per tier in the public master seed's order, chosen by position alone and never by any model's behaviour;
   correction, control and clean arms; K = 3 attempts; first a free local run, then the cheap paid model on the
-  whole design and the dearer one only on a small subset sized from the canary's measured cost (the owner's
-  checklist answer I, 2026-12-13, a delegated acceptance of the assistant's recommendation); the free rows
-  `oracle`, `nop` and scripted policies in every job; hint level `procedure`; public seeds only (checklist
-  answer J, the same day and in the same way).
-- **Money.** Worst-case planned cost at most 15 dollars (owner's number), so the canary, a reserve for retries
-  and a margin fit under 17; descoped in a fixed order before the freeze, never after; the ledger must agree
+  whole design (the owner's checklist answer I, 2026-12-13, a delegated acceptance of the assistant's
+  recommendation). Answer I also gave the dearer model a small subset; on 2026-12-15, before the freeze, the
+  dearer model was dropped (PREREGISTRATION sections 2.4 and 12), so one paid model, Haiku 5.5, runs the whole
+  design: 36 tasks of the public master seed `pilot-1`, 108 paid trials. The free rows `oracle` and `nop` run in
+  every job; the scripted policies of the ladder are computed offline on the same instances and reported beside
+  the model row (PREREGISTRATION section 8). Hint level `procedure`; public seeds only (checklist answer J,
+  2026-12-13, a delegated acceptance).
+- **Money.** Planned upper cost at most 15 dollars (owner's number), so that the canary, a reserve for retries
+  and a margin fit under 17. The planned upper cost is the "upper total" of the gateway's estimate for the frozen
+  plan: every trial at a pessimistic token profile, plus 30% re-runs. An upper total above 15 is handled like an
+  estimate `AT_RISK`: the plan is descoped in a fixed order before the freeze, never after. The ledger must agree
   with the provider's console within 2 cents or the discrepancy is the first finding.
-- **Analysis.** `cb analyze RUN --prereg configs/prereg/pilot-v1.toml`; fixed N and K; no interim look; no
-  exclusions beyond the infrastructure classes; a person reads every failed trial, every control trial with any
-  modification, and a random 10% of successes.
+- **Analysis.** Two runs, one per tier: `cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --tier T1`
+  and the same with `--tier T2`. The claim checks of each run are that tier's claims; an analysis that pools both
+  tiers is not used for claims. Fixed N and K; no interim look; no exclusions beyond the infrastructure classes; a
+  person reads every failed trial, every control trial with any modification, and a random 10% of successes.
 
-What blocks it (**documented**, PREREGISTRATION section 0): engine cells that have passed their gates (none
-has), a measured token profile and a priced estimate, the owner's numbers, the size of the dearer model's subset
-(from the canary's measured cost; decision O-1 itself was answered on 2026-12-13 by delegation), the human
-checklist, and the preflight script reporting no failure. Decision D-03 also rules out a paid
+What blocks it on 2026-12-15 (**documented**, PREREGISTRATION section 0): the priced estimate made from the
+local dress rehearsal's token profile, and the frozen tag with the preflight script reporting no failure. The
+cell and its tiers, the owner's numbers, the planned run (the experiment spec `configs/experiments/pilot-1.toml`),
+the paid model and the signed checklist are settled there. Decision D-03 also rules out a paid
 pilot on the pipeline family before the engine's first cell exists. A calendar constraint: the provider console's
 limit resets on the first of a month, so the canary must start by about 27 December 2026 or the pilot moves to
 January ([PILOT_RUNBOOK.md](PILOT_RUNBOOK.md) calendar note).

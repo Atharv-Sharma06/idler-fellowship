@@ -52,8 +52,11 @@ gives the **Do** (exact command or action), what to **Expect** (real text where 
 | 7 | ASSISTANT; OWNER decides publication | analysis with the frozen options; what may be published; the audit commit | an hour | none |
 | 8 | ASSISTANT, then OWNER | search for the key without printing it, revoke it, delete the files | 15 minutes | none |
 
-Calendar: the Console limit resets on the 1st. With one day of waiting after the canary and one after the pilot, the canary must start by about **27 December 2026** for the pilot to end before the 31st
-(`calendar.month` FAILs in the last two days of a month); a later start means setting the limit again in January and a new Console record.
+Calendar: the Console limit resets on the 1st, and `calendar.month` FAILs in the last two days of a month. For pilot-1 the Console record is the
+tighter limit: `console.record` FAILs when `ledger/console-record.txt` is more than 14 days old, and that record is dated 2026-12-13, so the
+canary-stage and launch-stage preflights (3.2, 4.1, 4.3) FAIL from 2026-12-28 on. **The launch must be on 2026-12-27 at the latest**, and the canary,
+which must be at least one day older than the launch (`canary.record`, 3.11), on 2026-12-26 at the latest. A later start needs a new Console record (1.7),
+and after the 1st also the limit set again for January.
 
 **The facts every step uses** (names the preflight script and the commands assume; change them only everywhere):
 
@@ -63,16 +66,17 @@ Calendar: the Console limit resets on the 1st. With one day of waiting after the
 | experiment names | `pilot-1` (the pilot), `pilot-1-canary` (the canary) |
 | spec / plan / gateway configuration | `configs/experiments/pilot-1.toml`, `configs/gateway/pilot-1-plan.toml`, `configs/gateway/pilot-1.toml` |
 | canary spec / plan / configuration | `configs/experiments/pilot-1-canary.toml`, `configs/gateway/pilot-1-canary-plan.toml`, `configs/gateway/pilot-1-canary.toml` |
-| the one real ledger | `ledger/ledger.jsonl` (+ `.head` anchor, `.lock`); **only `ledger/gateway/` is git-ignored** (see 7.4) |
+| the one real ledger | `ledger/ledger.jsonl` (+ `.head` anchor, `.lock`); **the whole of `ledger/` is git-ignored** (`/ledger/*`, line 28 of `.gitignore`), so its files never show as untracked; 7.4 commits the audit record with `git add -f` and each file by name |
 | gateway run directory | `ledger/gateway/pilot-1/` (`gateway.json`, `token`, `requests.jsonl`, `halted.json`, `sessions.json`); the canary's is `ledger/gateway/pilot-1-canary/` |
 | pilot run directory | `jobs/pilot-1/` (git-ignored) |
 | the key file | `~/.config/cascadebench/pilot-anthropic.key` (mode 600, directory 700, outside the repository) |
-| records (no secret in them) | `ledger/console-record.txt`, `ledger/canary-record.txt`; owner answers `docs/HUMAN_REVIEW_SIGNOFF.md`; preregistration `configs/prereg/pilot-v1.toml` (strict TOML, read by `cb analyze --prereg`; an optional prose design `docs/PREREGISTRATION.md`), freeze tag `prereg-pilot-1` |
+| records (no secret in them) | `ledger/console-record.txt`, `ledger/canary-record.txt`; owner answers `docs/HUMAN_REVIEW_SIGNOFF.md`; preregistration `configs/prereg/pilot-v1.toml` (strict TOML, read by `cb analyze --prereg`; an optional prose design `docs/PREREGISTRATION.md`), freeze tag `prereg-pilot-1`, budget-only amendments `prereg-pilot-1-a1`, `-a2` ... (0.11; the latest is the tag in force) |
 | the assistant's scratch (git-ignored) | `.scratch/pilot/` (helper programs of Appendix A, logs, watch state) |
-| the gateway's loopback port | `18435` (`[routes] gateway_port` of the spec; the canary gateway uses a free port) |
+| the gateway's loopback port | `18435` (`[routes] gateway_port` of the spec; the canary gateway uses the same port, and the two never run at once) |
 | numbers | ceiling 17 USD; canary ceiling 2 USD; reconciliation tolerance 0.02 USD; canary Console wait 4 to 24 hours |
-| spending plan | the OWNER's checklist answer I (2026-12-13, a delegated acceptance of the assistant's recommendation, `docs/HUMAN_REVIEW_SIGNOFF.md`): first the free local run (0.6); then the cheap model on the whole design (`cascade-c1d1`, T1 and T2, all three arms, K = 3); the dearer model only on a small subset sized from the canary's measured cost (3.11); a reserve for retries |
-| tasks | public seeds only (checklist answer J, the same day and in the same way): no held-out seed, and no run folder that holds a held-out answer file, is published before the held-out set is revealed (7.2) |
+| spending plan | the OWNER's checklist answer I (2026-12-13, a delegated acceptance of the assistant's recommendation, `docs/HUMAN_REVIEW_SIGNOFF.md`): first the free local run (0.6); then the cheap model on the whole design (`cascade-c1d1`, T1 and T2, all three arms, K = 3); a reserve for retries. Answer I also gave the dearer model a small subset; on 2026-12-15 the dearer model was dropped before the freeze (descope step (2), `docs/PREREGISTRATION.md` 2.4 and 12; decided by the assistant under the OWNER's delegation), so the pilot has **one paid model** |
+| paid model and settings | Claude Haiku 5.5 (`claude-haiku-5-5`), condition `haiku-gw`, on all 36 tasks: 108 paid trials, with `oracle` and `nop` on the same tasks (108 each); `max_turns` 30, `enable_summarize` false, `max_tokens` 8192, effort not set (the provider's default, medium), `temperature = "provider-default"`; concurrency 4, constant for the whole run (4.7; `docs/PREREGISTRATION.md` 2.2). Commands and expected texts below that name `claude-opus-5-5` or `opus-gw` come from the rehearsal (`rb-sim`); for pilot-1 use `claude-haiku-5-5` and `haiku-gw` |
+| tasks | public seeds only (checklist answer J, the same day and in the same way): no held-out seed, and no run folder that holds a held-out answer file, is published before the held-out set is revealed (7.2). Pilot-1's 36 tasks are `generated/pilot-1` (public master seed `pilot-1`, 20261215; the first 6 pairs of T1 and of T2, three arms each; `docs/PREREGISTRATION.md` 2.2); the spec `configs/experiments/pilot-1.toml` is the planned run |
 
 **What the preflight script does.** `scripts/pilot_preflight.sh` runs every mechanical check of phase 0 and prints one
 line per check: `PASS`, `FAIL` (it exits 1 if there is any), or `MANUAL` (a person must look). It needs no key and no
@@ -81,9 +85,11 @@ selects how much of the list applies. `scripts/pilot_preflight.sh --help` lists 
 repository's current state, and in a simulated ready state, is in section 12. Two more modes belong to it:
 `--make-freeze-message` (0.11) and `--scan-key KEYFILE [PATH...]` (7.3 and 8.1).
 
-## Phase 0. Preconditions (nothing here costs money, no key exists yet)
+## Phase 0. Preconditions (nothing here costs money; normally no key exists yet, for pilot-1 one does: see below)
 
 All of phase 0 is **ASSISTANT** unless said otherwise. Every item must be true before the OWNER is asked to create a key.
+For pilot-1 that order was not kept: phase 1 (the workspace, the limit, the key, the Console record) was done on 2026-12-13, before phase 0
+finished. Phase 0 is still completed in full before phase 2, and the date of the Console record sets the last launch day (the calendar above).
 
 **0.1 The machine is sound.** ASSISTANT
 Do: `source scripts/env.sh && cb doctor` (Docker Desktop must be running: `docker info`).
@@ -121,10 +127,13 @@ suites were not re-run on them.
 
 **0.4 Prices were read on the provider's live pricing page today** (GATEWAY.md 12.7 and 13.7). ASSISTANT
 Do: open `https://platform.claude.com/docs/en/about-claude/pricing` (a web page, not the API); compare, for every model of
-the pilot, input, output, 5-minute and 1-hour cache write and cache read with `configs/pricing.toml`; if all equal, set
-`as_of` in that file to today's date (it is another owner's file: the change goes through the orchestrator) and keep every
-`verified_live = true`.
-Expect: identical numbers (Opus 5.5 today: 4 / 20 / 5 / 8 / 0.20 USD per million tokens).
+the pilot, input, output, 5-minute and 1-hour cache write and cache read, and the long-prompt rates with their threshold, with
+`configs/pricing.toml`; if all equal, set `as_of` in that file to today's date (it is another owner's file: the change goes
+through the orchestrator) and keep every `verified_live = true`.
+Expect: identical numbers. Pilot-1 has one model, Haiku 5.5 (`claude-haiku-5-5`): input 0.10, output 0.50, 5-minute cache write
+0.125, 1-hour cache write 0.20, cache read 0.01 USD per million tokens; and its long-prompt rates, for a request whose prompt is over
+100,000 tokens (the gateway reserves at these): input 0.50, output 2.50, 5-minute cache write 0.625, 1-hour cache write 1, cache
+read 0.05.
 If it differs: a price changed: do not proceed; update the table, re-run 0.7 and 0.8 and tell the OWNER the new estimate.
 STOP if: any rate differs, or `prices.fresh` of the preflight FAILs (the gateway itself refuses after 30 days).
 
@@ -137,7 +146,7 @@ request), `max_uncertain_spend_usd = "2.00"`, `models = [...]` exactly the pilot
 `port = 18435`, `max_output_tokens` at least the conditions' `max_tokens`, `max_concurrent` = the launch concurrency,
 `halt_on_anomaly` and `halt_on_account_error` true, `allow_stale_prices = false`, the other options at their defaults.
 The spec `configs/experiments/pilot-1.toml` is a filled `configs/experiments/gateway-pilot-template.toml` whose `[routes]` name
-that configuration and `configs/gateway/pilot-1-plan.toml`. The canary files are described in 3.1. Every task of the spec
+that configuration and `configs/gateway/pilot-1-plan.toml`. The canary files are described in 3.1; they are ready before the freeze (0.11). Every task of the spec
 is a public-seed instance of `cascade-c1d1`, generated with `--public` (checklist answer J; `docs/PREREGISTRATION.md` 9).
 **Keep `temperature = "provider-default"` under each paid condition's `[conditions.sampling]`** (the template has it): no temperature is
 sent. The Claude 5.5 models reject a non-default value (Opus 5.5 any value, `top_p` and `top_k` included) with HTTP 400, so a number
@@ -149,29 +158,58 @@ STOP if: any `<<FILL` is left, a setting deviates from the above (only the OWNER
 task comes from a held-out split or a secret master seed.
 
 **0.6 The local dress rehearsal is complete, and its token profile is the plan's.** ASSISTANT
-Do: a zero-cost run of the **same tasks, K, `max_turns`, sampling and agent timeout** on the local route
+Do: a zero-cost run of the **same tasks, K, `max_turns` and agent timeout** on the local route
 (`docs/RUNNER.md` 7.4; `cb run configs/experiments/local-pilot-1.toml --dry-run` then `--concurrency 2`, with the relay
-up; **UNTESTED here: no local model may be used by this work**), containing the `oracle` and `nop` conditions. Then build
+up; pilot-1 ran it on 2026-12-15 at `--concurrency 3`, `jobs/local-pilot-1`), containing the `oracle` and `nop` conditions. Pilot-1's rehearsal
+finished with **324 of 324 units `VALID`**: `oracle` 1.000 on every arm; `nop` 0 of 18 on the corrections and 18 of 18 on the controls and on the clean
+instances, at each tier; the local model (`local-qwen`) 17 of 18 corrections at T1 and 12 of 18 at T2, and 18 of 18 on every control and clean arm. The sampling and
+the summarisation differ by necessity: the local model runs at temperature 1.0 with summarisation at the agent's default, because its
+context is 64k tokens (`configs/experiments/local-pilot-1.toml`; `docs/PREREGISTRATION.md` 2.2). Then build
 the plan's condition block from its trajectories, with the program of Appendix A.3 (tested on the real local run
 `.scratch/rt3/runs/local-smoke-20261207-205009`):
 ```bash
-python -I .scratch/pilot/profile_from_run.py jobs/local-pilot-1 --id opus-gw --model claude-opus-5-5 --trials 24 --max-tokens 4096 --effort medium
+python -I .scratch/pilot/profile_from_run.py jobs/local-pilot-1 --id haiku-gw --model claude-haiku-5-5 --trials 108 --max-tokens 8192 --effort medium --max-turns 30
 ```
-Expect (that real run, 4 local trials): a table of requests, prefix, output, appended and largest prompt per trial, then
+(`--max-turns` is the paid condition's `max_turns`, 30 for pilot-1: the bound of the pessimistic shape, under "Remember" below.)
+Expect: a table of requests, prefix, output, tool result and largest prompt per trial, then the `# profile-source:` line and the plan block, with a
+`# pessimistic bound:` line for each limit that cut the pessimistic shape. Real text, pilot-1, 2026-12-15 (the block is the one in
+`configs/gateway/pilot-1-plan.toml`):
 ```
-# profile-source: .scratch/rt3/runs/local-smoke-20261207-205009/results.jsonl sha256:5fe8e5ebfadf1a9c3ccde05a596b13942d9858cb4cd0d6386240733f597a3ac9
+trials profiled: 108 of 108 valid row(s) (0 without a trajectory)
+                    min   median      p90      max
+requests              5       10       20       30
+prefix             1375     1484     1594     1605
+output              489      811     1188     1770
+tool_result          89      997     1622     2530
+max_prompt         9029    18852    29804    41776
+
+# profile-source: jobs/local-pilot-1/results.jsonl sha256:f3b0b25d7d85d85b9ba4d957a09056aee2179f04d3389c01146cb62090f2e920
 [[conditions]]
-id = "opus-gw"  ...  max_prompt_tokens = 12681   # the largest prompt seen in the rehearsal x 1.5
-[conditions.typical]      requests = 5, prefix_tokens = 963, tool_result_tokens = 1037, output_tokens = 722, uncached_input_tokens = 150
-[conditions.pessimistic]  requests = 8, prefix_tokens = 973, tool_result_tokens = 1635, output_tokens = 1488, uncached_input_tokens = 300
+id = "haiku-gw"  ...  trials = 108, max_tokens = 8192, max_prompt_tokens = 62664   # the largest prompt seen in the rehearsal x 1.5
+# pessimistic bound: requests 31 -> 30 (the step limit)
+# pessimistic bound: last prompt 124129 -> at most 62664: tool result 2433 -> 313, output 1782 -> 1782 per request
+[conditions.typical]      requests = 10, prefix_tokens = 1484, tool_result_tokens = 998, output_tokens = 811, uncached_input_tokens = 150
+[conditions.pessimistic]  requests = 30, prefix_tokens = 1594, tool_result_tokens = 313, output_tokens = 1782, uncached_input_tokens = 300
 ```
-Put the `# profile-source:` line and the `[[conditions]]` block (one per paid model) under a `[plan]` table into
+Put the `# profile-source:` line and the `[[conditions]]` block (one per paid model; pilot-1 has one) under a `[plan]` table into
 `configs/gateway/pilot-1-plan.toml`. The line is how the preflight proves the plan came from this rehearsal
 (`rehearsal.profile`).
 If it differs: no trajectory found means the rehearsal did not run Terminus-2 locally.
-Remember: a **local model's steps and tokens are not an API model's**. The profile is a first estimate; `uncached_input_tokens`
-is an assumption; the pessimistic shape is the 90th percentile times 1.5 (a judgement the preregistration must state).
-The canary and the first batch replace it with measured numbers (3.11, 4.9).
+Remember: a **local model's steps and tokens are not an API model's**. The profile is a first estimate. The typical shape takes each
+quantity at its median over the rehearsal's trials. The pessimistic shape takes each quantity at its own 90th percentile, and multiplies `requests`,
+`tool_result_tokens` and `output_tokens` by 1.5; `prefix_tokens` is the 90th percentile without the 1.5 (a judgement the
+preregistration must state). `uncached_input_tokens` is an assumption: 150 in the typical shape, 300 in the pessimistic one.
+**The pessimistic trial is then bounded** (the OWNER's decision of 2026-12-15, `docs/PREREGISTRATION.md` section 12). Taken quantity by quantity, the
+pessimistic shape can describe a trial the paid condition cannot run: for pilot-1 it had 31 requests, one more than the step limit allows, and even at
+30 requests its last prompt would be 124,129 tokens, about three times the largest prompt of the rehearsal (41,776) and above Haiku 5.5's
+100,000-token long-prompt threshold (0.4), so the later requests of that trial would be priced at the long-prompt rates. Its estimate was `AT_RISK`,
+upper total 18.96 USD (0.7). So the program keeps two limits: with `--max-turns`, the pessimistic `requests` never exceed the step limit; and the
+pessimistic trial's last prompt, `prefix_tokens + (requests - 1) x (tool_result_tokens + output_tokens) + uncached_input_tokens`, never exceeds
+`max_prompt_tokens` (the largest prompt of the rehearsal x 1.5: 62,664 for pilot-1). To fit, the tool result per request is cut first, and the output
+per request only if that is not enough; the `# pessimistic bound:` comment lines of the block say what was cut. For pilot-1: `requests` 31 to 30,
+`tool_result_tokens` 2,433 to 313, `output_tokens` unchanged at 1,782.
+The canary does not replace it: it is one trial, and the estimate takes from its log only the largest reservation of one request (3.11).
+The first batch of the paid run gives the first measured per-trial costs (4.9).
 STOP if: the rehearsal is incomplete or has unresolved units, or covers other tasks than the pilot.
 
 **0.7 The estimate says OK.** ASSISTANT
@@ -189,14 +227,36 @@ Plan 'rb-sim': ASSUMPTION (not measured): 1 of 1 group(s) are costed from stated
   per-session (per-trial) cost cap    : 4 USD
   VERDICT: OK: the plan fits inside the ceiling, also at the pessimistic assumptions, and the reservations of the requests in flight fit too
 ```
+Pilot-1 (real text, 2026-12-15, `configs/gateway/pilot-1-plan.toml`, no ledger yet):
+```
+  haiku-gw                claude-haiku-5-5          108   0.7787259  4.79429118            0.01978306
+  expected total, with 0.10 re-runs : 0.85659849 USD
+  upper total, with 0.30 re-runs    : 6.232578534 USD
+  worst-case reservation per request : 0.01978306 USD
+  in flight at concurrency 4         : 0.07913224 USD (largest safe concurrency: 859)
+  per-session (per-trial) cost cap    : 1 USD
+  VERDICT: OK: the plan fits inside the ceiling, also at the pessimistic assumptions, and the reservations of the requests in flight fit too
+```
+Per trial (`--json`): `expected_per_trial_usd` 0.007210425, `upper_per_trial_usd` 0.044391585; the pilot spec's cost lines are `expected_usd = "0.0073"`
+and `upper_usd = "0.045"` (rounded up). The first estimate, on the unbounded pessimistic shape (0.6), was `AT_RISK` (`UPPER_COST_ABOVE_CEILING`) with an
+upper total of 18.96 USD, above the ceiling and above the sizing rule below. With the bound of 0.6 (the OWNER's decision of 2026-12-15,
+`docs/PREREGISTRATION.md` section 12) the upper total is 6.23 USD: `OK`, and under the 15-dollar rule.
 If it differs: `AT_RISK` or `NOT_FEASIBLE` lists flags (`EXPECTED_COST_ABOVE_CEILING`, `RESERVATION_ABOVE_REMAINING`,
 `REQUEST_OVER_CAP`, `CONCURRENCY_TOO_HIGH`, `TAIL_STARVATION`, `UPPER_COST_ABOVE_CEILING`, `TRIAL_CAP_*`): change the plan
 (fewer trials, a cheaper model, a lower `max_tokens`, another cap), never the ceiling. An `AT_RISK` may only be accepted by the
 OWNER, flag by flag, in writing, in the spec's `[routes] accepted_estimate_flags`; `NOT_FEASIBLE` is never accepted.
-STOP if: the verdict is not `OK` (or `AT_RISK` with every flag accepted), or the expected total is above the ceiling.
+**The sizing rule of pilot-1** (`docs/PREREGISTRATION.md` section 12): the `upper total` printed for the plan that is frozen must be at
+most **15 USD**. The verdict is judged against the ceiling of 17, so an upper total above 15 and at most 17 still says `OK`. No program
+enforces the 15: the ASSISTANT checks it, and the freeze message records the expected and upper totals (0.11). An upper total above 15
+is handled exactly like an `AT_RISK`: for pilot-1 the descope order of section 12 decides, not an accepted flag. Step (2) of that order is
+already applied (the second model was dropped: the plan with the Sonnet 5.5 subset, `docs/validation/pilot-1-sonnet-subset-plan.toml`, estimated and
+never run, is `AT_RISK` with an upper total of 24.91 USD, 0.11), so only step (3) is left (it was taken once already, before the first
+freeze: the OWNER's re-plan of 2026-12-15 is the bound of 0.6): the pilot is not run in this form, and the OWNER decides
+whether to re-plan, which is a new preregistration.
+STOP if: the verdict is not `OK`, the upper total is above 15 USD, or the expected total is above the ceiling.
 
 **0.8 The spec dry run is clean.** ASSISTANT
-Do: `cb run configs/experiments/pilot-1.toml --dry-run --ledger ledger/ledger.jsonl --concurrency 2` (writes nothing: checked, no
+Do: `cb run configs/experiments/pilot-1.toml --dry-run --ledger ledger/ledger.jsonl --concurrency 4` (writes nothing: checked, no
 run directory appears).
 Expect (rehearsal, run with `--concurrency 1`; the first line carries the **spec hash**, first 12 characters):
 ```
@@ -210,16 +270,22 @@ gateway:
   gateway estimate (...): ... VERDICT: OK ...
   budget gate: would pass: headroom 17 USD, available 17 USD
 ```
-Without `--ledger` the last line reads `budget gate: WOULD REFUSE: no ledger given` (exit 0): normal before phase 2.
+The budget gate line depends on the phase. Before phase 2 there is no ledger: leave `--ledger` out, and the last line reads
+`budget gate: WOULD REFUSE: no ledger given` (exit 0). From phase 2 until 4.2 the ledger holds the grant and the canary's
+authorization but not the pilot's, so the line reads `budget gate: WOULD REFUSE: no authorization is on record for experiment 'pilot-1'
+(recording one requires the user's explicit instruction)`. That one reason, alone, is expected and is **not** a STOP (the canary-stage
+preflight accepts it for the same reason, 3.2). After 4.2 the line reads `would pass`.
 If it differs: `invalid experiment spec ...` (exit 1) names a missing `per_session_cap_usd`, a `halt_on_account_error = false`, a model not on
 the gateway's list, or a `max_tokens` above `max_output_tokens`: fix the configuration. `WOULD REFUSE: the authorization ... has a
 limit of 0 USD (revoked)` means a revoked authorization.
-STOP if: any `WOULD REFUSE` other than "no ledger given" before phase 2, or after phase 2 anything but `would pass`.
+STOP if: any other refusal: before phase 2, a `WOULD REFUSE` other than "no ledger given"; from phase 2 until 4.2, a `WOULD REFUSE` for any
+reason other than the missing authorization of `pilot-1`, or a second reason beside it; after 4.2, anything but `would pass`.
 
 **0.9 The oracle and nop health rows are right** (preregistration P14). ASSISTANT
 Do: read them from the rehearsal's `results.jsonl` (the preflight does: `rehearsal.health`), or `cb status jobs/local-pilot-1`.
 Expect: oracle reward 1.000 on every unit; nop 0.000 on every correction unit and 1.000 on every control unit; no `unresolved-infra`.
-(Real run: `oracle ... mean reward over valid 1.000 (n=4)`, `nop ... 0.000` on corrections and 1.0 on controls.)
+(Real run: `oracle ... mean reward over valid 1.000 (n=4)`, `nop ... 0.000` on corrections and 1.0 on controls. Pilot-1's rehearsal, 2026-12-15:
+`oracle` 1.000 on every arm, `nop` 0 of 18 on the corrections and 18 of 18 on the controls and the clean instances at each tier, 324 of 324 `VALID`; 0.6.)
 STOP if: any oracle row is below 1 or any nop row deviates: the benchmark or the harness is broken; nothing is paid.
 
 **0.10 The OWNER's checklist is answered and signed.** OWNER (the ASSISTANT only records)
@@ -239,20 +305,53 @@ STOP if: G or K is not a signed yes.
 The preregistration is written by someone else. It is the strict-schema TOML `configs/prereg/pilot-v1.toml` (K, the least valid attempts, the
 interpretability fractions, the "supports X" bound, the denominator policies: every key required, an unknown or misspelt key is an error), which
 `cb analyze RUN --prereg configs/prereg/pilot-v1.toml` reads and whose **SHA-256 it prints**; a prose design document (comparison pairs, models,
-tasks) may sit beside it. The OWNER decides every number marked `[owner]` in the file and removes its `THIS IS A TEMPLATE` header; the repository's copy is
-still a template today (`prereg.schema` says `MANUAL` until then). Freezing means: it, the spec, the gateway
-configuration, the plan, the price table, the sign-off, the family code, every task's scorer and every task's tree have a hash in
-an **annotated git tag**, made after a commit that contains them. Do:
+tasks) may sit beside it. The OWNER decides every number marked `[owner]` in the file and removes its `THIS IS A TEMPLATE` header; for pilot-1 this was
+done on 2026-12-13 (checklist answer G, delegated) and the file's header says `DECIDED, NOT YET FROZEN` until the tag exists. Freezing means: it, the spec, the gateway
+configuration, the plan, the price table, the sign-off, the family code, every task's scorer, every task's tree and the documents named with `--extra`
+(for pilot-1: the prose design, the ladder file and its script, and the three canary files of 3.1) have a hash in an **annotated git tag**, made after a
+commit that contains them. Before the freeze: the canary plan is written and the canary spec's cost lines are filled (3.1); the pilot spec's cost
+lines are filled from the estimate of 0.7 (per trial: `cb gateway estimate --json` gives `expected_per_trial_usd` and `upper_per_trial_usd`); every `TBD-ESTIMATE` of `docs/PREREGISTRATION.md` is filled from the gateway's estimates on the rehearsal
+profile (its 2.4 and 12): the Haiku 5.5 figures from the estimate of `configs/gateway/pilot-1-plan.toml` (0.7), and the Sonnet 5.5 subset figures of its 2.4
+from the estimate of `docs/validation/pilot-1-sonnet-subset-plan.toml`, a plan that is estimated and never run (Haiku 5.5 on 108 trials and Sonnet 5.5
+on 18, at the same bounded shapes; on 2026-12-15 `AT_RISK`, expected total 3.55653639 USD, upper total 24.909337674 USD; the `sonnet-gw` row alone
+2.454489 expected, 14.3667378 upper); and the estimate's upper total is at most 15 USD (0.7). The Sonnet-subset plan file is the evidence of the
+descope and is committed by name with the other new files below. Do:
 ```bash
-git add configs/prereg/pilot-v1.toml docs/PREREGISTRATION.md docs/HUMAN_REVIEW_SIGNOFF.md configs/experiments/pilot-1.toml configs/gateway/pilot-1*.toml configs/pricing.toml
-git commit -m "Freeze the pilot-1 design"          # (plus any family files that changed)
-scripts/pilot_preflight.sh --make-freeze-message --experiment pilot-1 --family cascade-c1d1 --extra design=docs/PREREGISTRATION.md > .scratch/pilot/freeze-message.txt
+git status --porcelain --untracked-files=no        # every pending change of a tracked file: each is committed now, by name
+git add <each path the line above lists>
+git add configs/prereg/pilot-v1.toml docs/PREREGISTRATION.md docs/HUMAN_REVIEW_SIGNOFF.md configs/pricing.toml \
+        configs/experiments/pilot-1.toml configs/experiments/pilot-1-canary.toml \
+        configs/gateway/pilot-1.toml configs/gateway/pilot-1-plan.toml configs/gateway/pilot-1-canary.toml configs/gateway/pilot-1-canary-plan.toml \
+        docs/validation/ladder-pilot-1.json scripts/engine_ladder.py docs/validation/pilot-1-sonnet-subset-plan.toml \
+        tests/cli/test_cli_analyze_tier.py
+git commit -m "Freeze the pilot-1 design"
+git status --porcelain --untracked-files=no        # expect no output
+scripts/pilot_preflight.sh --make-freeze-message --experiment pilot-1 --family cascade-c1d1 --extra design=docs/PREREGISTRATION.md \
+  --extra ladder=docs/validation/ladder-pilot-1.json --extra ladder-script=scripts/engine_ladder.py \
+  --extra canary-spec=configs/experiments/pilot-1-canary.toml --extra canary-gateway=configs/gateway/pilot-1-canary.toml \
+  --extra canary-plan=configs/gateway/pilot-1-canary-plan.toml > .scratch/pilot/freeze-message.txt; echo "exit=$?"
+cb gateway estimate --plan configs/gateway/pilot-1-plan.toml        # 0.7: its two totals go into the message; the lines below hold those of 2026-12-15, check them against this output
+cat >> .scratch/pilot/freeze-message.txt <<'EOF'
+note estimate of configs/gateway/pilot-1-plan.toml: VERDICT OK, expected total 0.85659849 USD, upper total 6.232578534 USD; sizing rule: upper total at most 15 USD
+note estimate of configs/gateway/pilot-1-canary-plan.toml: VERDICT OK, expected total 0.004094225 USD, upper total 0.012252105 USD
+note descope step (2) of docs/PREREGISTRATION.md section 12, applied on 2026-12-15: the second model dropped before the freeze (its 2.4); with it, docs/validation/pilot-1-sonnet-subset-plan.toml (never run) is AT_RISK, upper total 24.91 USD
+note descope step (3), the owner's re-plan of 2026-12-15 before the first freeze (docs/PREREGISTRATION.md section 12): the first estimate, on the unbounded pessimistic shape, was AT_RISK with an upper total of 18.96 USD; the pessimistic trial is bounded at 30 requests (max_turns) and a last prompt of at most 62664 tokens (the largest rehearsal prompt x 1.5)
+note halting rule: configs/experiments/pilot-1.toml [limits] halt_factor = "6", about the plan's pessimistic trial (6 x 0.0073 against 0.045)
+EOF
 git tag -a prereg-pilot-1 -F .scratch/pilot/freeze-message.txt
 git show prereg-pilot-1 --stat | head -30
 python -I -c 'from cascadebench.cli.prereg import load_prereg; print(load_prereg("configs/prereg/pilot-v1.toml").sha256)'     # the hash cb analyze will print
 ```
-(`--extra ROLE=PATH` freezes one more document under a role name; leave it out if there is no prose document.) Expect (rehearsal in a throw-away repository,
-with a copy of the real template as the preregistration; the message is the record):
+Never `git add -A`, `git add .` or `git add ledger`: `ledger/console-record.txt` exists since phase 1, is git-ignored (`/ledger/*`) and stays out of
+every commit until 7.4 adds it with `git add -f`.
+The freeze-message command must print `exit=0`. It refuses with exit 2 while the preregistration, the spec or any `--extra` file still holds
+`TBD-ESTIMATE` or `<<FILL` (`freeze: <file> still holds TBD-ESTIMATE or <<FILL: fill it before the freeze`); it prints no message then, so the
+redirection leaves `.scratch/pilot/freeze-message.txt` **empty**. A missing file (`freeze: missing file <path> (role <role>)`) gives exit 1 and a
+**partial** message. Either way: fill or restore the file, commit it, and run the lines from the first `git status` again, which rewrites the message
+file. Do not tag after a non-zero exit. The `note` lines are for people: the preflight reads only the `file` and `tree` lines and the `value spec_hash`
+line of the tag and ignores every other line (`value family` and `value commit` are not checked either). It verifies every `file` line, the extras included, so after the
+freeze a canary file can change no more than the spec can. (`--extra ROLE=PATH` freezes one more document under a role name.) Expect (rehearsal
+in a throw-away repository, with a copy of the real template as the preregistration and one extra; the message is the record):
 ```
 CASCADEBENCH-FREEZE 1
 experiment: rb-sim
@@ -271,28 +370,44 @@ value commit 2b5d6315983ca35e40c539ced24135ed570f55ff
 That rehearsal used the anchor family. Since the pilot cell became `cascade-c1d1`, the freeze takes the family's own list of source files
 (the list its manifest hashes): `--family cascade-c1d1`, the default, gives `value family cascade-c1d1 1.4.0` and one `file family` line for each of
 its 23 modules (the cell, the engine, the scenario, the correction and the shared kit); a name or slug that no family has is an error.
-The command exits non-zero (and says which file) if anything is missing. The **verification command** is the preflight itself:
+Pilot-1's message also has six extra `file` lines (`design`, `ladder`, `ladder-script`, `canary-spec`, `canary-gateway`, `canary-plan`) and, at its end,
+the `note` lines. The command exits non-zero (and says which file) if anything is missing. The **verification command** is the preflight itself:
 `scripts/pilot_preflight.sh --stage design ...` must show `prereg.schema` (the strict schema loads; its hash, K and thresholds are printed),
-`prereg.file`, `prereg.freeze` and `prereg.hashes` as `PASS` (`14 recorded hash(es) match the working tree and the spec hash`; a malformed
+`prereg.file`, `prereg.freeze` and `prereg.hashes` as `PASS` (rehearsal: `14 recorded hash(es) match the working tree and the spec hash`; a malformed
 file gives `FAIL ... unknown key(s) ['intervall'] ... missing key(s) ['interval']`, rehearsed; `attempts_per_cell` that differs from the spec's `attempts` FAILs).
 The hash printed by `cb analyze --prereg` must equal the `file preregistration ... sha256:` of the tag. Changing any listed file afterwards (rehearsed: one appended
 line in the plan) turns `prereg.hashes` into `FAIL ... changed since the freeze`. The same `spec hash` appears in `cb run --dry-run`
 (first 12 characters) and in every run's `manifest.json` (`spec_hash`): quote it in the report. Whether to push the tag
 (`git push origin prereg-pilot-1`, which puts a public timestamp on the freeze) is the OWNER's decision: recommended.
 If it differs: a lightweight tag is refused by the check (`use an annotated tag`); a tag on a commit that is not an ancestor of HEAD
-FAILs. A change to the design after the freeze (preregistration, spec, tasks, scorers, family code, sign-off) is a **new preregistration** (new tag name), never an edit.
-**Amendment of the budget files only.** The gateway configuration, the plan and the price table are hashed too, but they are budget files, not the design: after the canary
-replaces the plan's assumptions by measurements (3.11), or after the prices were re-read, they may change **before the launch** and **with the OWNER's approval**. Record it as an
-amendment: commit them, run `scripts/pilot_preflight.sh --make-freeze-message ... > .scratch/pilot/freeze-a1.txt`, `git tag -a prereg-pilot-1-a1 -F .scratch/pilot/freeze-a1.txt`, run every
-later preflight with `--freeze-tag prereg-pilot-1-a1`, and put the two tags and a one-line reason in the report. Check that only budget lines differ:
-`diff <(git for-each-ref refs/tags/prereg-pilot-1 --format='%(contents)') <(git for-each-ref refs/tags/prereg-pilot-1-a1 --format='%(contents)')`
-may show `frozen:`, `commit`, `gateway-config`, `plan` and `pricing` lines and nothing else (not `preregistration`, `spec`, `signoff`, `family`, `scorer`, `tree`, `spec_hash`).
-STOP if: the freeze is missing or any hash differs.
+FAILs. A change after the freeze (preregistration, spec, tasks, scorers, family code, sign-off, the prose design, the ladder file or its script, the canary
+spec) is a **new preregistration** (new tag name), never an edit, with the one exception below.
+**Amendment of the budget files only.** The gateway configurations, the plans and the price table are hashed too, but they are budget files, not the design.
+A budget-only amendment is allowed **before the launch** and **with the OWNER's approval** in three cases: the prices were re-read (0.4) on a later day than the
+freeze, a cap is lowered, or trials are dropped (never below the floors of `docs/PREREGISTRATION.md` section 12). Any other change is a new preregistration.
+The canary is not a reason for one: it measures no profile, and the plan's cost assumptions stay those of the rehearsal (3.11). The one exception is
+3.11: when the estimate re-run with the canary's gateway log refuses because of the canary's largest reservation of one request, that refusal may be
+answered by this amendment, and only by lowering a cap or dropping trials; otherwise the pilot is not launched. The canary-stage and
+launch-stage preflights need the price table dated that day (`prices.fresh`) and FAIL `prereg.hashes` when it changed since the tag, so a canary or a
+launch on a later day than the freeze needs the amendment first (3.2, 4.1). Record it as the freeze was recorded: commit the changed files by name
+(`git status --porcelain --untracked-files=no` prints nothing afterwards), run the same `--make-freeze-message` command with the same `--extra` options into
+`.scratch/pilot/freeze-a1.txt` (it must print `exit=0`), append the `note` lines of the estimate re-run that day and one `note` line with the reason, then
+`git tag -a prereg-pilot-1-a1 -F .scratch/pilot/freeze-a1.txt`. The next amendment is `prereg-pilot-1-a2`, and so on. The latest tag is the **tag in
+force**: every later preflight runs with `--freeze-tag <the tag in force>`, and the pilot's authorization names it (4.2). Put every tag and its reason in
+the report. Check that only budget lines differ between the tag in force before the amendment and the new one, for example
+`diff <(git for-each-ref refs/tags/prereg-pilot-1 --format='%(contents)') <(git for-each-ref refs/tags/prereg-pilot-1-a1 --format='%(contents)')`:
+it may show `frozen:`, `value commit` and `note` lines and the `file` lines of the budget files (`gateway-config`, `plan`, `pricing`, `canary-gateway`,
+`canary-plan`), and nothing else (not `preregistration`, `signoff`, `design`, `ladder`, `ladder-script`, `canary-spec`, `family`). When the prices were
+re-read and every rate was equal, only `as_of` changed, and the `pricing` line is the only `file` line that differs. Dropped trials also change the `spec`
+and `value spec_hash` lines and remove the `scorer` and `tree` lines of the dropped tasks; no other `scorer` or `tree` line may differ.
+STOP if: the freeze is missing or any hash differs; the freeze-message command did not print `exit=0`; the upper total is above 15 USD (0.7).
 
 **0.12 Run the design-stage preflight.** ASSISTANT
-Do: `scripts/pilot_preflight.sh --stage design --rehearsal-dir jobs/local-pilot-1 --concurrency 2`
-Expect: no `FAIL`; read every `MANUAL` line (prices read today, preregistration read by the OWNER, the ledger policy of 7.4).
-Quote the table in the report. Only now is the OWNER asked to go to the Console.
+Do: `scripts/pilot_preflight.sh --stage design --rehearsal-dir jobs/local-pilot-1 --concurrency 4`
+Expect: no `FAIL`; read every `MANUAL` line (prices read today, preregistration read by the OWNER); `repo.ledger_policy` is `PASS`, because
+`/ledger/*` is git-ignored (7.4).
+Quote the table in the report. Only now is the OWNER asked to go to the Console. (For pilot-1 that step was already taken: phase 1 was done on
+2026-12-13, before phase 0 finished, so after this step pilot-1 goes on with phase 2, and the launch must be on 2026-12-27 at the latest: the calendar at the top.)
 STOP if: any `FAIL`.
 
 ## Phase 1. Owner setup: the workspace, the limit, the key (OWNER; the ASSISTANT guides with `docs/OWNER_SETUP.md`)
@@ -354,7 +469,8 @@ key_used_by: this pilot only
 read_by: <initials>
 ```
 Expect: `console.record` `PASS` in `scripts/pilot_preflight.sh --stage canary` (a limit other than 17, auto-reload on, a record older than
-14 days all FAIL: rehearsed).
+14 days all FAIL: rehearsed). Pilot-1's record is dated 2026-12-13, so `console.record` FAILs from 2026-12-28 on, in the canary-stage and the
+launch-stage preflights: the launch is on 2026-12-27 at the latest (the calendar at the top).
 STOP if: any line cannot be written truthfully.
 
 **1.8 How the OWNER knows the limit works.** OWNER. There is no safe way to prove it by spending 17 USD. Three things stand in for it: the
@@ -371,8 +487,10 @@ emergency stop of `docs/OWNER_SETUP.md`. STOP if: the OWNER cannot find the cont
 
 The real ledger is `ledger/ledger.jsonl` in the repository: an append-only, hash-chained file with a head anchor
 `ledger/ledger.jsonl.head` and a lock file. `cb budget grant` creates the directory if it is missing (checked: mode 755,
-files 644). The gateway's own run directory is `ledger/gateway/<experiment>/`, git-ignored (`/ledger/gateway/` in `.gitignore`).
-**Warning:** the ledger files themselves are *not* ignored (see 7.4): do not run `git add -A` or `git add ledger` from now on.
+files 644). The gateway's own run directory is `ledger/gateway/<experiment>/`. The whole of `ledger/` is git-ignored (`/ledger/*`, line 28 of
+`.gitignore`; `git check-ignore -v ledger/console-record.txt` names that line), the ledger files and the gateway's directory alike, so they never show
+as untracked files and `git add -A` cannot commit them. They are committed only in 7.4, with `git add -f` and each file by name; never `git add -f` on
+the directory (it would take `ledger/gateway/` with its token), and no `git add -A` or `git add ledger` from now on.
 No command of the ASSISTANT writes a grant or an authorization; every rehearsal in this document used a temporary ledger.
 
 **2.1 The OWNER opens a terminal.** OWNER. Do: open the Ubuntu (WSL) window; `cd ~/projects/CascadeBench && source scripts/env.sh`.
@@ -403,7 +521,7 @@ STOP if: the amount is not exactly 17 (`ledger.grant` of the preflight FAILs for
 ```bash
 cb budget authorize --ledger ledger/ledger.jsonl --experiment pilot-1-canary --limit 2 --approved-by "<owner name or initials>" \
   --instruction "<own words: the supervised canary may spend at most 2 US dollars, part of the 17>" \
-  --note "preregistration tag prereg-pilot-1, freeze message sha256 <hash of .scratch/pilot/freeze-message.txt>"
+  --note "preregistration tag <the tag in force: prereg-pilot-1 or the latest prereg-pilot-1-aN, 0.11>, freeze message sha256 <hash of that tag's message file>"
 ```
 Expect: `About to append ...: AUTHORIZATION of experiment 'pilot-1-canary' up to 2 USD, approved by '...'`, the prompt
 `type the experiment name exactly (pilot-1-canary)`, then `recorded entry 2 d99c823fd2f809f1`.
@@ -445,38 +563,71 @@ body is the shape the gateway books as zero, (e) the spend-limit sentence is rec
 with the Console. It costs a few cents to about 0.4 USD. Its own ceiling is 2 USD, **counted over the whole ledger** (so repeating the
 canary cannot exceed 2 USD in total). Part 1 is the single-request canary; Part 2 is the one-trial smoke test GATEWAY.md 13.14 asks for.
 
-**3.1 Write the canary files.** ASSISTANT. Do: create three files (tested as `rb-sim-canary*` in the rehearsal):
-`configs/gateway/pilot-1-canary.toml`
+**3.1 The canary files: ready before the freeze (0.11), checked here.** ASSISTANT. There are three files (tested as `rb-sim-canary*` in the rehearsal).
+Two of them **already exist and are not overwritten** (the freeze hashes them as `canary-spec` and `canary-gateway`):
+* `configs/experiments/pilot-1-canary.toml`: name `pilot-1-canary`; **one** task of the pilot, `c1d1-3-5bcfa099` (one T2 correction); `attempts = 1`,
+  `batch_size = 1`; `[retry] max_attempts = 1`, `max_paid_reruns = 0`; `[routes] gateway_port = 18435`, `gateway_config = "../gateway/pilot-1-canary.toml"`,
+  `gateway_plan = "../gateway/pilot-1-canary-plan.toml"`; one condition, `haiku-gw` (`anthropic/claude-haiku-5-5` through the gateway, `max_turns = "6"`,
+  `enable_summarize = "false"`, `temperature = "provider-default"`, `max_tokens = 8192`).
+* `configs/gateway/pilot-1-canary.toml`: `experiment = "pilot-1-canary"`; `ledger = "../../ledger/ledger.jsonl"` (the SAME ledger as the pilot);
+  `ceiling_usd = "2"`; `per_request_cap_usd = "0.50"`; `per_session_cap_usd = "1.00"`; `max_uncertain_spend_usd = "0.50"`; `models = ["claude-haiku-5-5"]`
+  (pilot-1's one model); `port = 18435` (the pilot's gateway uses it too, never at the same time); `max_output_tokens = 8192` (as the pilot's);
+  `max_concurrent = 1`; `max_consecutive_upstream_failures = 3`.
+
+The third file, `configs/gateway/pilot-1-canary-plan.toml`, is **written before the freeze** (0.11) and only **checked here**: at phase 3 it is frozen
+(`canary-plan`) and changes only by the amendment of 0.11. For pilot-1 it was written on 2026-12-15. Its token sizes per request are those of the
+rehearsal profile (0.6), except `requests` (6 typical, 8 pessimistic: the canary's step limit of 6 and a margin of 2); at 8 requests the pessimistic last prompt
+is 31,399 tokens, under the 62,664 of `max_prompt_tokens`, so the sizes are not bounded. `retry_fraction` and `max_retry_fraction` are `"0"`, because the canary spec has
+`max_paid_reruns = 0` (no re-run). The file:
 ```toml
-[gateway]
-experiment = "pilot-1-canary"
-ledger = "../../ledger/ledger.jsonl"      # the SAME ledger as the pilot
+[plan]
+name = "pilot-1-canary"
 ceiling_usd = "2"
+concurrency = 1
+retry_fraction = "0"
+max_retry_fraction = "0"
+per_session_cap_usd = "1"
 per_request_cap_usd = "0.50"
-per_session_cap_usd = "1.00"
-max_uncertain_spend_usd = "0.50"
-models = ["claude-opus-5-5"]              # every model of the pilot; repeat 3.5 for each
-api_key_file = "~/.config/cascadebench/pilot-anthropic.key"
-upstream_base_url = "https://api.anthropic.com"
-host = "127.0.0.1"
-port = 0                                  # a free port; the pilot's gateway uses 18435
-max_output_tokens = 4096                  # as the pilot's
-max_concurrent = 1
-max_consecutive_upstream_failures = 3
+
+[[conditions]]
+id = "haiku-gw"
+model = "claude-haiku-5-5"
+effort = "medium"
+trials = 1
+max_tokens = 8192
+max_prompt_tokens = <the profile's max_prompt_tokens>    # without it the estimate bounds the reservation by the pessimistic shape's largest prompt
+
+[conditions.typical]
+requests = 6
+# prefix_tokens, tool_result_tokens, output_tokens, uncached_input_tokens: the profile's typical shape (pilot-1: 1484, 998, 811, 150)
+
+[conditions.pessimistic]
+requests = 8
+# prefix_tokens, tool_result_tokens, output_tokens, uncached_input_tokens: the profile's pessimistic sizes before the bound of 0.6 (pilot-1: 1594, 2433, 1782, 300)
 ```
-`configs/gateway/pilot-1-canary-plan.toml` (one trial per model, `concurrency = 1`, `ceiling_usd = "2"`, `per_session_cap_usd = "1"`, typical 6 requests,
-pessimistic 8) and `configs/experiments/pilot-1-canary.toml` (name `pilot-1-canary`, **one** task of the pilot, `attempts = 1`,
-`batch_size = 1`, `max_turns` about 6, only the gateway condition(s), `[routes] gateway_config = "../gateway/pilot-1-canary.toml"`,
-`gateway_plan = "../gateway/pilot-1-canary-plan.toml"`, `[retry] max_attempts = 1`, `max_paid_reruns = 0`).
-Expect: `cb run configs/experiments/pilot-1-canary.toml --dry-run --ledger ledger/ledger.jsonl --concurrency 1` ends with
-`budget gate: would pass: headroom 2 USD, available <what the ledger has left> USD` and an estimate `VERDICT: OK` (real text, rehearsal:
+Before the freeze (0.11), run `cb gateway estimate --plan configs/gateway/pilot-1-canary-plan.toml` and fill the three `[conditions.cost]` lines of the canary spec from it,
+as quoted decimals: `expected_usd` and `upper_usd` from the `haiku-gw` row (with `trials = 1` its `expected` and `upper` are per trial), and `assumption`
+naming the plan and the rehearsal profile. Nothing else of the canary spec changes. Pilot-1 (2026-12-15): `VERDICT: OK`, `expected total, with 0 re-runs :
+0.004094225 USD`, `upper total, with 0 re-runs : 0.012252105 USD`, `worst-case reservation per request : 0.01978306 USD`; the canary spec's cost lines are
+`expected_usd = "0.0041"` and `upper_usd = "0.0123"` (rounded up). At phase 3 only check that this estimate still says `OK`; the canary spec is not
+edited after the freeze (0.11). The canary is one short trial and a test of the paid route; it is
+**not** a token profile (3.11).
+Expect: before phase 2 (no ledger), `cb run configs/experiments/pilot-1-canary.toml --dry-run --concurrency 1` shows the estimate `VERDICT: OK` and
+`budget gate: WOULD REFUSE: no ledger given` (exit 0). At phase 3, after 2.3, the same command with `--ledger ledger/ledger.jsonl` ends with
+`budget gate: would pass: headroom 2 USD, available <what the ledger has left> USD` and the estimate `VERDICT: OK` (real text, rehearsal:
 `ceiling 2 USD; already spent or reserved 0.2477728 USD; remaining 1.7522272 USD` (the rehearsal ledger already held earlier fake spend; on the
 real ledger this is 0 and 2) ... `worst-case reservation per request : 0.3104816 USD` ... `largest safe concurrency: 5`). Note that the canary
 gateway's ceiling of 2 USD counts **everything on the ledger**: after the pilot has spent money a canary can no longer be run, so the canary comes first.
-STOP if: the dry run says `WOULD REFUSE`.
+STOP if: the dry run says `WOULD REFUSE` (before phase 2: for any reason but "no ledger given"), the estimate is not `OK`, or a canary file changed
+since the tag in force (`prereg.hashes`, 3.2).
 
-**3.2 Preflight for the canary.** ASSISTANT. Do: `scripts/pilot_preflight.sh --stage canary --rehearsal-dir jobs/local-pilot-1 --concurrency 2`.
-Expect: no `FAIL` (rehearsal: `no FAIL`): `console.record`, `key.file`, `gateway.verify` (canary) `READY`, `ledger.authorization`
+**3.2 Preflight for the canary.** ASSISTANT. Do: `scripts/pilot_preflight.sh --stage canary --rehearsal-dir jobs/local-pilot-1 --concurrency 4 --freeze-tag <the tag in force>`.
+**The tag in force.** From the canary stage on, `prices.fresh` FAILs unless `configs/pricing.toml` is dated today, and `prereg.hashes` FAILs if that file
+changed since the tag. So when the canary is on a later day than the freeze: re-read the prices that day (0.4) and set `as_of`; make the budget-only
+amendment of 0.11 first (commit, freeze message, tag `prereg-pilot-1-a1`; on a further day `prereg-pilot-1-a2`, and so on); then run this preflight
+with `--freeze-tag <the tag in force>`, the latest of those tags. On the day of the freeze itself the tag in force is `prereg-pilot-1`.
+Expect: no `FAIL` (rehearsal: `no FAIL`), and `spec.dry_run` `MANUAL` because the pilot's own authorization is recorded only at 4.2 (the dry run of the pilot spec
+refuses for that one reason, which this stage accepts and no other): `console.record`, `key.file`, `gateway.verify` (canary) `READY`, `ledger.authorization`
 `experiment pilot-1-canary is authorized up to 2 USD`, and `isolation.probe`: the probe runs one trial of the first task of the spec, and its verdict holds for the
 others because every task has the same image recipe (the Dockerfile without its per-file SHA-256 pins, one line per workspace file, which every instance has of its own, and
 `docker-compose.yaml`). `scripts/pilot_preflight.sh --image-recipes <task dir>...` prints the recipe of each task and exits 1 if they are not all the same; `cascade-c1d1` and
@@ -505,18 +656,20 @@ STOP if: it does not start.
 **3.5 Part 1: the requests.** ASSISTANT, the OWNER watching. Save the programs of Appendix A.1 and A.2 to `.scratch/pilot/`, then
 ```bash
 RUN=ledger/gateway/pilot-1-canary
-python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-opus-5-5 --max-tokens 32 --session-id canary-a
-python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-opus-5-5 --max-tokens 32 --repeat 400 --session-id canary-b
-python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-opus-5-5 --max-tokens 32 --repeat 400 --session-id canary-b2
-python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-opus-5-5 --max-tokens 16 --temperature 5 --session-id canary-c
+python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-haiku-5-5 --max-tokens 32 --session-id canary-a
+python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-haiku-5-5 --max-tokens 32 --repeat 400 --session-id canary-b
+python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-haiku-5-5 --max-tokens 32 --repeat 400 --session-id canary-b2
+python -I .scratch/pilot/canary_request.py --gateway-json $RUN/gateway.json --model claude-haiku-5-5 --max-tokens 16 --temperature 5 --session-id canary-c
 ```
+(`--model claude-haiku-5-5`: the canary gateway's `models` list holds that model only.)
 A is the minimum request (a few tokens); B is a realistic prompt size (about 7,000 tokens, with `cache_control`, so a cache write is exercised);
 B2 repeats B within five minutes (a cache **read**); C asks for a temperature the provider must reject (the gateway lets it through, because it only
 checks that it is a number), which reveals the real error body. **Whether a temperature is rejected depends on the model**: Opus 5.5 rejects any value,
 Sonnet 5.5 and Haiku 5.5 any value but their default 1.0, the older models any value outside 0 to 1. C needs a value the model rejects, and `--temperature 5`
 is one for all of them; do not change it to 1 for Sonnet 5.5 or Haiku 5.5 (they accept that: `HTTP 200`, tokens spent, no error body to see, and C then fails
-its expectation). The pilot itself sends no temperature (`provider-default`, step 0.5), so C is the only request of the canary that carries one. Repeat A and B for every other model of the pilot. Expect (real text, A,
-fake provider; the real `usage` will carry the provider's numbers):
+its expectation). The pilot itself sends no temperature (`provider-default`, step 0.5), so C is the only request of the canary that carries one. Pilot-1 has one
+model, so A, B, B2 and C are made once. Expect (real text of the rehearsal, A, fake provider, whose model was `claude-opus-5-5`; pilot-1's lines name
+`claude-haiku-5-5`, and the real `usage` will carry the provider's numbers):
 ```
 POST http://127.0.0.1:18435/v1/messages model=claude-opus-5-5 max_tokens=32 prompt_chars=32 session=canary-a
 HTTP 200
@@ -531,7 +684,7 @@ STOP if: A does not answer HTTP 200 with a `usage` object, or any request leaves
 
 **3.6 Judge Part 1 from the gateway's own log.** ASSISTANT. Do:
 `python -I .scratch/pilot/canary_check.py --config configs/gateway/pilot-1-canary.toml --from-line 1 --expect ok,ok,ok,unbilled_error`
-Expect (real text, rehearsal; nothing printed is secret):
+Expect (real text, rehearsal, whose model was `claude-opus-5-5`; nothing printed is secret):
 ```
 line 1: gw-7a6b4c4c-00000001 model claude-opus-5-5 outcome ok status 200 refusal None billing exact bound 866 (count_tokens) prompt 300 output 2 reserved 0.0083248 booked 0.00124
   [PASS] HTTP 200 and no refusal
@@ -607,7 +760,7 @@ per model and kind; the **Billing** balance now (before minus now should equal t
 ```bash
 cb budget reconcile --ledger ledger/ledger.jsonl --compare --console-cost <Cost page total in USD> \
   --console-input-tokens <Usage page uncached input tokens> --console-output-tokens <Usage page output tokens> \
-  --request-log ledger/gateway/pilot-1-canary/requests.jsonl        # [--model claude-opus-5-5] when the Usage page is read per model
+  --request-log ledger/gateway/pilot-1-canary/requests.jsonl        # [--model claude-haiku-5-5] when the Usage page is read per model
 ```
 Expect (real text, on a temporary ledger with the Console equal to the ledger; the rehearsal of 2026-12-08 used the helper program that this command replaces, with the same rules):
 `scope: the whole ledger`, `the ledger records 0.0342 USD spent (spends 0.0342 + adjustments 0), of which PHANTOM (booked at a worst case) 0.03 USD`, `the Console says 0.0342 USD (tolerance 0.02 USD)`,
@@ -619,22 +772,29 @@ STOP if: not `OK`, or the token counts of the exactly-billed requests differ fro
 
 **3.11 Write the canary record.** ASSISTANT (the figures come from 3.6 and 3.10), `ledger/canary-record.txt`:
 ```
-canary_date: 2026-12-09
+canary_date: <the canary's date, YYYY-MM-DD>
 canary_check: PASS
 console_compared: yes
 console_delta_usd: 0.00
-models_checked: claude-opus-5-5
+models_checked: claude-haiku-5-5
 ```
 Expect: `canary.record` is `PASS` in the launch-stage preflight only if the date is at least one day old (`the canary is less than a day old: the Console comparison needs
-4 to 24 hours` otherwise), the delta at most 0.02 USD, and `models_checked` covers every model of the pilot's gateway configuration.
-Then replace the plan's assumptions with the measured ones: `cb gateway estimate --plan configs/gateway/pilot-1-plan.toml --ledger ledger/ledger.jsonl --gateway-log ledger/gateway/pilot-1-canary/requests.jsonl`
-(the largest reservation seen is read from the log; the plan changes need the OWNER's approval if the preregistration is frozen: a change is a new freeze, 0.11).
-Then size the dearer model's subset from the canary's measured cost, from cost alone and never from any outcome, keeping the retry reserve (the OWNER's checklist answer I;
-`docs/PREREGISTRATION.md` 2.4), and fix it before any trial of that model is launched. **Open:** the rule that sizes it, and how a subset fixed after the canary fits the
-freeze of 0.11 (a spec runs every condition on every task, so the dearer model's subset needs either a change to the runner or a spec of its own; a spec of its own has its own
-spec hash, a second design fingerprint, and the OWNER's authorisation covers one experiment, the preregistered design whose fingerprint is shown (`docs/OWNER_SETUP.md`),
-so that route needs the OWNER's decision), are not decided; decide them before the freeze.
-STOP if: any item of 3.6 or 3.10 failed. After the cause is fixed, repeat from 3.1 (the 2 USD ceiling is cumulative).
+4 to 24 hours` otherwise), the delta at most 0.02 USD, and `models_checked` covers every model of the pilot's gateway configuration (for pilot-1, `claude-haiku-5-5`).
+Then re-run the estimate with the canary's gateway log: `cb gateway estimate --plan configs/gateway/pilot-1-plan.toml --ledger ledger/ledger.jsonl --gateway-log ledger/gateway/pilot-1-canary/requests.jsonl`.
+The log adds only one thing: the largest reservation of one request per model, which the estimate uses only when it is above the reservation of its own formula
+(`reservations_from_gateway_log` in `src/cascadebench/gateway/estimate.py`). The canary measures no profile: the plan's cost assumptions stay those of the
+rehearsal profile (0.6), and nothing of the plan is changed because of the canary unless that reservation makes the estimate refuse. If it does (the verdict is
+not `OK`), STOP: only a budget-only amendment of 0.11 that lowers a cap or drops trials may answer it, with the OWNER's approval; anything else is a new
+preregistration, or the pilot is not launched. The first measured
+per-trial costs come from the first batch of the paid run (`--results-dir`, 4.9).
+Nothing else is sized after the canary. Until 2026-12-15 this step also sized the dearer model's subset (the OWNER's checklist answer I). On 2026-12-15, before the freeze, the
+dearer model was dropped instead (descope step (2) of `docs/PREREGISTRATION.md` section 12, decided by the assistant under the OWNER's delegation). The reasons are in its 2.4:
+the cost, and that a spec runs every condition on every task, so a subset for one model needed either a change to the runner or a spec of its own, a second experiment, while the
+OWNER's authorisation covers one experiment, the preregistered design whose fingerprint is shown (`docs/OWNER_SETUP.md`). The pilot is Haiku 5.5 on the whole design, in the one
+spec `configs/experiments/pilot-1.toml`; after the canary only the budget files may change, as the amendment of 0.11.
+STOP if: any item of 3.6 or 3.10 failed: after the cause is fixed, repeat from 3.1 (the 2 USD ceiling is cumulative). STOP if: the estimate with the
+canary's log is not `OK` because of the canary's largest reservation of one request: answer it only by the amendment of 0.11 (a lower cap or dropped
+trials, with the OWNER's approval), or do not launch.
 
 ## Phase 4. Launch (the first paid trials of the pilot)
 
@@ -642,19 +802,23 @@ STOP if: any item of 3.6 or 3.10 failed. After the cause is fixed, repeat from 3
 
 **4.1 The launch-stage preflight, before the authorization.** ASSISTANT. Do (the same day as the launch; `--expected-head` is the head recorded in 3.8):
 ```bash
-scripts/pilot_preflight.sh --stage launch --rehearsal-dir jobs/local-pilot-1 --concurrency 2 --expected-head <SEQ:64-hex>
+scripts/pilot_preflight.sh --stage launch --rehearsal-dir jobs/local-pilot-1 --concurrency 4 --expected-head <SEQ:64-hex> --freeze-tag <the tag in force>
 ```
+The rule of 3.2 holds here too: `prices.fresh` FAILs unless the price table is dated today, and `prereg.hashes` FAILs if it changed since the tag. The
+launch is at least one day after the canary (`canary.record`), so it is always on a later day than the freeze: re-read the prices that day (0.4), set
+`as_of`, make the budget-only amendment of 0.11 first (the next tag, `prereg-pilot-1-a1` or `-a2` ...), and pass that tag, the tag in force, as `--freeze-tag`.
 Expect: **no `FAIL` except the three that need the pilot's own authorization**, which the OWNER has not given yet: `ledger.authorization` (`no authorization is recorded for experiment pilot-1`), `gateway.verify` (`NOT READY`) and
 `spec.dry_run` (`budget gate: WOULD REFUSE: no authorization is on record`). Everything else is `PASS` (`isolation.probe` too: the probe of the first task and one image recipe for every task, 3.2); the `MANUAL` lines are the ones only a person can settle: the price table read today (0.4), the preregistration read by the OWNER,
-the ledger policy of 7.4, the key that never appeared in chat, the OWNER present for the launch and the first hour. Quote the table in the report.
+the key that never appeared in chat, the OWNER present for the launch and the first hour. Quote the table in the report.
 STOP if: any other `FAIL`: nothing is authorized while the gate has a failure it can name.
 
 **4.2 The pilot's authorization.** OWNER types, only now:
 ```bash
 cb budget authorize --ledger ledger/ledger.jsonl --experiment pilot-1 --limit 17 --approved-by "<owner name or initials>" \
   --instruction "<own words: the preregistered pilot may spend at most 17 US dollars in total, the canary included>" \
-  --note "frozen design: tag prereg-pilot-1, spec hash <64 hex>; canary passed on <date>; Console limit 17 USD"
+  --note "frozen design: tag <the tag in force: prereg-pilot-1 or the latest prereg-pilot-1-aN>, spec hash <64 hex>; canary passed on <date>; Console limit 17 USD"
 ```
+The tag named is the one the preflight of 4.1 ran with (`--freeze-tag`).
 Expect: `AUTHORIZATION of experiment 'pilot-1' up to 17 USD`, the typed confirmation `pilot-1`, `recorded entry N ...`. The limit is per experiment; the **ceiling of 17 USD is
 the gateway's and covers the whole ledger**, canary included, so the pilot can spend at most 17 USD minus what the canary spent.
 STOP if: the limit is not 17.
@@ -720,13 +884,15 @@ Each Terminus-2 trial has at most one model request in flight, so the money held
 (2) the gateway's `max_concurrent` (extra trials would wait for a slot: set `max_concurrent` equal to the launch concurrency; the preflight FAILs a launch above it);
 (3) what the account's tier allows (read on the Rate limits page in 1.4; an unknown or **Evaluation** tier: 1 or 2; at the Start tier 4 to 8 trials are comfortably inside the limits, api_costs.md 2.4);
 (4) what this workstation was profiled for (`concurrency.trials` in `configs/default.toml`, 4 today; re-verify on real tasks, RESEARCH_SPECIFICATION.md 9).
-For a 17 USD pilot **2** is the recommendation: constant for the whole run (the preregistration should say so; changing it between batches changes the rate-limit exposure of
-the conditions). The first batch is observed alone by stopping after it (`--max-batches 1`), not by running it slower. The preflight compares the launch number with the plan's, the gateway's and the largest safe one (`spec.concurrency`; rehearsed: 4 against a plan for 2 FAILs).
+For a 17 USD pilot **2** was the recommendation of 2026-12-08. **Pilot-1 uses 4** (2026-12-15, the assistant under the OWNER's delegation; `docs/PREREGISTRATION.md` 2.2): the account is at the
+Start tier (Haiku 5.5: 4,000 requests, 2,000,000 input tokens and 400,000 output tokens per minute) and the workstation profile is 4; it still has to pass (1) and (2): the estimate's
+largest safe concurrency, halved, must be at least 4, and the gateway's `max_concurrent` is 4. It is constant for the whole run (the preregistration says so; changing it between batches changes
+the rate-limit exposure of the conditions). The first batch is observed alone by stopping after it (`--max-batches 1`), not by running it slower. The preflight compares the launch number with the plan's, the gateway's and the largest safe one (`spec.concurrency`; rehearsed: 4 against a plan for 2 FAILs).
 
 **4.8 The OWNER starts the first batch.** OWNER types; ASSISTANT watches. Do (in a WSL terminal; `tmux new -s pilot` first so that closing the window does not stop it):
 ```bash
 cd ~/projects/CascadeBench && source scripts/env.sh
-cb run configs/experiments/pilot-1.toml --ledger ledger/ledger.jsonl --concurrency 2 --max-batches 1
+cb run configs/experiments/pilot-1.toml --ledger ledger/ledger.jsonl --concurrency 4 --max-batches 1
 ```
 Expect (rehearsal text; the names are the rehearsal's): the plan, the gateway estimate with `VERDICT: OK` (its first line says `made for the trials still to run (...) at concurrency 2 (--concurrency)`), `budget gate: would pass: headroom 17 USD, available ...`, then
 ```
@@ -762,12 +928,15 @@ Expect (rehearsal after a first batch of 6 units): `runner: units 12: done 6 ...
 Check, and write down: every gateway row has `cost_source gateway_log` and `gateway_attributed true` (`jobs/pilot-1/results.jsonl`); mean cost per trial against the plan's expected and upper;
 the largest `committed` of any trial against the cap; no `uncertain`, `anomaly` or `refused` outcome; the ledger and the log agree; `cb gateway status` shows `reserved 0` between batches;
 the projected total (spent so far + remaining trials x measured mean x 1.3) is at most 17 USD.
-If it differs: a trial that spent tokens but has no log line stops the run by itself (`gateway attribution stop`, 9 B6); a mean above 2x the plan stops it too (the halting rule, 5.3).
+If it differs: a trial that spent tokens but has no log line stops the run by itself (`gateway attribution stop`, 9 B6); a mean above `halt_factor` times the plan stops it too
+(the halting rule, 5.3). The default factor is 2; **pilot-1's spec sets `halt_factor = "6"`**, so its run halts when the finished paid trials cost more than 6 x the expected
+0.0073 USD per trial, about the plan's pessimistic 0.045. `watch_once.py` says `the runner halts at 2x` and raises its `ALERT` at twice the `--expected-per-trial` (0.0073 for
+pilot-1) whatever the spec sets: for pilot-1 that alert is an early warning to review the costs, not the runner's halt.
 STOP if: any item fails, or the projection exceeds the ceiling: the OWNER decides whether to go on (never by raising anything).
 
 **4.10 Continue.** OWNER types (the confirmation is asked again, by design):
 ```bash
-cb resume jobs/pilot-1 --ledger ledger/ledger.jsonl --concurrency 2 --max-batches 2
+cb resume jobs/pilot-1 --ledger ledger/ledger.jsonl --concurrency 4 --max-batches 2
 ```
 `--max-batches N` ends the invocation between batches (exit 4) so that every pause is cheap; repeat 4.9 after each. Without `--max-batches` the run goes on to the end (exit 0, `complete: every unit has its accepted result`).
 Stopping **between** batches costs nothing; stopping **inside** a batch cancels paid trials (5.2).
@@ -786,7 +955,7 @@ Stopping **between** batches costs nothing; stopping **inside** a batch cancels 
 never from the cumulative `log.refusals`, which still holds the sessions that are over after a restart; `ceiling_exhausted`, `authorization_exhausted`,
 `grant_exhausted`, `authorization_revoked`, `halted`, `provider_account_error`, `request_too_costly`, ...); an `uncertain` or `anomaly` request appeared; the ledger says the experiment spent a different amount than the
 request log booked; the open reservations exceed `max_concurrent x per_request_cap`; a trial is at 75 percent of its cap; no model request for more than ten minutes while a batch is open (a stuck trial); the mean cost of
-finished trials is above twice the expected; the ledger or the runner is damaged. The harness has no foreground `sleep`: the ASSISTANT uses its own timer or loop facility between looks, not a `sleep` loop in a command.
+finished trials is above twice the expected (for pilot-1 an early warning: its runner halts at 6 x, 5.3); the ledger or the runner is damaged. The harness has no foreground `sleep`: the ASSISTANT uses its own timer or loop facility between looks, not a `sleep` loop in a command.
 
 ## Phase 5. Stopping
 
@@ -803,14 +972,15 @@ When money is *not* leaking (a planned or a cosmetic stop) only (2), (3) and (6)
 **5.1 Normal completion.** The run ends with exit 0, `complete: every unit has its accepted result`, `next: cb analyze ...`. SIGTERM the gateway, record the head and the spent amount, copy the ledger, go to phase 6.
 
 **5.2 A planned stop.** `cb stop jobs/pilot-1`. A stop **inside** a batch cancels the in-flight trials (`CANCELLED`, one SIGINT to Harbor; rehearsed with one request in flight: reserved fell back to 0, the cancelled trial counted as a paid failure); the unit is
-re-run once on `cb resume` (`retry.max_paid_reruns = 1`) and costs again. Prefer to end invocations between batches with `--max-batches`. To continue: the OWNER types `cb resume jobs/pilot-1 --ledger ledger/ledger.jsonl --concurrency 2` (the confirmation again).
+re-run once on `cb resume` (`retry.max_paid_reruns = 1`) and costs again. Prefer to end invocations between batches with `--max-batches`. To continue: the OWNER types `cb resume jobs/pilot-1 --ledger ledger/ledger.jsonl --concurrency 4` (the confirmation again).
 
-**5.3 The runner's halting rule.** After at least `halt_min_completed` (3) paid trials with a booked cost, if the actual spend exceeds `halt_factor` (2) times their expected cost, no further paid batch starts (`stop_reason` "budget halting rule: actual spend ... exceeds 2 x the expected ...", event
-`budget.halted`; `resume` halts again). It is checked between batches only. Do: run 4.9, tell the OWNER. Continuing needs the OWNER's decision to change `[limits]` in the spec (not part of the spec hash) and run the same run directory again
+**5.3 The runner's halting rule.** After at least `halt_min_completed` (3) paid trials with a booked cost, if the actual spend exceeds `halt_factor` (2 by default) times their expected cost, no further paid batch starts (`stop_reason` "budget halting rule: actual spend ... exceeds 2 x the expected ...", event
+`budget.halted`; `resume` halts again). **Pilot-1's spec sets `halt_factor = "6"`** (its `[limits]`): its expected cost per trial (`expected_usd = "0.0073"`) comes from a local model's profile, so the run halts when the
+finished paid trials cost more than 6 x that, about the plan's pessimistic trial (`upper_usd = "0.045"`), and the `stop_reason` then says `6 x the expected` (on the gateway route, pilot-1's, it begins `budget halting rule (gateway trials):`). It is checked between batches only. Do: run 4.9, tell the OWNER. Continuing needs the OWNER's decision to change `[limits]` in the spec (not part of the spec hash) and run the same run directory again
 (`docs/RUNNER.md` 2; **UNTESTED** from the command line): the default answer is to stop and report.
 
 **5.4 A budget stop.** A trial refused by the gateway with a final code ends the run: `budget stop: the gateway refused 1 trial(s) [authorization_revoked]: fertilizer-0-d66a8cec/opus-gw/a0. Nothing was retried and no unit was counted as failed; the units stay pending.`
-(real text, exit 4). The codes that mean "stop the run": `ceiling_exhausted`, `authorization_exhausted`, `grant_exhausted`, `no_authorization`, `authorization_revoked`, `request_limit`, `request_too_costly`, `halted`, `shutting_down`,
+(real text of the rehearsal, exit 4; pilot-1's condition is `haiku-gw`). The codes that mean "stop the run": `ceiling_exhausted`, `authorization_exhausted`, `grant_exhausted`, `no_authorization`, `authorization_revoked`, `request_limit`, `request_too_costly`, `halted`, `shutting_down`,
 `ledger_unverifiable`, `ledger_unavailable`, `internal_error`, `stale_prices`, `provider_account_error`, and any other final refusal or one nobody knows (fail closed). Do: `cb gateway status --config configs/gateway/pilot-1.toml`, read `halted.json`,
 tell the OWNER. Nobody raises the ceiling or the authorization to make the run go on; a larger spend is a new decision of the OWNER for the other 183 USD.
 
@@ -915,15 +1085,25 @@ anything other than this pilot's traffic appears in the workspace; the owner can
 
 ## Phase 7. Analysis and release
 
-**7.1 Analyse with exactly the preregistered options.** ASSISTANT. Do: the frozen preregistration file goes in with `--prereg`; the comparison pairs are the list of the frozen design (the review's P10: each paid model against each other on each arm, descriptive; local rows never against API rows), written before the run; nothing is added after seeing data.
+**7.1 Analyse with exactly the preregistered options.** ASSISTANT. Do: the frozen preregistration file goes in with `--prereg`; the comparison pairs are the list of the frozen design (the review's P10: each paid model against each other on each arm, descriptive; local rows never against API rows), written before the run; nothing is added after seeing data. Pilot-1 has one paid model (2026-12-15, `docs/PREREGISTRATION.md` 2.4 and 5), so the list has no pair: leave `--pair` out. The ladder rows are not conditions of the run; they are computed offline on the same 36 instances and reported beside the model row (preregistration section 8).
 ```bash
-cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --pair <A:B> [--pair <C:D> ...] --out jobs/pilot-1/analysis.json
+cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --tier T1 --out jobs/pilot-1/analysis-T1.json
+cb analyze jobs/pilot-1 --prereg configs/prereg/pilot-v1.toml --tier T2 --out jobs/pilot-1/analysis-T2.json
 ```
+**One run per tier.** The claims of `docs/PREREGISTRATION.md` section 6 are per (cell, tier), but `cb analyze` without `--tier` pools every task of a
+condition. `--tier TIER` keeps only the tasks whose task metadata tier equals TIER (every record carries `task_metadata.tier`, `T1` or `T2`) and records
+the subset in the analysis JSON. The preregistered analysis of pilot-1 is these two runs, and each run's claim checks are the claims for that tier
+(6 pairs, 18 trials per arm). A pooled run without `--tier` is not a preregistered analysis and is not used for claims; if it is shown at all, it is
+labelled exploratory. Comparison (c) of the preregistration's section 5 (the tiers against each other: different pairs, unpaired) is reported as the two
+per-tier rates side by side, each with its interval, from these two files; no difference is tested and no minimum detectable difference is given (no
+program computes one for an unpaired tier comparison). Comparison (d) is unchanged: descriptive counts side by side, per (tier, arm), the model's
+successes with their interval beside each scripted policy's passes from `docs/validation/ladder-pilot-1.json` (deterministic, no interval).
 `--prereg` makes the frozen numbers (confidence, K, the least valid attempts per cell, the interpretability fractions, the "supports X" bound, the two denominator policies) replace the code defaults, prints the file's **SHA-256** (it must equal the `file preregistration` hash of the freeze tag, 0.11)
 and evaluates the claim rules of `docs/METRICS.md` 11.5 mechanically. Without it the report says `preregistration: NONE (exploratory analysis; claim checks are not evaluated)` (rehearsed). A flag that contradicts the file is refused: `error: --confidence 0.9 contradicts the preregistration (0.95); change neither the file after the freeze nor the flag, or drop the flag` (exit 2, rehearsed).
 The primary denominator policy is `exclude`; whenever a unit ended `unresolved-infra` the report puts the `count_as_zero` sensitivity analysis beside it on the same data and seed. `--adjustment holm` is the default and the seed is derived from the spec hash (`derive_seed(int(spec_hash, 16), "cascadebench.cli.analyze", "v1")`, printed);
 **never** pass `--seed`, `--allow-incomplete` or `--allow-mixed-model-kinds` unless the frozen design says so (a pair that compares a local-model condition with an API condition is refused with exit 3: local and API rows are never pooled).
-Expect (real text, a rehearsal run of 12 units with a copy of the real template as the preregistration; the numbers are meaningless, the shape is the point):
+Expect (real text, a rehearsal run of 12 units with a copy of the real template as the preregistration, analysed without `--tier`, which came after
+the rehearsal; the numbers are meaningless, the shape is the point):
 ```
 experiment rb-sim: 12 result records (complete run)
 seed 3372766726409831285 (cascadebench.seeds.derive_seed(int(spec_hash, 16), 'cascadebench.cli.analyze', 'v1'))
@@ -937,7 +1117,7 @@ oracle                2         4  1.000   [0.342, 1.000] (wilson-effective)    
 [13] what is not claimed   ...
 ```
 The output also carries the diagnostics (CPC, DAC, SAR, UMR, both PUI forms, SCC, E2E; `PUI_art` is the headline preservation figure, shown in the pair-level report beside the arm's strict success, "k of n" artifacts disturbed and the raw-data flag, checklist answer F), **API cost per task** (the gateway's booking for each trial's session key), the execution times and the infrastructure-failure table with its sensitivity analysis (`docs/CLI.md` 4, `docs/ERROR_POLICY.md` 5). Exit 1 with `an invalid-trial policy is required` means some units are unusable and no policy was given (`--invalid-policy exclude`, the primary one of the file).
-STOP if: the run is incomplete and the frozen design does not allow it; the printed hash is not the frozen one; any figure that is not in the preregistration is reported without the word "exploratory".
+STOP if: the run is incomplete and the frozen design does not allow it; the hash printed by either run is not the frozen one; a claim is taken from a run without `--tier`; any figure that is not in the preregistration is reported without the word "exploratory".
 
 **7.2 What may be published, and what must never be committed.**
 
@@ -950,7 +1130,7 @@ STOP if: the run is incomplete and the frozen design does not allow it; the prin
 | any held-out seed or a run folder that holds a held-out answer file (`tests/reference.json` inside task snapshots) | the pilot uses public seeds only; a held-out run folder holds the answers; neither is published before the held-out set is revealed (P19; checklist answer J, 2026-12-13, delegated) |
 | `.env*`, `generated/` | secrets, bulk |
 
-May be published after 7.3: `results.jsonl` and `plan.json` (checked: no local path), the preregistration, the freeze tag and message, the sign-off, the two records, the preflight tables, the report, and `analysis.json`, `spec.json`
+May be published after 7.3: `results.jsonl` and `plan.json` (checked: no local path), the preregistration, the freeze tag and message, the sign-off, the two records, the preflight tables, the report, and `analysis-T1.json`, `analysis-T2.json`, `spec.json`
 and `manifest.json` **as path-scrubbed copies** (they contain the local home directory, 2, 4 and 6 times in the rehearsal, and `manifest.json` a hardware summary; say that the copy is scrubbed:
 `sed "s#/home/$(id -un)#~#g" jobs/pilot-1/spec.json > spec.scrubbed.json`), and the ledger if the OWNER agrees (7.4).
 
@@ -960,11 +1140,11 @@ and `manifest.json` **as path-scrubbed copies** (they contain the local home dir
 scripts/pilot_preflight.sh --scan-key ~/.config/cascadebench/pilot-anthropic.key jobs/pilot-1 ledger docs configs --history
 scripts/pilot_preflight.sh --scan-key ledger/gateway/pilot-1/token jobs/pilot-1
 # personal paths in what is to be published: counts only
-for f in results.jsonl plan.json analysis.json spec.json manifest.json; do printf '%s: ' $f; grep -c "/home/$(id -un)" jobs/pilot-1/$f; done
+for f in results.jsonl plan.json analysis-T1.json analysis-T2.json spec.json manifest.json; do printf '%s: ' $f; grep -c "/home/$(id -un)" jobs/pilot-1/$f; done
 # raw transcripts that mention credentials by name (names of files, never values)
 grep -rIl -e CB_GATEWAY_TOKEN -e ANTHROPIC_API_KEY jobs/pilot-1/jobs | head
 ```
-Expect (real text, rehearsal): `scan: 587 file(s) scanned under 2 path(s), 0 hit(s)` and exit 0 for the token and for the (fake) key; `results.jsonl: 0`, `plan.json: 0`, `analysis.json: 2`, `spec.json: 4`, `manifest.json: 6`;
+Expect (real text, rehearsal): `scan: 587 file(s) scanned under 2 path(s), 0 hit(s)` and exit 0 for the token and for the (fake) key; `results.jsonl: 0`, `plan.json: 0`, `analysis.json: 2` (the rehearsal's one analysis file), `spec.json: 4`, `manifest.json: 6`;
 the variable **name** `CB_GATEWAY_TOKEN` appears in a few `config.json` / `result.json` files (the name, never the value). A `HIT <file> (N fragment size(s))` line names a file that holds the whole key or a fragment of 8, 12 or 20 characters (the last 8, 12 and 20 characters and a middle piece are searched);
 the fragments are never printed and are written only to a 0600 temporary file that is removed. `--history` also searches every commit (`git grep -f` reads the patterns from that file).
 If it differs: a hit is 5.9: the key is exposed; delete it in the Console, then remove the file (and rewrite history only with the OWNER's decision).
@@ -972,10 +1152,10 @@ STOP if: any hit, or the OWNER has not approved publishing the raw transcripts.
 
 **7.4 The ledger as an audit record.** OWNER decides, ASSISTANT commits. The ledger is the proof of what was authorized and spent. It also holds `approved_by`, the instruction and note texts, amounts and times, and **cannot be redacted** (a change breaks the hash chain);
 the repository is public. The OWNER chooses: (a) publish it whole, or (b) keep the file private and publish only its head `SEQ:HASH` (anyone shown the private file can verify it against the head).
-**Mind `.gitignore`**: only `/ledger/gateway/` is ignored; `ledger/ledger.jsonl`, `.head`, `.lock` and the two record files appear as untracked files from the first grant on. Never `git add -A`, `git add .` or `git add ledger` while the pilot is under way. After reconciliation (phase 6) and the scan of 7.3, for (a):
+**Mind `.gitignore`**: the whole of `ledger/` is ignored (`/ledger/*`, line 28), so `ledger/ledger.jsonl`, `.head`, `.lock`, the two record files and `ledger/gateway/` never appear in `git status`, and a plain `git add` of one of them is refused as an ignored path. They are committed only here, with `git add -f` and each file by name; never `-f` on the directory (it would take `ledger/gateway/` with its token). Never `git add -A`, `git add .` or `git add ledger` while the pilot is under way. After reconciliation (phase 6) and the scan of 7.3, for (a):
 ```bash
-git status --short ledger/
-git add ledger/ledger.jsonl ledger/ledger.jsonl.head ledger/console-record.txt ledger/canary-record.txt        # by name; never the .lock file, never ledger/gateway/
+git ls-files --others --ignored --exclude-standard ledger/                                                    # the ignored ledger files, for a look
+git add -f ledger/ledger.jsonl ledger/ledger.jsonl.head ledger/console-record.txt ledger/canary-record.txt     # by name; never the .lock file, never ledger/gateway/
 git diff --cached --stat                                                                                       # expect exactly these four files
 git diff --cached | grep -c 'sk-ant-'                                                                          # expect 0
 git commit -m "Pilot-1 audit record: ledger head <SEQ:HASH>, spent <X> USD of 17, Console agreed within 0.02 USD"
@@ -1027,12 +1207,12 @@ Rows A are checked before the launch (`scripts/pilot_preflight.sh` line in brack
 | --- | --- | --- | --- | --- | --- |
 | A1 | `gateway verify` is not `READY`, or the gateway, budget, review, runner-gateway or Docker tests fail on the installed Harbor, LiteLLM, Python or Docker | GATEWAY 13.1 | `gateway.verify`, `tests.gateway`, `tests.docker`, `env.versions` | do not start; re-run after every upgrade | nobody |
 | A2 | no authorization of the experiment on the ledger by the OWNER, or the gateway's `ceiling_usd` is not 17 | GATEWAY 13.2 | `ledger.authorization`, `ledger.grant`, `gateway.config` | do not start | nobody |
-| A3 | an item of GATEWAY 12 is not done: workspace limit = ceiling, dedicated key, auto-reload off, region global, tier read | GATEWAY 13.3 | `console.record` (an attestation) | do not start | nobody |
+| A3 | an item of GATEWAY 12 is not done: workspace limit = ceiling, dedicated key, auto-reload off, region global, tier read; or the Console record is more than 14 days old (for pilot-1: from 2026-12-28 on) | GATEWAY 13.3 | `console.record` (an attestation) | do not start | nobody |
 | A4 | the key can be reached by anything but the gateway: in Harbor's environment, an env file, a command line, a repository file, a log, or a shell variable | GATEWAY 13.4 | `env.credentials`, `key.file`, `repo.no_key_shape`, `--scan-key` | do not start; delete the key | nobody |
 | A5 | the paid conditions do not set `llm_call_kwargs.max_tokens`, do not point at the gateway, or do not select the gateway token by name; or Harbor's dry run does not show exactly that | GATEWAY 13.5 | `spec.dry_run`, step 4.6 | do not start | nobody |
 | A6 | the isolation probe has not passed for the task image in use, or the tasks of the spec do not share one image recipe (3.2) | GATEWAY 13.6 | `isolation.probe` | do not start | nobody |
 | A7 | the price table is older than the day of the run, or any rate in use is not `verified_live` | GATEWAY 13.7 | `prices.fresh`, `prices.live` | re-read the live page; do not start | nobody |
-| A8 | `estimate` is not `OK` (or an `AT_RISK` not accepted by the OWNER in writing), or concurrency x worst-case reservation exceeds the remaining ceiling | GATEWAY 13.8 | `spec.estimate`, `spec.concurrency` | change the plan, never the ceiling | OWNER accepts an `AT_RISK`; nobody a `NOT_FEASIBLE` |
+| A8 | `estimate` is not `OK` (or an `AT_RISK` not accepted by the OWNER in writing), or concurrency x worst-case reservation exceeds the remaining ceiling; for pilot-1 an upper total above 15 USD is also a stop (0.7), and both are handled by the descope order of `docs/PREREGISTRATION.md` 12, not by an accepted flag | GATEWAY 13.8; PREREGISTRATION 12 | `spec.estimate`, `spec.concurrency`; the 15 USD by the ASSISTANT (no program checks it, 0.7) | change the plan, never the ceiling; for pilot-1 the descope order | OWNER accepts an `AT_RISK` (not for pilot-1: the descope order decides); nobody a `NOT_FEASIBLE` |
 | A9 | the gateway is halted, a settlement failed, or open gateway reservations are unexplained | GATEWAY 13.9 | `cb gateway status`, `watch_once.py` | do not start; find out why | OWNER (a restart is the person's decision) |
 | A10 | the ledger is on a network or Windows filesystem, or something writes it without the budget package | GATEWAY 13.10 | `ledger.filesystem` | do not start | nobody |
 | A11 | the runner does not stop on a gateway refusal, or retries a trial stopped by its own cap | GATEWAY 13.11 | `tests.gateway` (the runner's gateway and outcome tests) | do not start | nobody |
@@ -1050,7 +1230,7 @@ Rows A are checked before the launch (`scripts/pilot_preflight.sh` line in brack
 | B1 | the gateway is halted (a ledger that fails verification, a failed settlement, an anomaly, `max_consecutive_upstream_failures`, `max_uncertain_spend_usd`, a rejected key or a spend limit, an unexpected exception) | GATEWAY 5.5 | `watch_once.py`, `halted.json` | stop the run; read the reason; restart only with the OWNER | OWNER |
 | B2 | a stop-class refusal: `ceiling_exhausted`, `authorization_exhausted`, `grant_exhausted`, `authorization_revoked`, `no_authorization`, `request_limit`, `request_too_costly`, `stale_prices`, `bad_token`, `unsupported_*`, `missing_max_tokens`, `max_tokens_over_limit`, unknown codes | ERROR_POLICY 6; runner `budget stop` | the runner (exit 4, `budget stop:` text) | the units stay pending; nobody raises anything | OWNER |
 | B3 | `provider_account_error`: the Console limit, an empty balance or a rejected key | GATEWAY 5.4; ERROR_POLICY 6 | gateway log; the runner stops | OWNER reads the Console; compare ledger and Console | OWNER |
-| B4 | the runner's halting rule: actual spend above 2 x expected after 3 paid trials | RUNNER 7.2 | `stop_reason` "budget halting rule", event `budget.halted` | review 4.9; stop by default | OWNER (any change of `[limits]`) |
+| B4 | the runner's halting rule: actual spend above `halt_factor` x expected after 3 paid trials (2 by default; 6 in pilot-1's spec, 5.3) | RUNNER 7.2 | `stop_reason` "budget halting rule", event `budget.halted` | review 4.9; stop by default | OWNER (any change of `[limits]`) |
 | B5 | more than one trial in ten stopped by its own cap | GATEWAY 5.8 | `sessions_refused_for_cap` | stop between batches; the plan is wrong | OWNER |
 | B6 | `gateway attribution stop`: a trial spent tokens but has no log line | RUNNER 7.5 | the runner stops itself | no per-trial bound for it; fix the session id path first | ASSISTANT stops; OWNER informed |
 | B7 | unexplained spend: the ledger differs from the request log, or the Console is above the ledger at any look | this runbook | `watch_once.py`, `cb budget reconcile --compare` | 5.8 / 5.9 | ASSISTANT stops at once; OWNER decides |
@@ -1091,7 +1271,7 @@ These are the honest residual risks. Each is bounded by something, and none is r
 
 Found while rehearsing every command of this runbook; none of them blocks the pilot, each has the workaround used above.
 Items 1, 2, 3, 5, 6, 7, 9, 10, 11 and 15 were fixed on 2026-12-08, each with the test named at the item (the other items were not part of that round and are open as described:
-4, 8, 12, 13, 14 and 16). **What the fixes do not show:** every one of them is tested against temporary ledgers, the suite's fake provider and, for the gateway, real `serve` subprocesses; the Docker
+4, 12, 13, 14 and 16; item 8 is fixed in `.gitignore`, as the item says, except for its last sentence). **What the fixes do not show:** every one of them is tested against temporary ledgers, the suite's fake provider and, for the gateway, real `serve` subprocesses; the Docker
 test `tests/gateway/test_gateway_docker.py` (a real Harbor Terminus-2 trial through the gateway to the fake provider) still passes after them but does not cover items 3 or 9 specifically.
 Nothing contacted a provider, and no new rehearsal of the whole runbook was made.
 
@@ -1102,7 +1282,7 @@ Nothing contacted a provider, and no new rehearsal of the whole runbook was made
 5. **`cb budget estimate` on a gateway spec** evaluates the plan with the plan's own `trials` (6 in the rehearsal) where `cb run --dry-run` uses the trials still to run from the spec (4): the two verdicts can differ (`docs/CLI.md` says they are the same estimate). **FIXED (2026-12-08).** One input for every estimate: `cascadebench.runner.estimate_inputs` (the trials still to run, taken from the journal of the run directory when there is one, tasks x attempts otherwise; a condition with nothing left is priced at 0, no longer at the plan file's number) and one call of the gateway's estimate (`estimate_gateway`) are used by `cb run --dry-run`, `cb budget estimate` and the gateway preflight of a real run. `cb budget estimate` takes `--run-dir` and `--name` like `cb run`. The first line of the estimate says which numbers it was made for and which of the plan file's were not used. Proof: `tests/cli/test_cli_estimate_agrees_with_dry_run.py` (the same estimate block, line by line, from both commands for three concurrencies; with a journal holding one finished unit and with none left; the gate line; the real-run preflight).
 6. **The estimate ignores `--concurrency`.** `cb run --dry-run --concurrency 1` printed `in flight at concurrency 2`: the number comes from the plan's `concurrency`. An estimate made for 2 says nothing about a launch at 4: the preflight compares the two (`spec.concurrency`). **FIXED (2026-12-08).** The concurrency of the estimate (the "in flight" reservation of `concurrency x worst-case reservation`) is the one that will be used: `--concurrency`, else the spec's, else `settings concurrency.trials`; the plan file's own is a draft that is replaced, and the estimate says `at concurrency N (--concurrency)`. Proof: `test_both_commands_make_the_same_estimate_for_the_concurrency_that_will_be_used[1|3|40]`, `test_the_verdict_follows_the_concurrency_of_the_run` (1 in flight: `OK`; 40: `AT_RISK`, `CONCURRENCY_TOO_HIGH`, in both commands), `test_without_the_option_both_use_the_spec_and_then_the_settings`, `test_the_real_run_preflight_uses_the_same_inputs`.
 7. **The paid confirmation text** says `reserved upper estimate X USD` for the gateway route, where the runner reserves nothing (`docs/RUNNER.md` 7.5: the gateway reserves per request). It is only the authorization-headroom check. **FIXED (2026-12-08).** On the gateway route the sentence before the confirmation is `This launches PAID trials of 'X' through the gateway; upper estimate Y USD, checked against the authorization only: the runner reserves nothing, the gateway reserves every request itself against its ceiling.`, and the cost lines of the plan say the same (`total upper (checked against the authorization, not reserved)`). The direct route keeps `reserved upper estimate` (it does reserve); a spec with both says which part is which. What must be typed is unchanged (the experiment name, at a terminal, exactly as before). Proof: `tests/cli/test_cli_estimate_agrees_with_dry_run.py::test_the_gateway_route_does_not_claim_a_reservation`, `test_the_direct_route_keeps_its_wording_because_it_does_reserve`, `test_a_spec_with_both_routes_says_which_part_is_reserved`. No existing test asserted the old wording.
-8. **`.gitignore` ignores only `/ledger/gateway/`**, not `ledger/` (the comment says the ledger "may be committed after a run"). The task description calls `ledger/` git-ignored; it is not: the first grant creates untracked `ledger/ledger.jsonl*` files that `git add -A` would commit to a public repository. Recommendation: ignore `/ledger/*` and commit the audit record with `git add -f`. `src/cascadebench/gateway/examples/gateway.example.toml` still points the ledger at `../../.scratch/budget/ledger.jsonl`.
+8. **`.gitignore` ignored only `/ledger/gateway/`**, not `ledger/` (the comment said the ledger "may be committed after a run"). The task description called `ledger/` git-ignored; it was not: the first grant would have created untracked `ledger/ledger.jsonl*` files that `git add -A` would commit to a public repository. Recommendation: ignore `/ledger/*` and commit the audit record with `git add -f`. **FIXED.** Line 28 of `.gitignore` is now `/ledger/*`: `git check-ignore -v ledger/console-record.txt` prints `.gitignore:28:/ledger/*`, so the ledger files, the two records and `ledger/gateway/` never show as untracked, and 7.4 commits the audit record with `git add -f` and the files by name. Still open: `src/cascadebench/gateway/examples/gateway.example.toml` points the ledger at `../../.scratch/budget/ledger.jsonl`.
 9. **The tier spend cap is not recognised.** HTTP 429 with `error.details.error_code: "enforced_spend_limit_reached"` (api_costs 2.3) does not match the gateway's account-error pattern (`you have reached your specified|credit balance is too low`, checked offline on the two documented sentences and on a made-up cap sentence); it is treated as a rate-limit-like answer. **FIXED (2026-12-08).** HTTP 429 with `error.details.error_code` exactly `enforced_spend_limit_reached` in a well-formed provider error envelope is an account error like the two sentences (which keep their patterns): the gateway halts, books nothing (the answer is released as an unbilled error), logs `refusal = provider_account_error` and says why in its status (`the account's monthly spend cap (its usage tier) is reached ... resets at 00:00 UTC on the first day of the next month`). The recognition rests on the documented code only: the documentation gives no message sentence for it, so none is matched. Near misses (`ramp_limit_exceeded`, the code in the message or beside `details`, another case, `details` or `error_code` of the wrong type, not an envelope) do **not** halt. Proof: `tests/gateway/test_account_errors.py` (73 tests). Not shown by any test: that the real provider's body has this shape (the shape is the documented one; the gateway has never met the provider).
 10. **`log.refusals` of the status document is cumulative over every gateway session of the experiment** (the request log is appended across restarts), so the rule of GATEWAY 10.1 "stop the run when `log.refusals` has ..." fires on old counts after a restart. `watch_once.py` compares with the previous look. **FIXED (2026-12-08).** The status document's `log` also has `session`, `lines_this_session`, `outcomes_this_session`, `refusals_this_session` and `booked_usd_this_session` (the running gateway's session; the cumulative fields keep their names and meaning; `schema_version` stays 1: a key was added, none removed or changed). GATEWAY 10.1 and 7.8 and the watch rule of 4.11 / A.4 now use `log.refusals_this_session`. Proof: `tests/gateway/test_status_session_counters.py` (a real restart: the old session's refusal stays in `refusals`, is absent from `refusals_this_session`; the old rule fires after the restart, the new one does not).
 11. **No `cb` command exists for `Ledger.reconcile_total`, for revoking an authorization, or for recording a head.** The runbook uses small Python programs (A.5) and `python -I -c`. Recommended: `cb budget reconcile` (owner-only, typed confirmation), `cb budget revoke` (no confirmation needed: it can only stop spending), `cb budget head`. **FIXED (2026-12-08).** `cb budget head LEDGER` (`SEQ:HASH`, `--json`), `cb budget revoke --experiment NAME --ledger PATH` (one appended entry through `revoke_authorization`; no confirmation, it can only stop spending; an unknown name writes nothing) and `cb budget reconcile --ledger PATH --console-cost USD --console-input-tokens N --console-output-tokens N [--model M]` (`--compare` read-only; booking through `Ledger.reconcile_total` only after the typed confirmation at a terminal, like `grant` and `authorize`; `--request-log` adds the ledger-versus-log check of the old helper). A.5 is replaced by a note and the phases that called the helpers use the commands. Proof: `tests/cli/test_cli_budget_ledger_commands.py` (63 tests; every ledger a temporary file).
@@ -1207,6 +1387,8 @@ RESULT: NOT READY: 21 FAIL, 6 MANUAL, 9 PASS. The paid pilot must not start (doc
 The failures are the missing pieces, as intended: no spec, no gateway configuration, a preregistration that exists only as an untracked template (`prereg.schema` is `MANUAL`: it loads, its header still says template; `prereg.file` FAILs: not committed), no freeze, no rehearsal named, no sign-off,
 no Console record, no key, no ledger, no canary record, and a repository with many modified tracked paths (other agents' uncommitted work) and a price table dated three days ago. The `PASS` lines are real:
 the 1,449 gateway-related tests passed on the installed versions, the Docker test passed and left nothing behind, no credential variable is set in this shell, the ignore rules cover the gateway run directory.
+The `repo.ledger_policy` line above is from before line 28 of `.gitignore` became `/ledger/*`; today the preflight prints
+`PASS repo.ledger_policy ledger/ledger.jsonl is git-ignored ...` (7.4).
 
 ### 12.2 The preflight in a simulated ready state (fakes only)
 
@@ -1261,6 +1443,8 @@ MANUAL  manual.owner_present     the owner is at the terminal for the launch and
 
 RESULT (SIMULATION): no FAIL; 6 MANUAL, 33 PASS. This is a rehearsal against a fake provider: not a go.
 ```
+The `repo.ledger_policy` line above is from before line 28 of `.gitignore` became `/ledger/*`; today the preflight prints
+`PASS repo.ledger_policy ledger/ledger.jsonl is git-ignored ...` (7.4).
 
 ## Appendix A. The helper programs
 
@@ -1485,8 +1669,8 @@ Save as `.scratch/pilot/profile_from_run.py`.
 ```python
 """Turn the trajectories of a local dress rehearsal into the token profile of the gateway's plan.
 
-    python -I profile_from_run.py RUN_DIR [--condition local-qwen] [--margin 1.5] \
-        [--id opus-gw --model claude-opus-5-5 --trials 24 --max-tokens 4096 --effort medium]
+    python -I profile_from_run.py RUN_DIR [--condition local-qwen] [--margin 1.5] [--max-turns 30] \
+        [--id haiku-gw --model claude-haiku-5-5 --trials 108 --max-tokens 8192 --effort medium]
 
 Reads ``RUN_DIR/results.jsonl`` (which units are valid trials of the condition) and, for each, the
 Terminus-2 trajectory in ``RUN_DIR/jobs/<job>/<trial>/agent/trajectory.json`` (Harbor's ATIF file:
@@ -1494,15 +1678,20 @@ one ``metrics`` object per agent step with ``prompt_tokens``, ``completion_token
 ``cached_tokens``).  It prints the measured shape and a ``[[conditions]]`` fragment for the plan of
 ``cb gateway estimate`` (docs/GATEWAY.md section 9):
 
-* ``typical``     the median trial
-* ``pessimistic`` the 90th-percentile trial, each number multiplied by ``--margin`` (default 1.5):
-                  an API model can take more steps and write more than a local one, so the margin
-                  is a judgement the preregistration must state, not a measurement
+* ``typical``     each quantity at its median over the trials
+* ``pessimistic`` each quantity at its own 90th percentile; ``requests``, ``tool_result_tokens``
+                  and ``output_tokens`` multiplied by ``--margin`` (default 1.5), ``prefix_tokens``
+                  not: an API model can take more steps and write more than a local one, so the
+                  margin is a judgement the preregistration must state, not a measurement;
+                  then bounded: ``requests`` at most ``--max-turns``, and the last request's
+                  prompt at most ``max_prompt_tokens`` (the tool result cut first, then the output)
+* ``uncached_input_tokens`` an assumption in both: 150 (typical), 300 (pessimistic)
 
 and the line ``# profile-source: RESULTS sha256:<hash of results.jsonl>`` that the preflight
 checks, so the plan can be traced to the rehearsal it came from.  Reads files only.
-A LOCAL model's tokens are not an API model's: the profile is a first estimate, replaced by the
-canary's and the first batch's measured numbers (``--results-dir`` / ``--gateway-log``).
+A LOCAL model's tokens are not an API model's: the profile is a first estimate.  Only the first
+batch of the paid run gives measured per-trial costs (``cb gateway estimate --results-dir``); the
+canary's gateway log (``--gateway-log``) adds only the largest reservation of one request.
 """
 
 from __future__ import annotations
@@ -1556,6 +1745,7 @@ def main() -> int:
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--effort", default="medium")
+    parser.add_argument("--max-turns", type=int, default=None, help="the paid condition's step limit (max_turns): the pessimistic requests never exceed it")
     args = parser.parse_args()
     run = Path(args.run_dir)
     results = run / "results.jsonl"
@@ -1596,6 +1786,21 @@ def main() -> int:
 
     typical, pessimistic = shape_at(None, 1.0), shape_at(0.9, args.margin)
     max_prompt = math.ceil(max(s["max_prompt"] for s in shapes) * args.margin)
+    # The pessimistic trial is bounded by two limits the plan states (the owner's decision of 2026-12-15,
+    # docs/PREREGISTRATION.md 12): its requests never exceed the step limit, and its last prompt
+    # (prefix + (requests - 1) x (tool result + output) + uncached) never exceeds max_prompt_tokens. To fit,
+    # the tool result per request is cut first and the output per request (the dearer tokens) only if needed.
+    bounded = []
+    if args.max_turns is not None and pessimistic["requests"] > args.max_turns:
+        bounded.append(f"requests {pessimistic['requests']} -> {args.max_turns} (the step limit)")
+        pessimistic["requests"] = args.max_turns
+    last = pessimistic["prefix_tokens"] + (pessimistic["requests"] - 1) * (pessimistic["tool_result_tokens"] + pessimistic["output_tokens"]) + pessimistic["uncached_input_tokens"]
+    if last > max_prompt and pessimistic["requests"] > 1:
+        room = max(0, (max_prompt - pessimistic["prefix_tokens"] - pessimistic["uncached_input_tokens"]) // (pessimistic["requests"] - 1))
+        before = (pessimistic["tool_result_tokens"], pessimistic["output_tokens"])
+        pessimistic["output_tokens"] = max(1, min(pessimistic["output_tokens"], room))
+        pessimistic["tool_result_tokens"] = max(0, min(pessimistic["tool_result_tokens"], room - pessimistic["output_tokens"]))
+        bounded.append(f"last prompt {last} -> at most {max_prompt}: tool result {before[0]} -> {pessimistic['tool_result_tokens']}, output {before[1]} -> {pessimistic['output_tokens']} per request")
     print()
     print(f"# profile-source: {results} sha256:{digest}")
     print("[[conditions]]")
@@ -1605,13 +1810,16 @@ def main() -> int:
     print(f"trials = {args.trials}")
     print(f"max_tokens = {args.max_tokens}")
     print(f"max_prompt_tokens = {max_prompt}   # the largest prompt seen in the rehearsal x {args.margin}")
+    for note in bounded:
+        print(f"# pessimistic bound: {note}")
     for name, shape in (("typical", typical), ("pessimistic", pessimistic)):
         print(f"\n[conditions.{name}]")
         for key, value in shape.items():
             print(f"{key} = {value}")
     print(
-        "\n# uncached_input_tokens is an ASSUMPTION (a local server's cache is not the API's); replace it with the\n"
-        "# canary's measured cache split. A LOCAL model's steps and tokens are not an API model's: this is a first estimate.",
+        "\n# uncached_input_tokens is an ASSUMPTION (a local server's cache is not the API's). A LOCAL model's steps and\n"
+        "# tokens are not an API model's: this is a first estimate. Only the first batch of the paid run gives measured\n"
+        "# per-trial costs (cb gateway estimate --results-dir); the canary adds only the largest reservation of one request.",
         file=sys.stderr,
     )
     return 0

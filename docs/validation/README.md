@@ -2,7 +2,9 @@
 
 Reports written by `python -m cascadebench.validation` (see `docs/VALIDATION.md`
 for the gate catalogue, the verdicts and the open decisions). Each report is a
-Markdown page and a JSON file with the same data.
+Markdown page and a JSON file with the same data. `ladder-pilot-1.json` is not
+such a report: it is the output of a script, not of the validation package
+(section "The scripted policies on the instances of pilot-1").
 
 | Report | Subject | Verdict |
 | --- | --- | --- |
@@ -126,6 +128,31 @@ mkdir -p $SET/controls && cp -r $SET/anchor/controls/* $SET/pipeline/controls/* 
 cb validate --benchmark --static-only --no-cache --controls-dir $SET/controls \
     --report-dir <dir> --report-stem card-gates-set $SET/anchor/tasks/* $SET/pipeline/tasks/*
 ```
+
+## The scripted policies on the instances of pilot-1 (2026-12-15)
+
+| File | What it is |
+| --- | --- |
+| [`ladder-pilot-1.json`](ladder-pilot-1.json) | the policy ladder of `cascade-c1d1` on the 36 instances of pilot-1: by tier, policy and arm, the number of the 6 instances that each scripted policy passes (`table`), and the reward of every arm of every pair (`per_pair`) |
+
+This file is **not** a `cascadebench.validation` report: no gate ran, and it has no verdict. It is the output of
+`scripts/engine_ladder.py`, which runs the scripted policies of `cascadebench.generate.engine.ladder` (P0 to P4:
+`P0-nop`, `P1-rerun`, `P2-regex`, `P2-refresh`, `P3-log`, `P3-outlier`, `P3-window`, `P3-window+log`,
+`P3-structural`, `P4-search`) on the instances of the public master seed `pilot-1` (value 20261215) and scores each
+workspace with the shipped scorer. The pairs are those of the pilot: 0, 3, 6, 9, 12 and 15 at T1, and 1, 4, 7, 10, 13
+and 16 at T2, three arms each (correction, control, clean). It is free and deterministic: no model and no Docker.
+The seed is public, and the file holds the seed, the pair numbers, the counts and the rewards: no answer file and
+nothing secret. It was written by
+
+```bash
+source scripts/env.sh
+python scripts/engine_ladder.py --seed-name pilot-1 --master 20261215 \
+    --pair-list 0,1,3,4,6,7,9,10,12,13,15,16 --out .scratch/pilot/ladder-pilot-1.json
+```
+
+and copied here unchanged. `docs/PREREGISTRATION.md` section 8 reads it (the ladder rows beside the paid model's rows,
+and comparison (d) of section 5), and the freeze message hashes it under the role `ladder`, with
+`scripts/engine_ladder.py` under the role `ladder-script`.
 
 ## Changes made to the smoke task to pass the gates (2026-12-05)
 

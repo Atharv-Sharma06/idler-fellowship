@@ -1,0 +1,110 @@
+# The experiment spec of the paid pilot pilot-1: the planned run of docs/PREREGISTRATION.md 2.2.
+#
+# A filled copy of configs/experiments/gateway-pilot-template.toml (read its header: what the
+# gateway route needs, and why this file cannot spend anything by itself). One paid model,
+# Claude Haiku 5.5, through the spend-bounding gateway (configs/gateway/pilot-1.toml, port 18435),
+# on the whole design: cell cascade-c1d1 1.4.0, tiers T1 and T2, the first 6 pairs of each tier
+# under the public master seed pilot-1 (20261215), all three arms, K = 3: 108 paid trials, with the
+# free health rows oracle and nop on the same tasks. The dearer model was dropped before the freeze
+# (docs/PREREGISTRATION.md 2.4). The tasks are those of the free dress rehearsal
+# configs/experiments/local-pilot-1.toml (how they were generated is written there), listed in index
+# order, which alternates T1 and T2 trios; the runner orders units by attempt, then task, then
+# condition. Concurrency 4, constant for the whole run (docs/PILOT_RUNBOOK.md 4.7).
+
+name = "pilot-1"
+description = "Paid pilot of cascade-c1d1 1.4.0 (T1, T2; correction, control, clean; K = 3): correction propagation with preservation by Claude Haiku 5.5 under Terminus-2."
+tasks = [
+  "../../generated/pilot-1/tasks/c1d1-0-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-1-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-2-c25a62a4",
+  "../../generated/pilot-1/tasks/c1d1-3-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-4-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-5-5bcfa099",
+  "../../generated/pilot-1/tasks/c1d1-9-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-10-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-11-9ec8e643",
+  "../../generated/pilot-1/tasks/c1d1-12-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-13-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-14-99fda677",
+  "../../generated/pilot-1/tasks/c1d1-18-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-19-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-20-81b11027",
+  "../../generated/pilot-1/tasks/c1d1-21-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-22-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-23-464eccf2",
+  "../../generated/pilot-1/tasks/c1d1-27-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-28-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-29-4f45a7fd",
+  "../../generated/pilot-1/tasks/c1d1-30-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-31-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-32-80d1b749",
+  "../../generated/pilot-1/tasks/c1d1-36-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-37-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-38-9f668146",
+  "../../generated/pilot-1/tasks/c1d1-39-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-40-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-41-77c18044",
+  "../../generated/pilot-1/tasks/c1d1-45-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-46-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-47-b1582116",
+  "../../generated/pilot-1/tasks/c1d1-48-3d91b525",
+  "../../generated/pilot-1/tasks/c1d1-49-3d91b525",
+  "../../generated/pilot-1/tasks/c1d1-50-3d91b525",
+]
+attempts = 3
+batch_size = 8
+
+# The errored-trial policy (docs/ERROR_POLICY.md), preregistered: a trial the gateway refuses is a
+# budget stop (never retried); the per-trial cap of the gateway makes a trial a failed trial.
+[limits]
+# The halting rule stops paid batches when the finished paid trials have spent more than halt_factor
+# times their expected cost. The expected cost below comes from a LOCAL model's token profile, so
+# the factor is set where the plan's pessimistic per-trial bound lies (0.045 / 0.0073 = 6.2): the
+# run halts when real trials cost more than the plan's pessimistic trial, not at 2 x a local guess.
+# The money stays bounded by the gateway (ceiling 17 USD) whatever this says; the first batch is
+# reviewed alone (docs/PILOT_RUNBOOK.md 4.9).
+halt_factor = "6"
+
+[retry]
+max_attempts = 3
+statuses = ["INFRA_ERROR", "DAMAGED"]
+max_interruptions = 10
+max_paid_reruns = 1                    # a paid unit is re-run at most once after a paid failure
+backoff = "exponential"
+backoff_initial_s = 30
+backoff_factor = 2
+backoff_max_s = 300
+
+[routes]
+gateway_port = 18435
+gateway_config = "../gateway/pilot-1.toml"
+gateway_plan = "../gateway/pilot-1-plan.toml"
+
+[[conditions]]
+id = "oracle"
+agent = "oracle"
+
+[[conditions]]
+id = "nop"
+agent = "nop"
+
+[[conditions]]
+id = "haiku-gw"
+agent = "terminus-2"
+route = "gateway"
+model = "anthropic/claude-haiku-5-5"
+base_url = "http://127.0.0.1:18435"
+api_key_name = "CB_GATEWAY_TOKEN"      # the variable Harbor selects; its value is the gateway's per-run token
+kwargs = { max_turns = "30", enable_summarize = "false" }
+# `effort` is not set: Haiku 5.5 runs at the provider's default (medium) (docs/PREREGISTRATION.md 2.3b).
+
+[conditions.sampling]
+# No temperature is sent: the Claude 5.5 models reject a non-default value (docs/PREREGISTRATION.md 2.2).
+temperature = "provider-default"
+max_tokens = 8192
+seed = "unseeded"                      # the provider API has no seed
+
+[conditions.cost]                      # per-trial estimate for the plan, the authorization check and the halting rule
+expected_usd = "0.0073"
+upper_usd = "0.045"
+assumption = "cb gateway estimate of configs/gateway/pilot-1-plan.toml on 2026-12-15: 0.007210425 expected and 0.044391585 upper per trial (rounded up), from the local dress rehearsal's token profile (jobs/local-pilot-1, 108 trials) at the list prices of configs/pricing.toml; the pessimistic trial bounded at 30 requests and a last prompt of 62,664 tokens; a local model's tokens are not Haiku 5.5's"

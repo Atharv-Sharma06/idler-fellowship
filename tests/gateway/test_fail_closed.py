@@ -10,13 +10,13 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from datetime import date
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from gwsupport import EXPERIMENT, Harness, make_ledger
+from gwsupport import EXPERIMENT, PRICES_AS_OF, Harness, make_ledger
 from mock_upstream import Reply, usage
 
 from cascadebench.budget import Ledger, record_authorization, revoke_authorization
@@ -357,10 +357,10 @@ def test_the_total_request_limit_is_final(start_gateway: Factory) -> None:
 def test_a_stale_price_table_refuses_unless_configured_otherwise(
     start_gateway: Factory, tmp_path: Path
 ) -> None:
-    clock = {"today": date(2026, 12, 7)}
+    clock = {"today": PRICES_AS_OF + timedelta(days=2)}
     h = start_gateway(today=lambda: clock["today"], max_price_age_days=30)
     assert h.post().status_code == 200
-    clock["today"] = date(2027, 2, 1)  # the table is dated 2026-12-05
+    clock["today"] = PRICES_AS_OF + timedelta(days=58)  # past the 30 days
     stale = h.post()
     assert stale.status_code == 401
     assert stale.headers["x-cascadebench-refusal"] == "stale_prices"
@@ -370,7 +370,7 @@ def test_a_stale_price_table_refuses_unless_configured_otherwise(
     relaxed = start_gateway(
         ledger=relaxed_ledger,
         ledger_path=relaxed_ledger.path,
-        today=lambda: date(2027, 2, 1),
+        today=lambda: PRICES_AS_OF + timedelta(days=58),
         allow_stale_prices=True,
         state_dir=tmp_path / "relaxed-run",
     )
@@ -379,7 +379,7 @@ def test_a_stale_price_table_refuses_unless_configured_otherwise(
 
 def test_a_stale_price_table_prevents_starting(start_gateway: Factory) -> None:
     with pytest.raises(StartupError, match="price table"):
-        start_gateway(today=lambda: date(2027, 6, 1), max_price_age_days=30)
+        start_gateway(today=lambda: PRICES_AS_OF + timedelta(days=178), max_price_age_days=30)
 
 
 # ----------------------------------------------------------------------------- startup

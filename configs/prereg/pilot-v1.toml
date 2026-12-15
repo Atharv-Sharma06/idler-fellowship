@@ -1,4 +1,4 @@
-# Preregistration template of the first pilot: the numbers that decide whether the pilot's results
+# Preregistration of the first pilot (pilot-1): the numbers that decide whether the pilot's results
 # are interpretable and which claims they may license.  Read by `cb analyze RUN --prereg THIS_FILE`
 # (docs/METRICS.md section 11.5).  Source of every number: docs/reviews/scientific_validity_review.md
 # section 9 (P3, P5, P9, P11).

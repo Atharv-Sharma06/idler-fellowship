@@ -32,7 +32,8 @@
 # (2026-12-13, a delegated acceptance of the assistant's recommendation): the cheap
 # model on the whole design, the dearer model only on a small subset sized from the
 # canary's measured cost, and a reserve for retries. The two conditions below run on
-# every task, so this file alone cannot express that plan. Public seeds only
+# every task, so this file alone cannot express that plan; on 2026-12-15 the dearer
+# model was dropped before the freeze (docs/PREREGISTRATION.md 2.4). Public seeds only
 # (checklist answer J): every task comes from a pool generated with --public.
 
 name = "<<FILL: experiment name, e.g. pilot-1; the ledger authorization must use the same name>>"

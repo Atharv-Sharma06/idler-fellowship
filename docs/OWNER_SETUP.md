@@ -118,11 +118,14 @@ cb budget authorize --ledger ledger/ledger.jsonl --experiment pilot-1 --limit 17
 and, to start the run, one command that prints the plan and the cost and asks you to type `pilot-1`:
 
 ```bash
-cb run configs/experiments/pilot-1.toml --ledger ledger/ledger.jsonl --concurrency 2 --max-batches 1
+cb run configs/experiments/pilot-1.toml --ledger ledger/ledger.jsonl --concurrency 4 --max-batches 1
 ```
 
-(the assistant will give you the exact `--concurrency`, and the same line with `cb resume jobs/pilot-1` for the later
-batches). Run it inside `tmux new -s pilot` so that closing the window does not stop it.
+(the assistant will give you the exact `--concurrency`, 4 in the plan of 2026-12-15, and the same line with
+`cb resume jobs/pilot-1` for the later batches). Run it inside `tmux new -s pilot` so that closing the window does not
+stop it. The pilot runs one paid model, Claude Haiku 5.5, on 36 tasks with 3 attempts each (108 paid trials); the
+dearer model of the first plan was dropped before the freeze (`docs/PREREGISTRATION.md` 2.4), so this command and its
+`cb resume` lines are the whole pilot.
 
 ## Step 5: the canary day (10 minutes, then a day later 5 minutes)
 

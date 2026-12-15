@@ -1,0 +1,34 @@
+# The gateway configuration of the paid pilot pilot-1 (docs/PILOT_RUNBOOK.md 0.5; docs/GATEWAY.md
+# section 7). A filled copy of src/cascadebench/gateway/examples/gateway.example.toml. Nothing here
+# is secret: the key is only named (api_key_file), and its file is checked to be mode 0600.
+#
+# One paid model, Claude Haiku 5.5, on the whole design (docs/PREREGISTRATION.md 2.4). The caps:
+# * per request: the gateway reserves at the dearest input rate, the long-prompt 1-hour cache write
+#   (1 USD per million), for the counted prompt times 1.10 plus 512 tokens, with 8,192 output tokens
+#   at 2.50, all times 1.1 (src/cascadebench/gateway/bounds.py). A 200,000-token prompt reserves
+#   about 0.27 USD; 0.50 is reached at about 394,000 prompt tokens (Haiku 5.5 accepts 1,000,000).
+#   A request above 0.50 is refused as request_too_costly, which stops the run (docs/GATEWAY.md);
+# * per trial: cb gateway estimate of configs/gateway/pilot-1-plan.toml (2026-12-15) gives 0.0072 USD
+#   expected and 0.0444 USD upper per trial, and the largest reservation of one request is 0.0198 USD,
+#   all far under 1 USD; a trial that reaches 1 USD is a failed trial;
+# * in flight: 4 trials x one request each, at most 4 x 0.50 = 2 USD reserved at once.
+
+[gateway]
+experiment = "pilot-1"
+ledger = "../../ledger/ledger.jsonl"
+ceiling_usd = "17"
+per_request_cap_usd = "0.50"
+per_session_cap_usd = "1.00"
+max_uncertain_spend_usd = "2.00"
+models = ["claude-haiku-5-5"]
+api_key_file = "~/.config/cascadebench/pilot-anthropic.key"
+upstream_base_url = "https://api.anthropic.com"
+host = "127.0.0.1"
+port = 18435
+max_output_tokens = 8192
+max_price_age_days = 30
+allow_stale_prices = false
+max_concurrent = 4
+max_consecutive_upstream_failures = 3
+halt_on_anomaly = true
+halt_on_account_error = true

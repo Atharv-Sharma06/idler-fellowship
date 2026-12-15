@@ -402,7 +402,7 @@ def test_an_assumption_based_estimate_is_labelled_as_one(price_table: PriceTable
     text = " | ".join(estimate.assumptions)
     assert "not from observed trials" in text
     assert "claude-opus-5-5" in text
-    assert "2026-12-05" in text  # the date of the price table
+    assert str(price_table.as_of) in text  # the date of the price table
     assert "typical trial: 50 model requests" in text
     assert "pessimistic trial: 150 model requests" in text
     assert "fixed prefix of 20000 tokens" in text
